@@ -45,18 +45,6 @@ pub enum Split { Side, Low, Right, Panel }
 @derive(Copy, Eq)
 pub enum Stage { Idle, Checking, Testing }
 
-@derive(Copy, Eq)
-pub enum FinderKind { Files, Commands, Symbols, Themes }
-
-pub struct Finder {
-    kind: FinderKind
-    query: str = ""
-    items: Vec<str>
-    /// Indexes into `items`, best match first.
-    picks: Vec<u64> = []
-    at: u64 = 0
-}
-
 pub struct Search {
     query: str = ""
     hits: Vec<textbuf.Caret> = []
@@ -102,10 +90,8 @@ pub enum Msg {
     Resize { split: Split, to: f32 }
     Tab(u64)
     CloseAt(u64)
-    Pick(u64)
-    OpenMenu(Option<u64>)
-    PickMenu { menu: u64, item: u64 }
-    Dismiss
+    Menu(commands.MenuMsg)
+    Find(commands.FinderMsg)
     /// Run a command by name. `owner` is the plugin whose panel it came from.
     Act { run: str, arg: str, confirm: str, owner: Option<u64> }
     Run(Cmd)
@@ -179,8 +165,8 @@ pub struct App {
     /// There's no Blood package here, so there's nothing for `blood` to check.
     plain: bool = false
 
-    menu: Option<MenuAt> = .None
-    finder: Option<Finder> = .None
+    menu: Option<commands.MenuAt> = .None
+    finder: Option<commands.Finder> = .None
     search: Option<Search> = .None
     /// One line for the status bar, such as why a save failed.
     note: str = ""
@@ -934,51 +920,52 @@ pub fn App.listed(a: App) -> Vec<commands.Command> {
     out
 }
 
-fn open_finder(mut a: App, kind: FinderKind) needs { std.sys.Fs } {
+fn open_finder(mut a: App, kind: commands.FinderKind) needs { std.sys.Fs } {
     a.typing = ""
     let items: Vec<str> = []
+    let more: Vec<commands.Extra> = []
     match kind {
         .Files => items = all_files(a.root)
-        .Commands => for c in a.listed() { items.push(c.label.clone()) }
-        .Symbols => if a.has_doc() { for d in a.docs[a.active].defs { items.push(d.name.clone()) } }
+        .Commands => {
+            let keys = a.settings.chosen()
+            for c in a.listed() {
+                items.push(c.label.clone())
+                more.push(commands.Extra { keys: commands.key_for(c, keys) })
+            }
+        }
+        .Symbols => if a.has_doc() {
+            for d in a.docs[a.active].defs {
+                let (icon, tone) = project.icon_of(d.kind, project.verdict_of(a.tests, d))
+                items.push(d.name.clone())
+                more.push(commands.Extra { icon, tone })
+            }
+        }
         .Themes => {
             items = ["system", "light", "dark"]
             for t in a.themes { items.push(t.name.clone()) }
         }
     }
-    let f = Finder { kind, items: move items }
-    f.rank()
-    a.finder = .Some(move f)
+    a.finder = .Some(commands.Finder.new(kind, move items, move more))
 }
 
-fn Finder.rank(mut f: Finder) {
-    f.picks.clear()
-    f.at = 0
-    if f.query.trim().is_empty() {
-        for i in 0..f.items.len() { f.picks.push(i) }
-        return
-    }
-    let m = fuzzy.Matcher.new(.Smart)
-    for r in m.rank_lines(f.query, f.items, 200, .Fuzzy) { f.picks.push(r.index) }
-}
-
-fn accept(mut a: App, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
+/// Pass a message to the open list, and act on what was picked.
+fn App.on_finder(mut a: App, move m: commands.FinderMsg, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
     let .Some(f) = std.mem.take(mut a.finder) else { return }
-    if f.at >= f.picks.len() { return }
-    let pick = f.picks[f.at]
-    match f.kind {
-        .Files => { let _ = a.open_file(std.path.join(a.root, f.items[pick])) }
-        .Commands => {
-            let c = a.listed()[pick].clone()
-            a.act(c.id, "", c.owner, mut asks, ext)
-        }
-        .Symbols => {
-            if a.has_doc() && pick < a.docs[a.active].defs.len() {
+    match f.update(move m) {
+        .None => a.finder = .Some(move f)
+        .Some(.Closed) => {}
+        .Some(.Picked(pick)) => match f.kind {
+            .Files => { let _ = a.open_file(std.path.join(a.root, f.items[pick])) }
+            .Commands => {
+                let c = a.listed()[pick].clone()
+                a.act(c.id, "", c.owner, mut asks, ext)
+            }
+            .Symbols => if a.has_doc() && pick < a.docs[a.active].defs.len() {
                 let line = a.docs[a.active].defs[pick].line
                 center(mut a.docs[a.active], textbuf.Pos { line, col: 0 })
             }
+            .Themes => a.set_setting("theme=${f.items[pick]}", mut asks)
         }
-        .Themes => a.set_setting("theme=${f.items[pick]}", mut asks)
     }
 }
 
@@ -1206,8 +1193,8 @@ fn App.typing_at(a: App) -> Option<u64> {
 
 fn type_into(mut a: App, text: str, ext: Extent) {
     if std.mem.take(mut a.finder) is .Some(f) {
-        f.query.push(text)
-        f.rank()
+        // Typing never picks anything, so nothing comes back.
+        let _ = f.update(.Text { text: text.clone() })
         a.finder = .Some(move f)
         return
     }
@@ -1240,33 +1227,6 @@ pub fn App.paste(mut a: App, text: str) {
         a.docs[a.active].refresh()
         a.armed = ""
     }
-}
-
-fn finder_key(mut a: App, key: ui.KeyIn, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
-    if key is .Escape {
-        a.finder = .None
-        return
-    }
-    if key is .Enter {
-        accept(mut a, mut asks, ext)
-        return
-    }
-    let .Some(f) = std.mem.take(mut a.finder) else { return }
-    let n = f.picks.len()
-    match key {
-        .Down => if n > 0 { f.at = (f.at + 1) % n }
-        .Up => if n > 0 { f.at = (f.at + n - 1) % n }
-        .Backspace => {
-            f.query = words.drop_last(f.query)
-            f.rank()
-        }
-        .Space => {
-            f.query.push(" ")
-            f.rank()
-        }
-        _ => {}
-    }
-    a.finder = .Some(move f)
 }
 
 fn search_key(mut a: App, key: ui.KeyIn, mods: ui.Mods) -> bool {
@@ -1307,16 +1267,16 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
         return
     }
     if a.menu is .Some(_) {
-        menu_key(mut a, key, mut asks, ext)
+        a.on_menu(.Key { key, mods }, mut asks, ext)
         return
     }
     if a.finder is .Some(_) {
-        finder_key(mut a, key, mut asks, ext)
+        a.on_finder(.Key { key, mods }, mut asks, ext)
         return
     }
     // A shortcut of the user's own comes before the letter of a menu.
-    if a.menu_letter(key, mods) is .Some(i) && commands.find_binding(a.binds, key, mods) is .None {
-        a.menu = .Some(MenuAt { menu: i })
+    if commands.menu_letter(a.menus(), key, mods) is .Some(i) && commands.find_binding(a.binds, key, mods) is .None {
+        a.menu = .Some(commands.MenuAt { menu: i })
         return
     }
     if a.home is .Some(_) {
@@ -1416,8 +1376,8 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             a.docs[i].buf.drag_to(p)
             reveal(mut a.docs[i], ext)
         }
-        .OpenMenu(at) => a.menu = if at is .Some(i) { .Some(MenuAt { menu: i }) } else { .None }
-        .PickMenu { menu, item } => pick_menu(mut a, menu, item, mut asks, Extent {})
+        .Menu(m) => a.on_menu(move m, mut asks, Extent {})
+        .Find(m) => a.on_finder(move m, mut asks, Extent {})
         .Release => {
             a.selecting = false
         }
@@ -1441,14 +1401,6 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             let _ = a.save_all()
             close_tab(mut a, i)
         }
-        .Pick(i) => {
-            if std.mem.take(mut a.finder) is .Some(f) {
-                f.at = i
-                a.finder = .Some(move f)
-                accept(mut a, mut asks, Extent {})
-            }
-        }
-        .Dismiss => a.finder = .None
         .Act { run, arg, confirm, owner } => press_act(mut a, run, arg, confirm, owner, mut asks)
         .Run(cmd) => do_cmd(mut a, cmd, mut asks, Extent {})
         .Focus => {

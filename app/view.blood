@@ -20,8 +20,8 @@ pub fn code_id() -> ui.Id { ui.key("root").child("body").child("main").child("co
 /// The node that should hold the keyboard. `ui` takes focus away from whatever an overlay covers,
 /// so an open finder has to listen for itself.
 pub fn focus_id(a: App) -> ui.Id {
-    if a.menu is .Some(_) { return ui.key("root").child("menu-veil") }
-    if a.finder is .Some(_) { return ui.key("root").child("veil") }
+    if a.menu is .Some(_) { return ui.key("root").child("menus").child("menu-veil") }
+    if a.finder is .Some(_) { return ui.key("root").child("finder").child("veil") }
     if a.home is .Some(_) { ui.key("root").child("under").child("home") } else { code_id() }
 }
 
@@ -40,7 +40,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let p = a.palette()
     let w = v.width()
     let h = v.height()
-    let body_h = h - STATUS_H - MENU_H
+    let body_h = h - STATUS_H - commands.MENU_H
     let left = a.in_slot(.Left)
     let low = a.in_slot(.LeftBottom)
     let right = a.in_slot(.Right)
@@ -58,13 +58,12 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(p.side_bg), color: .Some(p.text), font: look.face(13.0) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         if a.home is .Some(home) {
-            v.col("under", ui.Box { pad: ui.Insets { left: 0.0, top: MENU_H, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(w, h) }) { mut v => draw_home(a, home, p, w, h - MENU_H, mut v) }
-            draw_menubar(a, p, w, mut v)
-            if a.finder is .Some(f) { draw_finder(a, f, p, w, mut v) }
-            if a.menu is .Some(m) { draw_menu(a, m, p, w, mut v) }
+            v.col("under", ui.Box { pad: ui.Insets { left: 0.0, top: commands.MENU_H, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(w, h) }) { mut v => draw_home(a, home, p, w, h - commands.MENU_H, mut v) }
+            draw_menus(a, p, w, mut v)
+            draw_over(a, p, w, mut v)
             return
         }
-        v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h + MENU_H }, pad: ui.Insets { left: 0.0, top: MENU_H, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h + commands.MENU_H }, pad: ui.Insets { left: 0.0, top: commands.MENU_H, right: 0.0, bottom: 0.0 } }) { mut v =>
             if has_side {
                 v.col("side", ui.Box.fixed(side_w, body_h)) { mut v =>
                     if !left.is_empty() { draw_slot(a, p, "left", left, side_w, left_h, mut v) }
@@ -87,9 +86,23 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             }
         }
         v.col("foot", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => draw_status(a, p, w, mut v) }
-        draw_menubar(a, p, w, mut v)
-        if a.finder is .Some(f) { draw_finder(a, f, p, w, mut v) }
-        if a.menu is .Some(m) { draw_menu(a, m, p, w, mut v) }
+        draw_menus(a, p, w, mut v)
+        draw_over(a, p, w, mut v)
+    }
+}
+
+/// The menu bar.
+fn draw_menus(a: App, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
+    let list = a.menus()
+    v.scope("bar", |move m: commands.MenuMsg| -> Msg { .Menu(move m) }, { mut v => commands.draw_menubar(list, a.menu, p, w, mut v) })
+}
+
+/// What opens over the rest: a list to pick from, or a menu.
+fn draw_over(a: App, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
+    if a.finder is .Some(f) { v.scope("finder", |move m: commands.FinderMsg| -> Msg { .Find(move m) }, { mut v => f.draw(p, w, mut v) }) }
+    if a.menu is .Some(at) {
+        let list = a.menus()
+        v.scope("menus", |move m: commands.MenuMsg| -> Msg { .Menu(move m) }, { mut v => commands.draw_menu(list, at, p, w, mut v) })
     }
 }
 
@@ -565,22 +578,12 @@ fn paint_search(s: Search, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
     let count = if s.query.is_empty() { "" } else if s.hits.is_empty() { "No matches" } else { "${s.at + 1} of ${s.hits.len()}" }
     v.row("find", ui.Box { w: .Fill, pad: ui.Insets { left: x, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.row("box", ui.Box { style: box, align: .Center, gap: 1.0, pad: ui.Insets.xy(12.0, 0.0), ..ui.Box.fixed(w, 36.0) }) { mut v =>
-            query_line(s.query, "Find", p, mut v)
+            look.query_line(s.query, "Find", p, mut v)
             v.space()
             let note = look.ink(mut v, if s.hits.is_empty() { p.bad } else { p.muted }, look.face(12.0))
             v.text("n", count, note)
         }
     }
-}
-
-/// Typed text with a caret after it, or a hint when there's none.
-fn query_line(query: str, hint: str, p: look.Palette, mut v: ui.View<Msg>) {
-    let typed = look.ink(mut v, p.text, look.face(14.0))
-    let faint = look.ink(mut v, p.faint, look.face(14.0))
-    let bar = v.style(ui.Style { bg: .Some(p.accent) })
-    if !query.is_empty() { v.text("q", query, typed) }
-    v.rect("caret", ui.Box { style: bar, ..ui.Box.fixed(2.0, 17.0) })
-    if query.is_empty() { v.text("h", hint, faint) }
 }
 
 fn paint_welcome(a: App, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
@@ -668,58 +671,3 @@ pub fn health(a: App, p: look.Palette) -> (str, ui.Color) {
 
 // ---- finder ----
 
-const FINDER_ROWS: u64 = 12
-
-fn draw_finder(a: App, f: Finder, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
-    let w: f32 = if width < 640.0 { width - 40.0 } else { 600.0 }
-    let veil = v.style(ui.Style { overlay: true })
-    let box = v.style(ui.Style { overlay: true, bg: .Some(p.raised), border: .Some(p.line), border_w: 1.0, radius: 10.0, shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.32, clip_children: true })
-    let on = v.style(ui.Style { bg: .Some(p.select), radius: 5.0, clip_children: true })
-    let off = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 5.0, clip_children: true })
-    let name = look.ink(mut v, p.text, look.face(13.5))
-    let soft = look.ink(mut v, p.muted, look.face(12.5))
-    let keys = look.ink(mut v, p.muted, look.mono(12.0))
-    let hint: str = match f.kind { .Files => "Go to file", .Commands => "Run a command", .Symbols => "Go to definition", .Themes => "Choose a theme" }
-    let all = a.listed()
-    v.col("veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: (width - w) / 2.0, top: 64.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.col("finder", ui.Box { w: .Fixed { pt: w }, style: box, pad: ui.Insets.all(6.0) }) { mut v =>
-            v.row("query", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 1.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => query_line(f.query, hint, p, mut v) }
-            if f.picks.is_empty() { v.row("none", ui.Box { pad: ui.Insets.xy(10.0, 8.0) }) { mut v => v.text("t", "Nothing matches", soft) } }
-            let first = if f.at >= FINDER_ROWS { f.at + 1 - FINDER_ROWS } else { 0 }
-            let last = if first + FINDER_ROWS < f.picks.len() { first + FINDER_ROWS } else { f.picks.len() }
-            for i in first..last {
-                let pick = f.picks[i]
-                v.row_ix(i, ui.Box { h: .Fixed { pt: 28.0 }, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), style: if i == f.at { on } else { off } }) { mut v =>
-                    v.on_click(.Pick(i))
-                    if f.kind is .Files {
-                        let full: str = f.items[pick].clone()
-                        let short = words.leaf(full)
-                        v.text("n", short, name)
-                        if short.len() < full.len() { v.text("d", full[0..(full.len() - short.len() - 1)], soft) }
-                    } else {
-                        if f.kind is .Symbols && a.has_doc() && pick < a.docs[a.active].defs.len() {
-                            let (icon, tone) = project.icon_of(a.docs[a.active].defs[pick].kind, project.verdict_of(a.tests, a.docs[a.active].defs[pick]))
-                            look.draw_icon(mut v, "icon", icon, p.named(tone))
-                        }
-                        v.text("n", f.items[pick], name)
-                        if f.kind is .Commands {
-                            v.space()
-                            v.text("k", commands.key_for(all[pick], a.settings.chosen()), keys)
-                        }
-                    }
-                }
-            }
-        }
-        // A press inside the box isn't a press outside it.
-        v.on_input({ move e => if e.kind is .Down { .. } { .Take } else { .Pass } })
-    }
-    v.on_input({ move e =>
-        match e.kind {
-            .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods, ext: Extent {} })
-            .Text { text } => .Send(Msg.Text { text: text.clone(), ext: Extent {} })
-            .Down { .. } => .Send(Msg.Dismiss)
-            .Wheel { .. } => .Take
-            _ => .Pass
-        }
-    })
-}

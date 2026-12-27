@@ -34,11 +34,11 @@ test "menus open by press and by key, and run what's picked" {
         let r = Rig.open("fn a() {}")
         let _ = r.held.app.open_file("/p/main.blood")
         r.frame()
-        let bar = ui.key("root").child("menubar")
+        let bar = ui.key("root").child("bar").child("menubar")
         r.click(bar, 16.0, 12.0)
         assert r.held.app.menu is .Some(_)
         // A press elsewhere closes it and does nothing else.
-        r.click(ui.key("root").child("menu-veil"), 600.0, 500.0)
+        r.click(ui.key("root").child("menus").child("menu-veil"), 600.0, 500.0)
         assert r.held.app.menu is .None
         r.send(.Commit { text: "x" })
         assert r.held.app.docs[0].buf.is_dirty()
@@ -56,7 +56,7 @@ test "what makes no sense now can't be picked" {
         let a = App.open("/p", "p")
         assert !a.can("edit.undo") && !a.can("file.save") && a.can("project.browse") && a.can("find.file")
         let _ = a.menus()
-        a.menu = .Some(MenuAt { menu: 1 })
+        a.menu = .Some(commands.MenuAt { menu: 1 })
         let asks: Vec<Ask> = []
         update(mut a, .Key { key: .Down, mods: ui.Mods {}, ext: Extent {} }, mut asks)
         assert a.menu is .Some(m) && m.item is .None

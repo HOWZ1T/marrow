@@ -104,7 +104,7 @@ test "the finder hears the keyboard, picks by click, and closes on a press outsi
         assert !r.held.app.docs[0].buf.is_dirty()
 
         r.send(.Key { key: .Char { ch: 'p' }, mods: ui.Mods { cmd: true } })
-        let box = ui.key("root").child("veil").child("finder")
+        let box = ui.key("root").child("finder").child("veil").child("finder")
         r.click(box.child("query"), 60.0, 15.0)
         assert r.held.app.finder is .Some(_)
         r.click(box.index(0), 60.0, 10.0)
@@ -112,7 +112,7 @@ test "the finder hears the keyboard, picks by click, and closes on a press outsi
         assert r.held.app.docs[r.held.app.active].name == "main.blood"
 
         r.send(.Key { key: .Char { ch: 'p' }, mods: ui.Mods { cmd: true } })
-        r.click(ui.key("root").child("veil"), 5.0, 600.0)
+        r.click(ui.key("root").child("finder").child("veil"), 5.0, 600.0)
         assert r.held.app.finder is .None
         r.send(.Commit { text: "z" })
         assert r.held.app.docs[0].buf.is_dirty()

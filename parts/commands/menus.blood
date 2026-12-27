@@ -1,0 +1,181 @@
+/// The menu bar. What goes in it is up to whoever holds the commands.
+namespace commands
+
+const MENU_H: f32 = 30.0
+const MENU_ROW: f32 = 27.0
+const MENU_GAP: f32 = 11.0
+const MENU_FONT: f32 = 13.0
+
+pub struct MenuItem {
+    run: str
+    arg: str = ""
+    label: str
+    keys: str = ""
+    owner: Option<u64> = .None
+    /// It makes no sense right now, such as Undo with no file open.
+    off: bool = false
+    /// A line above it.
+    gap: bool = false
+}
+
+pub struct Menu { title: str, items: Vec<MenuItem> }
+
+/// The menu that's open, and the item the keyboard is on.
+pub struct MenuAt { pub menu: u64, pub item: Option<u64> = .None }
+
+pub enum MenuMsg {
+    /// Open a menu, or close the one that's open.
+    Open(Option<u64>)
+    Key { key: ui.KeyIn, mods: ui.Mods }
+    Pick { menu: u64, item: u64 }
+}
+
+/// Take in one message. An answer is the menu and the item that was picked.
+pub fn update_menu(mut at: Option<MenuAt>, list: Vec<Menu>, move msg: MenuMsg) -> Option<(u64, u64)> {
+    match move msg {
+        .Open(i) => {
+            at = if i is .Some(menu) { .Some(MenuAt { menu }) } else { .None }
+            .None
+        }
+        .Pick { menu, item } => {
+            at = .None
+            if menu < list.len() && item < list[menu].items.len() && !list[menu].items[item].off { .Some((menu, item)) } else { .None }
+        }
+        .Key { key, mods: _ } => menu_key(mut at, list, key)
+    }
+}
+
+fn menu_key(mut open: Option<MenuAt>, list: Vec<Menu>, key: ui.KeyIn) -> Option<(u64, u64)> {
+    let .Some(m) = std.mem.take(mut open) else { return .None }
+    let n = list[m.menu].items.len()
+    match key {
+        .Escape => return .None
+        .Left => {
+            m.menu = (m.menu + list.len() - 1) % list.len()
+            m.item = .None
+        }
+        .Right => {
+            m.menu = (m.menu + 1) % list.len()
+            m.item = .None
+        }
+        .Down | .Up => {
+            // Skip what can't be used. A menu where nothing can keeps no item.
+            let at = m.item ?? (if key is .Down { n - 1 } else { 0 })
+            for _ in 0..n {
+                at = if key is .Down { (at + 1) % n } else { (at + n - 1) % n }
+                if !list[m.menu].items[at].off {
+                    m.item = .Some(at)
+                    break
+                }
+            }
+        }
+        .Enter | .Space => if m.item is .Some(i) { return .Some((m.menu, i)) }
+        _ => {}
+    }
+    open = .Some(move m)
+    .None
+}
+
+/// Alt and a menu's first letter opens it.
+pub fn menu_letter(list: Vec<Menu>, key: ui.KeyIn, mods: ui.Mods) -> Option<u64> {
+    if !mods.opt || mods.cmd || mods.ctrl || mods.shift { return .None }
+    let .Char { ch } = key else { return .None }
+    if ch >= 128 { return .None }
+    for i in 0..list.len() { if std.text.lower(list[i].title).byte(0).to_u32() == ch { return .Some(i) } }
+    .None
+}
+
+// ---- drawing ----
+
+/// Where each title starts, and how wide it is.
+fn title_places(list: Vec<Menu>, mut v: ui.View<MenuMsg>) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    let x: f32 = 6.0
+    for m in list {
+        let w = std.f32.ceil(v.measure_text(m.title, look.face(MENU_FONT))) + 20.0
+        out.push((x, w))
+        x += w
+    }
+    out
+}
+
+fn title_at(places: Vec<(f32, f32)>, x: f32) -> Option<u64> {
+    for i in 0..places.len() { if x >= places[i].0 && x < places[i].0 + places[i].1 { return .Some(i) } }
+    .None
+}
+
+pub fn draw_menubar(list: Vec<Menu>, open: Option<MenuAt>, p: look.Palette, width: f32, mut v: ui.View<MenuMsg>) {
+    let places = title_places(list, mut v)
+    let base = v.style(ui.Style { bg: .Some(p.side_bg), hover_bg: .Some(p.side_bg), pressed_bg: .Some(p.side_bg), clip_children: true })
+    let open: Option<u64> = if open is .Some(m) { .Some(m.menu) } else { .None }
+    let font = ui.Font { line_height: 22.0, trim_line_height: false, ..look.face(MENU_FONT) }
+    v.stack("menubar", ui.Box { style: base, ..ui.Box.fixed(width, MENU_H) }) { mut v =>
+        for i in 0..list.len() {
+            if open == .Some(i) { look.round(mut v, places[i].0, 4.0, places[i].1, 22.0, p.line, 5.0) }
+            look.put(mut v, list[i].title, places[i].0 + 10.0, 4.0, places[i].1, 22.0, if open == .Some(i) { p.text } else { p.muted }, font)
+        }
+        look.fill(mut v, 0.0, MENU_H - 1.0, width, 1.0, p.line)
+    }
+    v.on_input({ move e => if e.kind is .Down { button: .Left, .. } && title_at(places, e.x) is .Some(i) { .Send(MenuMsg.Open(.Some(i))) } else { .Pass } })
+}
+
+fn menu_width(m: Menu, mut v: ui.View<MenuMsg>) -> f32 {
+    let label: f32 = 0.0
+    let keys: f32 = 0.0
+    for i in m.items {
+        label = std.num.max(label, v.measure_text(i.label, look.face(MENU_FONT)))
+        keys = std.num.max(keys, v.measure_text(first_key(i.keys), look.mono(11.5)))
+    }
+    std.f32.ceil(label + keys) + (if keys > 0.0 { 66.0 } else { 40.0 })
+}
+
+/// A command can have several keys. A menu has room for the first.
+fn first_key(keys: str) -> str { keys.split(" ")[0].clone() }
+
+/// The open menu, over everything, with a sheet below it that catches presses elsewhere.
+pub fn draw_menu(list: Vec<Menu>, at: MenuAt, p: look.Palette, width: f32, mut v: ui.View<MenuMsg>) {
+    if at.menu >= list.len() { return }
+    let places = title_places(list, mut v)
+    let m: view Menu = list[at.menu]
+    let w = menu_width(m, mut v)
+    let x = look.clamp_f(places[at.menu].0, 0.0, std.num.max(width - w - 6.0, 0.0))
+    let tall: f32 = 10.0
+    for i in m.items { tall += MENU_ROW + (if i.gap { MENU_GAP } else { 0.0 }) }
+    let veil = v.style(ui.Style { overlay: true })
+    let box = v.style(ui.Style { overlay: true, bg: .Some(p.raised), border: .Some(p.line), border_w: 1.0, radius: 8.0, shadow_blur: 22.0, shadow_dy: 8.0, shadow_alpha: 0.26, clip_children: true })
+    let on = v.style(ui.Style { bg: .Some(p.select), radius: 5.0, clip_children: true })
+    let live = v.style(ui.Style { hover_bg: .Some(p.select), radius: 5.0, clip_children: true })
+    let dead = v.style(ui.Style { clip_children: true })
+    let name = look.ink(mut v, p.text, look.face(MENU_FONT))
+    let off = look.ink(mut v, p.faint, look.face(MENU_FONT))
+    let keys = look.ink(mut v, p.muted, look.mono(11.5))
+    v.col("menu-veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: x, top: MENU_H - 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("menu", ui.Box { style: box, pad: ui.Insets.all(5.0), ..ui.Box.fixed(w, tall) }) { mut v =>
+            for i in 0..m.items.len() {
+                let it: view MenuItem = m.items[i]
+                if it.gap {
+                    v.stack("gap$i", ui.Box.fixed(w - 10.0, MENU_GAP)) { mut v => look.fill(mut v, 6.0, 5.0, w - 22.0, 1.0, p.line) }
+                }
+                v.row_ix(i, ui.Box { h: .Fixed { pt: MENU_ROW }, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: if it.off { dead } else if at.item == .Some(i) { on } else { live } }) { mut v =>
+                    if !it.off { v.on_click(.Pick { menu: at.menu, item: i }) }
+                    v.text("n", it.label, if it.off { off } else { name })
+                    v.space()
+                    if !it.keys.is_empty() { v.text("k", first_key(it.keys), keys) }
+                }
+            }
+        }
+        v.on_input({ move e => if e.kind is .Down { .. } { .Take } else { .Pass } })
+    }
+    let menu = at.menu
+    v.on_input({ move e =>
+        let over: Option<u64> = if e.y < MENU_H { title_at(places, e.x) } else { .None }
+        match e.kind {
+            .Key { key, repeat: _ } => .Send(MenuMsg.Key { key, mods: e.mods })
+            // With a menu open, the others open as the pointer passes over them.
+            .Move => if over is .Some(i) && i != menu { .Send(MenuMsg.Open(.Some(i))) } else { .Pass }
+            .Down { .. } => .Send(MenuMsg.Open(if over is .Some(i) && i != menu { .Some(i) } else { .None }))
+            .Wheel { .. } => .Take
+            _ => .Pass
+        }
+    })
+}
