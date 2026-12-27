@@ -40,6 +40,9 @@ pub fn defs_rows(defs: Vec<outline.Def>, tests: Vec<TestRow>) -> Vec<marrow_plug
     out
 }
 
+/// How `blood` calls a test.
+pub fn test_name(d: outline.Def) -> str { "${d.space}.${d.name}" }
+
 /// The verdict on the test titled `d`, when the last run had it.
 pub fn verdict_of(tests: Vec<TestRow>, d: outline.Def) -> Option<Verdict> {
     if !(d.kind is .Test) { return .None }
@@ -81,7 +84,7 @@ fn test_rows(tests: Vec<TestRow>) -> Vec<marrow_plugin.Row> {
     for t in tests {
         let detail: str = match t.verdict { .Pass => "Passed", .Fail => "Failed", .Refused => "Didn't compile" }
         if t.why is .Some(q) { detail = "${q.message}  ${place_of(q)}" }
-        out.push(marrow_plugin.Row { text: t.name.clone(), detail: move detail, dot: if t.verdict is .Pass { "good" } else { "bad" }, run: "go.test", arg: t.name.clone() })
+        out.push(marrow_plugin.Row { text: t.name.clone(), detail: move detail, dot: if t.verdict is .Pass { "good" } else { "bad" }, run: "go.test", arg: t.name.clone(), buttons: [marrow_plugin.Button { icon: "play", label: "Run", run: "test.run", arg: t.name.clone() }] })
     }
     out
 }

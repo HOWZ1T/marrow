@@ -76,7 +76,7 @@ fn plan_plugins(mut a: App) needs { std.sys.Fs, std.sys.Process } {
 }
 
 fn begin(mut a: App, mut c: Crew, stage: project.Stage) needs { std.sys.Process } {
-    if c.start_job(a.desk.project.root, if stage is .Testing { "test" } else { "check" }) {
+    if c.start_job(a.desk.project.root, if stage is .Testing { "test" } else { "check" }, if stage is .Testing { a.desk.project.only.clone() } else { [] }) {
         a.desk.project.stage = stage
     } else {
         a.desk.project.conclude([project.Problem { message: "Can't run blood. Install it, or add it to your PATH, then press F5." }])
@@ -85,6 +85,7 @@ fn begin(mut a: App, mut c: Crew, stage: project.Stage) needs { std.sys.Process 
 
 /// Take in a finished report and start what comes next.
 fn advance(mut a: App, mut c: Crew, report: str) needs { std.sys.Process, std.sys.Fs } {
+    let some = a.desk.project.stage is .Testing && !a.desk.project.only.is_empty()
     let next = a.desk.project.take_report(report, !a.is_copy())
     a.find_problems()
     match next {
@@ -92,7 +93,12 @@ fn advance(mut a: App, mut c: Crew, report: str) needs { std.sys.Process, std.sy
         .Test => begin(mut a, mut c, .Testing)
         .Nothing => {
             refresh_tree(mut a.desk.project.tree, a.desk.project.root)
-            if !a.desk.project.tests.is_empty() { a.tell_tested() }
+            a.find_programs()
+            if !some && !a.desk.project.tests.is_empty() { a.tell_tested() }
+            if !a.desk.project.wanted.is_empty() {
+                a.desk.project.only = std.mem.take(mut a.desk.project.wanted)
+                begin(mut a, mut c, .Testing)
+            }
         }
     }
 }
@@ -204,6 +210,10 @@ fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { st
                     a.desk.project.tests = []
                 } else if a.desk.project.stage is .Idle { begin(mut a, mut c, .Checking) } else { a.desk.project.again = true }
             }
+            .Test(names) => if a.desk.project.stage is .Idle {
+                a.desk.project.only = names.clone()
+                begin(mut a, mut c, .Testing)
+            } else { a.desk.project.wanted = names.clone() }
             .Theme => if a.theme == "system" { a.light = system_is_light() }
             .Plugins { fresh } => {
                 match_plugins(mut a, mut c, fresh)

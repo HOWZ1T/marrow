@@ -38,6 +38,10 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
   you've seen, and next time look at only what's new. **Open the copy** opens it as a project of its own, without running its
   tests or Git, since the agent may have changed those. Accepting changes comes next: see
   [docs/agent-review.md](docs/agent-review.md).
+- **Run, build and test.** **Run** and **Build** at the top right start the project's program in a terminal of its own, where
+  you can type to it, and **Stop** ends it. With several programs, Marrow asks once which one you mean. The triangle beside a
+  test runs that test, the double one at the top of a file runs all of its tests, and the one beside `main` runs the program.
+  The **Tests** panel can run one again, or only those that failed.
 - **Several projects at once.** Opening a project adds it to the ones that are open. With two or more, a strip on the left
   shows them all: a dot for how each one's checks stand, and a number for how much waits for you there. Press one, or
   `Alt+1` to `Alt+9`, to go to it. The others keep their files, terminals, checks and plugins going. The **Agents** panel
@@ -70,6 +74,9 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 | Shift and the wheel | Scroll sideways |
 | Middle button | Scroll the way the pointer moves: hold and move, or click, move and click again |
 | Ctrl+Shift+V | Show or hide the Markdown preview |
+| Ctrl+F5, Ctrl+Shift+F5 | Run the program, stop it |
+| Ctrl+Shift+B | Build the program |
+| Ctrl+Shift+T | Run the test at the cursor |
 | Alt+1 to Alt+9 | Go to an open project |
 | Ctrl+Shift+W | Close this project |
 | Shift+F5 | Run the tests and measure coverage |

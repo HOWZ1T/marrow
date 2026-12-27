@@ -233,6 +233,7 @@ fn App.near(a: App) -> editor.Near {
     let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
     for q in a.desk.project.problems { if q.is_in(d.path) { near.problems.push(marrow_plugin.Mark { line: q.line + 1, tone: "bad", text: q.message.clone() }) } }
     for k in d.defs { if project.verdict_of(a.desk.project.tests, k) is .Some(got) { near.verdicts.push((k.line, outline.last_line(d.buf.lines, k.line), got is .Pass)) } }
+    near.runs = a.gutter_runs()
     near
 }
 
@@ -240,6 +241,11 @@ fn App.near(a: App) -> editor.Near {
 fn draw_menus(a: App, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
     let list = a.menus()
     v.scope("bar", |move m: commands.MenuMsg| -> Msg { .Menu(move m) }, { mut v => commands.draw_menubar(list, a.menu, p, w, mut v) })
+    let tools = a.launch_bar()
+    if tools.is_empty() { return }
+    v.row("launch", ui.Box { justify: .End, align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0), ..ui.Box.fixed(w, commands.MENU_H - 1.0) }) { mut v =>
+        for i in 0..tools.len() { look.tool_button(p, i, tools[i].icon, tools[i].label, Msg.Act { run: tools[i].run.clone(), arg: "", confirm: "", owner: .None }, mut v) }
+    }
 }
 
 /// What opens over the rest: a list to pick from, or a menu.

@@ -1,0 +1,149 @@
+/// Running and building programs, and running tests on request. A program runs in a terminal of its own, so it can be
+/// typed to and stopped.
+namespace marrow
+
+/// The programs in a project: every `main` that isn't in a test, by its full name, with its file.
+fn programs_in(root: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    for rel in all_files(root) {
+        if !rel.ends_with(".blood") || rel.ends_with("_tests.blood") { continue }
+        let path = std.path.join(root, rel)
+        let text = std.sys.Fs.read_text(path) ?? continue
+        if !text.contains("fn main(") { continue }
+        for d in outline.read(textbuf.split_lines(text)) { if d.kind is .Fn && d.name == "main" { out.push((if d.space.is_empty() { "main" } else { "${d.space}.main" }, path.clone())) } }
+    }
+    out
+}
+
+/// Look for programs again.
+pub fn App.find_programs(mut a: App) needs { std.sys.Fs } {
+    a.desk.programs = if a.desk.project.root.is_empty() || a.desk.project.plain { [] } else { programs_in(a.desk.project.root) }
+    if !(a.desk.programs.any { p => p.0 == a.desk.program }) { a.desk.program = "" }
+}
+
+/// The program that Run means: the one chosen, the only one, or the one in the open file. Otherwise it takes asking.
+pub fn App.program(a: App) -> Option<str> {
+    if !a.desk.program.is_empty() { return .Some(a.desk.program.clone()) }
+    if a.desk.programs.len() == 1 { return .Some(a.desk.programs[0].0.clone()) }
+    if a.desk.editor.has_doc() { for p in a.desk.programs { if p.1 == a.desk.editor.docs[a.desk.editor.active].path { return .Some(p.0.clone()) } } }
+    .None
+}
+
+/// Whether the program or a build is at work.
+pub fn App.launched(a: App, job: str) -> bool { a.desk.terms.list.any { t => t.job == job && !t.ended } }
+
+/// Run or build a program in its own terminal, in place of the last time.
+fn App.launch(mut a: App, job: str, entry: str, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    let _ = a.save_all()
+    a.desk.terms.list.retain { t => t.job != job }
+    let id = a.desk.terms.add(if job == "build" { "Build $entry" } else { entry.clone() }, a.desk.project.root, "")
+    let i = a.desk.terms.list.len() - 1
+    a.desk.terms.list[i].job = job.clone()
+    a.desk.terms.list[i].line = if job == "run" { ["blood", "run", entry.clone()] } else { ["blood", "build", entry.clone()] }
+    // A build has nothing to be typed to.
+    if job == "build" { a.desk.terms.on = false }
+    a.desk.panels.reveal(mut a.settings.layout, "terminal")
+    a.desk.panels.typing = ""
+    asks.push(.Shell(id))
+}
+
+/// The commands about programs and tests. Returns false for one that isn't.
+fn App.launch_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool needs { std.sys.Fs } {
+    match run {
+        "run.program" | "run.build" => {
+            let job: str = if run == "run.build" { "build" } else { "run" }
+            if a.is_copy() {
+                a.desk.note = "Marrow doesn't run code from an agent's copy yet, since the agent may have written it"
+                return true
+            }
+            a.find_programs()
+            if !arg.is_empty() { a.desk.program = arg.clone() }
+            if a.desk.programs.is_empty() { a.desk.note = "There's no program here. Write a fn main() to have one." }
+            else if a.program() is .Some(entry) { a.launch(job, entry, mut asks) }
+            else {
+                a.desk.job = move job
+                open_finder(mut a, .Programs)
+            }
+        }
+        "run.choose" => {
+            a.find_programs()
+            a.desk.job = ""
+            open_finder(mut a, .Programs)
+        }
+        "run.stop" => for i in 0..a.desk.terms.list.len() { if !a.desk.terms.list[i].job.is_empty() && !a.desk.terms.list[i].ended { a.desk.terms.list[i].stop = true } }
+        "test.run" => a.ask_tests([arg.clone()], mut asks)
+        "test.file" => if a.desk.editor.has_doc() {
+            let names: Vec<str> = []
+            for d in a.desk.editor.docs[a.desk.editor.active].defs { if d.kind is .Test { names.push(project.test_name(d)) } }
+            if names.is_empty() { a.desk.note = "There are no tests in this file" } else { a.ask_tests(names, mut asks) }
+        }
+        "test.here" => if a.desk.editor.has_doc() {
+            let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
+            let at = outline.def_at(d.defs, d.buf.main().head.line)
+            if at is .Some(i) && d.defs[i].kind is .Test {
+                let name = project.test_name(d.defs[i])
+                a.ask_tests([name], mut asks)
+            } else { a.desk.note = "The cursor isn't in a test" }
+        }
+        "test.failed" => {
+            let names: Vec<str> = []
+            for t in a.desk.project.tests { if !(t.verdict is .Pass) { names.push(t.name.clone()) } }
+            if names.is_empty() { a.desk.note = "No test failed" } else { a.ask_tests(names, mut asks) }
+        }
+        _ => return false
+    }
+    true
+}
+
+fn App.ask_tests(mut a: App, names: Vec<str>, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if a.is_copy() {
+        a.desk.note = "Tests don't run in an agent's copy yet, since the agent may have written them"
+        return
+    }
+    let _ = a.save_all()
+    asks.push(.Test(names.clone()))
+}
+
+/// What the gutter offers to run: each test, and at the top of the file all of them.
+fn App.gutter_runs(a: App) -> Vec<editor.Runs> {
+    let out: Vec<editor.Runs> = []
+    if a.is_copy() { return out }
+    let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
+    let count: u64 = 0
+    let first: u64 = 0
+    for k in d.defs {
+        if !(k.kind is .Test) {
+            if k.kind is .Fn && k.name == "main" { out.push(editor.Runs { line: k.line, run: "run.program", arg: if k.space.is_empty() { "main" } else { "${k.space}.main" }, tone: "good" }) }
+            continue
+        }
+        if count == 0 { first = k.line }
+        count += 1
+        let name = project.test_name(k)
+        let tone: str = if a.desk.project.stage is .Testing && a.desk.project.runs(name) { "accent" } else { match project.verdict_of(a.desk.project.tests, k) { .Some(.Pass) => "good", .Some(_) => "bad", .None => "muted" } }
+        out.push(editor.Runs { line: k.line, run: "test.run", arg: move name, tone: move tone })
+    }
+    if count > 1 {
+        // At the namespace, which every file starts with, unless a test is already there.
+        let top: u64 = 0
+        for i in 0..d.buf.lines.len() {
+            if i > 200 { break }
+            if d.buf.lines[i].starts_with("namespace ") {
+                top = i
+                break
+            }
+        }
+        if top != first { out.push(editor.Runs { line: top, run: "test.file", arg: "", tone: "muted", all: true }) }
+    }
+    out
+}
+
+/// The buttons at the top right.
+pub fn App.launch_bar(a: App) -> Vec<marrow_plugin.Button> {
+    if a.desk.project.root.is_empty() || a.home is .Some(_) || a.desk.programs.is_empty() { return [] }
+    let out: Vec<marrow_plugin.Button> = []
+    if a.desk.programs.len() > 1 { out.push(marrow_plugin.Button { label: if a.program() is .Some(p) { p } else { "Choose a program" }, run: "run.choose" }) }
+    if a.launched("run") { out.push(marrow_plugin.Button { icon: "stop", label: "Stop", run: "run.stop" }) }
+    else { out.push(marrow_plugin.Button { icon: "play", label: "Run", run: "run.program" }) }
+    out.push(marrow_plugin.Button { icon: "build", label: if a.launched("build") { "Building" } else { "Build" }, run: if a.launched("build") { "run.stop" } else { "run.build" } })
+    out
+}

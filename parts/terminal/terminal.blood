@@ -20,6 +20,11 @@ pub struct Term {
     pub from: Option<vt.AbsPoint> = .None
     /// The program has ended. What it wrote stays until the terminal is closed.
     pub ended: bool = false
+    /// What Marrow runs in it, such as `run` or `build`, and the program with its arguments. A shell has neither.
+    pub job: str = ""
+    pub line: Vec<str> = []
+    /// Its program should end now. What it wrote stays.
+    pub stop: bool = false
 }
 
 pub struct Terms {
@@ -123,6 +128,7 @@ pub fn Term.feed(mut t: Term, bytes: [u8]) {
 pub fn Term.end(mut t: Term, code: Option<u32>) {
     t.ended = true
     t.out.clear()
+    t.stop = false
     let how = match code { .Some(0) => "It finished.", .Some(n) => "It ended with code $n.", .None => "It was stopped." }
     t.screen.feed_str("\x1b[0m\r\n\x1b[2m$how Press Enter to close this terminal.\x1b[0m")
     t.shoot()

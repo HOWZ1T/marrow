@@ -34,8 +34,6 @@ How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
 ### Everyday editing
 
-- [ ] **Run, build and debug buttons** at the top right, for the program or test you're on. Debug joins them when there's a
-  debugger.
 - [ ] **Right-click menus** that fit what's under the pointer, and that plugins can add to.
   - In code: go to definition, find usages, rename, and the actions that fit there.
   - In the file tree: new, rename, cut, copy, paste, delete, and leave out of coverage or count again.
@@ -52,7 +50,7 @@ How each one works is in [docs/agent-review.md](docs/agent-review.md).
 On Windows, Blood doesn't write the line information that ordinary debuggers need. Before the first of these starts, a
 small example has to show that markers in a copy of the code, as for coverage, can stop a program and read its variables.
 
-- [ ] **Step through code.** Run a program or a test, stop at a breakpoint, step over, into and out, and see the call stack.
+- [ ] **Step through code.** A Debug button beside Run and Build. Run a program or a test, stop at a breakpoint, step over, into and out, and see the call stack.
 - [ ] **Conditional breakpoints.** Stop only when an expression is true, or after so many hits.
 - [ ] **Variables and watches.** See what's in scope where it stopped, and keep an eye on expressions as you step.
 
@@ -73,6 +71,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Run buttons.** Run, Stop and Build at the top right, and a button beside every test, for one, a file's, or those that
+  failed. `done/run-buttons`
 - [x] **Several projects at once.** Several projects open in one window, each with its own files, checks, terminals and Git
   that keep going, and one list of the agents' work in all of them. `done/several-projects`
 - [x] **Test coverage.** How much of each file and folder your tests run, a line down every block that ran or didn't, and a

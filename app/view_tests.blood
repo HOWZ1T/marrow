@@ -71,7 +71,7 @@ test "a click lands on the character under it and a drag selects" {
         r.click(row("files", 1), 30.0, 10.0)
         let at = r.scene.rect_of(code_id()) ?? ui.Rect.zero()
         let cw = r.scene.draft.measure_text("MMMMMMMMMM", look.mono(14.0)) / 10.0
-        let x0 = at.x + 3.0 * cw + 34.0
+        let x0 = at.x + 3.0 * cw + 42.0
         r.send(.Down { x: x0 + 6.0 * cw, y: at.y + 10.0 })
         assert r.held.app.desk.editor.docs[0].buf.main().head == textbuf.Pos { line: 0, col: 6 }
         r.send(.Move { x: x0 + 11.0 * cw, y: at.y + 10.0 })

@@ -18,6 +18,9 @@ pub struct Project {
     pub stage: Stage = .Idle
     /// Another save arrived while `blood` was running.
     pub again: bool = false
+    /// The tests at work, when it isn't all of them, and the ones to run next.
+    pub only: Vec<str> = []
+    pub wanted: Vec<str> = []
     /// There's no Blood package here, so there's nothing for `blood` to check.
     pub plain: bool = false
 }
@@ -40,7 +43,8 @@ pub fn Project.take_report(mut p: Project, report: str, may_test: bool) -> Next 
         p.tests = []
     } else {
         let (rows, problems) = read_tests(report)
-        p.tests = move rows
+        if p.only.is_empty() { p.tests = move rows } else { merge(mut p.tests, rows) }
+        p.only = []
         // A failed assert is a problem in the code too, so it shows beside its line.
         for t in p.tests { if t.why is .Some(q) { problems.push(q.clone()) } }
         p.problems = move problems
@@ -49,6 +53,18 @@ pub fn Project.take_report(mut p: Project, report: str, may_test: bool) -> Next 
     p.checked = true
     .Nothing
 }
+
+/// Put new results in place of the old ones for the same tests.
+fn merge(mut tests: Vec<TestRow>, rows: Vec<TestRow>) {
+    for r in rows {
+        let at: Option<u64> = .None
+        for i in 0..tests.len() { if tests[i].name == r.name { at = .Some(i) } }
+        if at is .Some(i) { tests[i] = r.clone() } else { tests.push(r.clone()) }
+    }
+}
+
+/// Whether a test is at work.
+pub fn Project.runs(p: Project, name: str) -> bool { p.only.is_empty() || p.only.contains(name) }
 
 /// There's nothing to check, or no way to: this is all there is to say.
 pub fn Project.conclude(mut p: Project, move problems: Vec<Problem>) {
@@ -80,7 +96,7 @@ pub fn Project.no_tests(p: Project, copy: bool) -> str {
 pub fn Project.health(p: Project, copy: bool) -> (str, str) {
     match p.stage {
         .Checking => return ("Checking", "accent")
-        .Testing => return ("Running tests", "accent")
+        .Testing => return (if p.only.is_empty() { "Running tests" } else if p.only.len() == 1 { "Running 1 test" } else { "Running ${p.only.len()} tests" }, "accent")
         .Idle => {}
     }
     if p.plain { return ("Not a Blood project", "faint") }

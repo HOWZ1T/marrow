@@ -1,0 +1,97 @@
+namespace marrow
+
+priv const CODE: str = "namespace shop\n\nfn main() {\n}\n\ntest \"one\" {\n    assert true\n}\n\ntest \"two\" {\n    assert true\n}\n"
+
+priv fn shop(more: str) -> App needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all("/p/src")?
+        std.sys.write_text("/p/src/main.blood", CODE)?
+        std.sys.write_text("/p/src/main_tests.blood", "namespace shop\n\nfn main() {}\n")?
+        if !more.is_empty() { std.sys.write_text("/p/src/$more.blood", "namespace $more\n\npub fn main() -> u8 { 0 }\n")? }
+    } catch { _ => {} }
+    let a = App.open("/p", "p")
+    a.find_programs()
+    let _ = a.open_file("/p/src/main.blood")
+    a
+}
+
+priv fn press(mut a: App, run: str, arg: str) -> Vec<Ask> needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    a.act(run, arg, .None, mut asks, Extent {})
+    asks
+}
+
+priv fn tests_in(asks: Vec<Ask>) -> Vec<str> {
+    for k in asks { if k is .Test(names) { return names.clone() } }
+    []
+}
+
+test "Run starts the only program in a terminal of its own, again and again" {
+    provide { std.sys.MemFs } {
+        let a = shop("")
+        assert a.program() == .Some("shop.main")
+        assert press(mut a, "run.program", "").len() == 1
+        assert a.desk.terms.list.len() == 1
+        assert a.desk.terms.list[0].line == ["blood", "run", "shop.main"]
+        assert a.launched("run") && a.launch_bar().map { b => b.label.clone() } == ["Stop", "Build"]
+        let _ = press(mut a, "run.program", "")
+        assert a.desk.terms.list.len() == 1
+        let _ = press(mut a, "run.stop", "")
+        assert a.desk.terms.list[0].stop
+        // A build goes beside it.
+        let _ = press(mut a, "run.build", "")
+        assert a.desk.terms.list.len() == 2
+        assert !a.desk.terms.on
+    }
+}
+
+test "with several programs, Run asks once which one is meant" {
+    provide { std.sys.MemFs } {
+        let a = shop("admin")
+        let _ = a.open_file("/p/src/main_tests.blood")
+        assert a.program() is .None
+        assert press(mut a, "run.program", "").is_empty()
+        assert a.finder is .Some(_)
+        let asks: Vec<Ask> = []
+        update(mut a, .Find(.Pick(0)), mut asks)
+        assert a.finder is .None && a.desk.program == "admin.main"
+        assert a.desk.terms.list[0].line == ["blood", "run", "admin.main"]
+        let _ = press(mut a, "run.program", "")
+        assert a.finder is .None
+    }
+}
+
+test "a test runs by itself, with its file's, or because it failed" {
+    provide { std.sys.MemFs } {
+        let a = shop("")
+        assert tests_in(press(mut a, "test.run", "shop.one")) == ["shop.one"]
+        assert tests_in(press(mut a, "test.file", "")) == ["shop.one", "shop.two"]
+        a.desk.editor.go(6, 0)
+        assert tests_in(press(mut a, "test.here", "")) == ["shop.one"]
+        a.desk.editor.go(2, 0)
+        assert tests_in(press(mut a, "test.here", "")).is_empty()
+        assert a.desk.note == "The cursor isn't in a test"
+        a.desk.project.tests = [project.TestRow { name: "shop.one", verdict: .Pass, cached: false }, project.TestRow { name: "shop.two", verdict: .Fail, cached: false }]
+        assert tests_in(press(mut a, "test.failed", "")) == ["shop.two"]
+        // The gutter has the program, both tests, and all of them at the top.
+        assert a.gutter_runs().map { r => "${r.line} ${r.run} ${r.tone}" } == ["2 run.program good", "5 test.run good", "9 test.run bad", "0 test.file muted"]
+    }
+}
+
+test "results of some tests leave the others as they were" {
+    let p = project.Project { stage: .Testing, only: ["shop.two"], tests: [project.TestRow { name: "shop.one", verdict: .Pass, cached: false }, project.TestRow { name: "shop.two", verdict: .Fail, cached: false }] }
+    let next = p.take_report("{\"choices\":[{\"name\":\"shop.two\"}]}", true)
+    assert next is .Nothing && p.only.is_empty()
+    assert p.tests.len() == 2 && p.failed() == 0
+}
+
+test "nothing runs from an agent's copy" {
+    provide { std.sys.MemFs } {
+        let _ = shop("")
+        let _ = try std.sys.Fs.make_dir_all("/cfg/review/1-x/copy/p")
+        let a = App.with("/cfg/review/1-x/copy/p", "p", "/cfg")
+        assert press(mut a, "run.program", "").is_empty()
+        assert a.desk.terms.list.is_empty()
+        assert press(mut a, "test.run", "shop.one").is_empty()
+    }
+}

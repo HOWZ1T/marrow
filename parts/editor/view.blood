@@ -9,9 +9,23 @@ pub struct Near {
     pub problems: Vec<marrow_plugin.Mark> = []
     /// Lines with a test on them, and whether it passed.
     pub verdicts: Vec<(u64, u64, bool)> = []
+    pub runs: Vec<Runs> = []
     /// Commands to suggest when nothing is open, and their keys.
     pub hints: Vec<(str, str)> = []
 }
+
+/// Something the gutter offers to run on a line.
+pub struct Runs {
+    pub line: u64
+    pub run: str
+    pub arg: str
+    pub tone: str
+    /// It runs several at once.
+    pub all: bool = false
+}
+
+/// How much of the gutter its buttons take.
+const RUN_W: f32 = 19.0
 
 /// A tab's room beside its name: the space around it and the cross.
 const TAB_PAD: f32 = 48.0
@@ -92,7 +106,7 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
     if !(cw > 1.0) { cw = t.size * 0.6 }
     let lines = if e.has_doc() { e.docs[e.active].buf.lines.len() } else { 1 }
     let wide = digits(lines)
-    let gutter = (if wide < 3 { 3 } else { wide }).to_f32() * cw + 34.0
+    let gutter = (if wide < 3 { 3 } else { wide }).to_f32() * cw + 42.0
     let room = (width - gutter - 12.0) / cw
     let ext = Extent { rows: (height / t.line).to_u64(), cols: if room > 10.0 { room.to_u64() } else { 10 } }
     let top = if e.has_doc() { e.docs[e.active].top } else { 0.0 }
@@ -111,6 +125,7 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
             bar.paint(top * t.line, s.holds(""), p, mut v)
             s.paint("", p, mut v)
             if e.search is .Some(q) { paint_search(q, p, width, mut v) }
+            paint_runs(near.runs, top, t.line, height, p, mut v)
         } else { paint_welcome(near.hints, p, width, height, mut v) }
     }
     v.on_input({ move i =>
@@ -124,7 +139,7 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
             match i.kind {
                 .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext })
                 .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
-                .Down { button, clicks } => if button is .Left { .Send(Msg.Press { line, cell, clicks, mods: i.mods, gutter: x < gutter - 10.0 }) } else { .Pass }
+                .Down { button, clicks } => if button is .Left && x < RUN_W && run_at(near.runs, line) is .Some(k) { .Send(Msg.Act { run: near.runs[k].run.clone(), arg: near.runs[k].arg.clone(), confirm: "", owner: .None }) } else if button is .Left { .Send(Msg.Press { line, cell, clicks, mods: i.mods, gutter: x < gutter - 10.0 }) } else { .Pass }
                 .Move => if e.selecting { .Send(Msg.DragTo { line, cell, ext }) } else { .Pass }
                 .Up { button: _ } | .Cancel => .Send(Msg.Release)
                 .Wheel { dx, dy, precise: _ } => {
@@ -135,6 +150,24 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
             }
         }
     })
+}
+
+fn run_at(runs: Vec<Runs>, line: u64) -> Option<u64> {
+    for i in 0..runs.len() { if runs[i].line == line { return .Some(i) } }
+    .None
+}
+
+/// The buttons in the gutter: one triangle runs what's on the line, and two run them all.
+fn paint_runs(runs: Vec<Runs>, top: f32, lh: f32, height: f32, p: look.Palette, mut v: ui.View<Msg>) {
+    if runs.is_empty() { return }
+    v.canvas("runs", ui.Size { w: RUN_W, h: height }) { mut c, _ =>
+        for r in runs {
+            let y = (r.line.to_f32() - top) * lh + lh / 2.0
+            if y < -lh || y > height + lh { continue }
+            let ink = p.named(r.tone)
+            for x in if r.all { [3.0f32, 9.0] } else { [6.0f32, 6.0] } { c.tri_solid(ui.canvas.Pt { x, y: y - 5.0 }, ui.canvas.Pt { x: x + 8.0, y }, ui.canvas.Pt { x, y: y + 5.0 }, ink, 0) }
+        }
+    }
 }
 
 /// About how many cells the longest line takes.
@@ -221,7 +254,7 @@ fn paint_code(e: Editor, near: Near, t: Type, p: look.Palette, width: f32, heigh
             } else if !noted && i + 1 == m.line {
                 // The first note on a line has the room after the code.
                 noted = true
-                look.round(mut v, 7.0, y + lh / 2.0 - 3.5, 7.0, 7.0, c, 3.5)
+                if run_at(near.runs, i) is .None { look.round(mut v, 7.0, y + lh / 2.0 - 3.5, 7.0, 7.0, c, 3.5) }
                 let end = gutter + (look.cell_of(line, line.len()).to_f32() - d.left + 3.0) * cw
                 look.put(mut v, m.text, end, y, 2000.0, lh, c, ui.Font { size_pt: t.size - 1.5, ..font })
             }

@@ -113,6 +113,17 @@ pub fn query_line<M>(query: str, hint: str, p: Palette, mut v: ui.View<M>) {
 /// The room a symbol takes in a row of buttons.
 pub const TOOL_W: f32 = 30.0
 
+/// A button with a symbol and its name. The symbol for running is green, and the one for stopping red.
+pub fn tool_button<M>(p: Palette, i: u64, icon: str, label: str, move msg: M, mut v: ui.View<M>) {
+    let style = v.style(ui.Style { hover_bg: .Some(p.line), radius: 5.0 })
+    let name = ink(mut v, p.text, face(12.5))
+    v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 23.0 }, align: .Center, gap: 5.0, pad: ui.Insets.xy(8.0, 0.0), style }) { mut v =>
+        v.on_click(move msg)
+        if !icon.is_empty() { draw_icon(mut v, "i", icon, if icon == "play" { p.good } else if icon == "stop" { p.bad } else { p.muted }) }
+        v.text("l", label, name)
+    }
+}
+
 /// A quiet button in a bar or a row: a symbol when it has one, or its name.
 pub fn bar_button<M>(p: Palette, i: u64, icon: str, label: str, on: bool, move msg: M, mut v: ui.View<M>) {
     if !icon.is_empty() {

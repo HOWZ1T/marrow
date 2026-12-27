@@ -72,6 +72,17 @@ const TERMINAL: [(str, str, str); 4] = [
     ("terminal.close", "Close terminal", "")
 ]
 
+/// Commands to run programs and tests, for `App.launch_act`.
+const LAUNCH: [(str, str, str); 7] = [
+    ("run.program", "Run the program", "Ctrl+F5")
+    ("run.build", "Build the program", "Ctrl+Shift+B")
+    ("run.stop", "Stop the program", "Ctrl+Shift+F5")
+    ("run.choose", "Choose which program to run", "")
+    ("test.here", "Run the test at the cursor", "Ctrl+Shift+T")
+    ("test.file", "Run the tests in this file", "")
+    ("test.failed", "Run the tests that failed", "")
+]
+
 /// Commands about the open projects, which `App.desk_act` runs. `project.1` to `project.9` go to one by its place.
 const DESKS: [(str, str, str); 3] = [
     ("project.close", "Close this project", "Ctrl+Shift+W")
@@ -88,6 +99,7 @@ pub fn App.wire(mut a: App) {
         out.push(commands.Command { id: "show.${p.id}", label: "Show ${p.title}", keys: move keys })
     }
     for c in TERMINAL { out.push(commands.Command { id: c.0.clone(), label: c.1.clone(), keys: c.2.clone() }) }
+    for c in LAUNCH { out.push(commands.Command { id: c.0.clone(), label: c.1.clone(), keys: c.2.clone() }) }
     for c in DESKS { out.push(commands.Command { id: c.0.clone(), label: c.1.clone(), keys: c.2.clone() }) }
     for n in 1..10u64 { out.push(commands.Command { id: "project.$n", label: "Go to project $n", keys: "Alt+$n" }) }
     for c in a.desk.plugin_commands { out.push(c.clone()) }
@@ -104,7 +116,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             return
         }
     }
-    if a.desk_act(run, arg, mut asks) || a.home_act(run, arg, mut asks) || a.terminal_act(run, arg, mut asks) { return }
+    if a.launch_act(run, arg, mut asks) || a.desk_act(run, arg, mut asks) || a.home_act(run, arg, mut asks) || a.terminal_act(run, arg, mut asks) { return }
     if run.starts_with("show.") {
         a.desk.panels.show(mut a.settings.layout, run[5..run.len()].clone())
         return

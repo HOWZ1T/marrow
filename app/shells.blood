@@ -21,11 +21,28 @@ fn shells_of(chosen: str, usual: str) -> Vec<Vec<str>> {
     out
 }
 
+/// How to start a program of Marrow's own. On Windows `blood` can be a script, which only `cmd` knows how to run.
+fn ways_to_run(line: Vec<str>) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = [line.clone()]
+    if std.os.target() is .Windows {
+        let by: Vec<str> = ["cmd.exe", "/c"]
+        for w in line { by.push(w.clone()) }
+        out.push(move by)
+    }
+    out
+}
+
 /// Start the program for terminal `id`. Returns what went wrong, or nothing.
 fn Crew.open_shell(mut c: Crew, mut a: App, id: u64) -> str needs { pty.PtySys, std.os.Libc } {
     let i = a.desk.terms.find(id) ?? return ""
     let size = pty.WinSize.new(a.desk.terms.room.rows.to_u16(), a.desk.terms.room.cols.to_u16())
-    for line in shells_of(a.settings.shell, a.shell) {
+    let own = a.desk.terms.list[i].line.clone()
+    if !own.is_empty() {
+        let said: str = ""
+        for w in own { said.push("$w ") }
+        a.desk.terms.list[i].feed(std.bytes.of_str("\x1b[2m$said\x1b[0m\r\n").view_of())
+    }
+    for line in if own.is_empty() { shells_of(a.settings.shell, a.shell) } else { ways_to_run(own) } {
         let options = pty.SpawnOptions { cwd: a.desk.terms.list[i].folder.clone(), env: .Overlay { set: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Marrow")], unset: [] }, size }
         let got = try pty.Pty.spawn(line[0], line[1..line.len()], options)
         match move got {
@@ -33,7 +50,7 @@ fn Crew.open_shell(mut c: Crew, mut a: App, id: u64) -> str needs { pty.PtySys, 
                 // A program that doesn't read would otherwise hold up the window.
                 if p.wait_handle().as_raw_fd() is .Some(fd) { let _ = try std.os.fcntl_nonblocking(fd, true) }
                 c.shells.push_linear(Shell { id, pty: move p })
-                a.desk.terms.list[i].name = words.leaf(words.slashes(line[0]))
+                if own.is_empty() { a.desk.terms.list[i].name = words.leaf(words.slashes(line[0])) }
                 a.desk.terms.list[i].told = a.desk.terms.room
                 return ""
             }
@@ -41,6 +58,7 @@ fn Crew.open_shell(mut c: Crew, mut a: App, id: u64) -> str needs { pty.PtySys, 
         }
     }
     a.desk.terms.remove(i)
+    if !own.is_empty() { return "Can't run blood. Install it, or add it to your PATH." }
     "Can't start a shell. Set \"shell\" in settings.json to the one you use."
 }
 
@@ -81,7 +99,7 @@ fn Crew.serve(mut c: Crew, mut a: App) -> bool needs { pty.PtySys, std.os.Libc }
                 a.desk.terms.list[i].first = ""
             }
         }
-        if open && sent {
+        if open && sent && !a.desk.terms.list[i].stop {
             k += 1
             continue
         }
@@ -89,7 +107,7 @@ fn Crew.serve(mut c: Crew, mut a: App) -> bool needs { pty.PtySys, std.os.Libc }
         c.end_shell(k)
         changed = true
         // `exit` closes a terminal, as people expect. One that failed stays, so its last words can be read.
-        if code is .Some(0) {
+        if code is .Some(0) && a.desk.terms.list[i].job.is_empty() {
             a.desk.terms.remove(i)
             a.lost = true
         } else { a.desk.terms.list[i].end(code) }

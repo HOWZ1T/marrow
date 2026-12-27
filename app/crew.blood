@@ -36,11 +36,12 @@ fn put_job(mut c: Crew, move next: Option<std.sys.IoChild>) needs { std.sys.Proc
     }
 }
 
-/// Start `blood --json VERB` in `root`.
-fn Crew.start_job(mut c: Crew, root: str, verb: str) -> bool needs { std.sys.Process } {
+/// Start `blood --json VERB NAMES...` in `root`.
+fn Crew.start_job(mut c: Crew, root: str, verb: str, names: Vec<str>) -> bool needs { std.sys.Process } {
     let cmd = std.sys.command("blood")
     std.sys.arg(mut cmd, "--json")
     std.sys.arg(mut cmd, verb)
+    for n in names { std.sys.arg(mut cmd, n) }
     std.sys.in_dir(mut cmd, root)
     c.out.clear()
     let got = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false })

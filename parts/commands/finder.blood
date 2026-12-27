@@ -2,7 +2,7 @@
 namespace commands
 
 @derive(Copy, Eq)
-pub enum FinderKind { Files, Commands, Symbols, Themes }
+pub enum FinderKind { Files, Commands, Symbols, Themes, Programs }
 
 /// What a list shows beside an item: a symbol, or the keys for it.
 pub struct Extra { pub icon: str = "", pub tone: str = "", pub keys: str = "" }
@@ -87,7 +87,7 @@ pub fn Finder.draw(f: Finder, p: look.Palette, width: f32, mut v: ui.View<Finder
     let name = look.ink(mut v, p.text, look.face(13.5))
     let soft = look.ink(mut v, p.muted, look.face(12.5))
     let keys = look.ink(mut v, p.muted, look.mono(12.0))
-    let hint: str = match f.kind { .Files => "Go to file", .Commands => "Run a command", .Symbols => "Go to definition", .Themes => "Choose a theme" }
+    let hint: str = match f.kind { .Files => "Go to file", .Commands => "Run a command", .Symbols => "Go to definition", .Themes => "Choose a theme", .Programs => "Choose a program" }
     v.col("veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: (width - w) / 2.0, top: 64.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("finder", ui.Box { w: .Fixed { pt: w }, style: box, pad: ui.Insets.all(6.0) }) { mut v =>
             v.row("query", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 1.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => look.query_line(f.query, hint, p, mut v) }

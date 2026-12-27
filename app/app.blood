@@ -110,6 +110,8 @@ pub enum Ask {
     /// Open a folder in a window of its own.
     Window(str)
     Check
+    /// Run only these tests.
+    Test(Vec<str>)
     Quit
     Theme
     /// Match the running plugins to the list. `fresh` looks for them again first.
@@ -166,6 +168,8 @@ pub fn App.rebuild(mut a: App) {
                 }
                 "tests" => {
                     a.desk.panels.list[k].rows = project.test_rows(a.desk.project.tests)
+                    a.desk.panels.list[k].buttons = if a.desk.project.tests.is_empty() { [] } else { [marrow_plugin.Button { label: "Run all", run: "check.run" }] }
+                    if failed > 0 { a.desk.panels.list[k].buttons.push(marrow_plugin.Button { label: "Run failed", run: "test.failed" }) }
                     a.desk.panels.list[k].badge = if failed > 0 { "$failed failed" } else { count_of(a.desk.project.tests.len()) }
                     a.desk.panels.list[k].tone = if failed > 0 { "bad" } else { "" }
                     a.desk.panels.list[k].empty = a.desk.project.no_tests(a.is_copy())

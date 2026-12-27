@@ -27,6 +27,12 @@ pub struct Desk {
     /// Lines waiting to go to plugins, with who gets them.
     outbox: Vec<(u64, str)> = []
 
+    /// The programs here, each with its file, and the one that was chosen to run.
+    programs: Vec<(str, str)> = []
+    program: str = ""
+    /// What to do with the program once it's picked: `run`, `build` or nothing.
+    job: str = ""
+
     /// The first check has been asked for.
     started: bool = false
     /// The check at work was asked for by the user, not by saving.
