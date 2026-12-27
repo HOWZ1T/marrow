@@ -25,16 +25,37 @@ pub struct Cell { pub spans: Vec<Span> = [] }
 @derive(std.Json)
 pub struct Cells { pub cells: Vec<Cell> = [] }
 
+/// One line of a `diff` block.
+@derive(std.Json)
+pub struct DiffLine {
+    /// `cut`, `add`, `gap` for lines that were left out, or empty for a line on both sides.
+    @std.Json(omit_empty: true) pub side: str = ""
+    /// Its number on each side, from 1. 0 when it isn't there.
+    pub old: u64 = 0
+    pub new: u64 = 0
+    @std.Json(omit_empty: true) pub text: str = ""
+    /// The bytes that differ from the line it replaced, as pairs of start and end.
+    @std.Json(omit_empty: true) pub marks: Vec<u64> = []
+    /// What a press on a `gap` does.
+    @std.Json(omit_empty: true) pub run: str = ""
+    @std.Json(omit_empty: true) pub arg: str = ""
+}
+
 /// A piece of a page, one under the other.
 ///
 /// | `kind` | Shows | Fields |
 /// |---|---|---|
 /// | `text` | a paragraph | `spans`, `indent` |
-/// | `heading` | a heading | `spans`, `level` from 1 to 6, `id` for links to it |
+/// | `heading` | a heading | `spans`, `level` from 1 to 6, `id` for links to it, `mark` for a symbol before it, and `buttons` at its right end |
 /// | `item` | a list item | `spans`, `indent`, `mark`: `-`, a number such as `1.`, `[ ]` or `[x]` |
 /// | `code` | code, with a button that copies it | `text`, `lang`, `indent` |
 /// | `table` | a table | `rows`, the first being its header, and `align`: `l`, `c` or `r` for each column |
 /// | `rule` | a line across | |
+/// | `diff` | two versions of some code | `lines`, `lang`, and `split` for side by side where there's room |
+/// | `actions` | a row of buttons | `buttons`: spans with a `run`, the main one `bold` |
+///
+/// A page with a `diff`, or with buttons beside a heading, is as wide as its window. Any other keeps to a width
+/// that reads well.
 @derive(std.Json)
 pub struct Block {
     pub kind: str
@@ -50,6 +71,9 @@ pub struct Block {
     @std.Json(omit_empty: true) pub lang: str = ""
     @std.Json(omit_empty: true) pub rows: Vec<Cells> = []
     @std.Json(omit_empty: true) pub align: str = ""
+    @std.Json(omit_empty: true) pub buttons: Vec<Span> = []
+    @std.Json(omit_empty: true) pub lines: Vec<DiffLine> = []
+    pub split: bool = false
 }
 
 /// A page's words without their styles.

@@ -1,0 +1,126 @@
+/// The shortest way from one list to another, by Myers' method: what stays, what goes and what comes.
+namespace marrow.review
+
+/// A stretch of one kind. `Same` covers `len` items of both lists, and the others of only one.
+@derive(Copy, Eq, Show)
+pub struct Run { pub side: Side, pub old: u64, pub new: u64, pub len: u64 }
+
+/// Past this many differences the shortest way isn't worth finding, and the whole middle is replaced.
+const FAR: u64 = 3000
+
+pub fn runs(a: Vec<str>, b: Vec<str>) -> Vec<Run> {
+    // Numbers compare faster than text.
+    let known: Map<str, u64> = Map.new()
+    let x = numbers(a, mut known)
+    let y = numbers(b, mut known)
+    let head: u64 = 0
+    while head < x.len() && head < y.len() && x[head] == y[head] { head += 1 }
+    let tail: u64 = 0
+    while tail < x.len() - head && tail < y.len() - head && x[x.len() - 1 - tail] == y[y.len() - 1 - tail] { tail += 1 }
+    let n = x.len() - head - tail
+    let m = y.len() - head - tail
+    let steps = middle(x, y, head, n, m)
+    let out: Vec<Run> = []
+    add(mut out, .Same, 0, 0, head)
+    for s in steps { add(mut out, s.side, s.old, s.new, s.len) }
+    add(mut out, .Same, head + n, head + m, tail)
+    out
+}
+
+priv fn numbers(list: Vec<str>, mut known: Map<str, u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for s in list {
+        let next = known.len()
+        let id = if known.get_view(s) is .Some(i) { i.to_owned() } else { next }
+        if id == next { let _ = known.insert(s.clone(), next) }
+        out.push(id)
+    }
+    out
+}
+
+priv fn add(mut out: Vec<Run>, side: Side, old: u64, new: u64, len: u64) {
+    if len == 0 { return }
+    let n = out.len()
+    if n > 0 && out[n - 1].side == side { out[n - 1].len += len } else { out.push(Run { side, old, new, len }) }
+}
+
+/// Everything between the ends the lists share, which start at `head` and are `n` and `m` long.
+priv fn middle(x: Vec<u64>, y: Vec<u64>, head: u64, n: u64, m: u64) -> Vec<Run> {
+    if n == 0 || m == 0 { return replaced(head, n, m) }
+    let ni = n.to_i64()
+    let mi = m.to_i64()
+    let most = if n + m < FAR { n + m } else { FAR }
+    let zero = most.to_i64() + 1
+    // The furthest place in `x` reached on each diagonal, and what that was before each round.
+    let far: Vec<i64> = Vec.filled(2 * most + 3, 0)
+    let past: Vec<Vec<i64>> = []
+    let found: Option<i64> = .None
+    for d in 0..(most.to_i64() + 1) {
+        past.push(far[(zero - d - 1).to_u64()..(zero + d + 2).to_u64()].to_vec())
+        let k = -d
+        while k <= d {
+            let at = (zero + k).to_u64()
+            let i = if k == -d || (k != d && far[at - 1] < far[at + 1]) { far[at + 1] } else { far[at - 1] + 1 }
+            let j = i - k
+            while i < ni && j < mi && x[head + i.to_u64()] == y[head + j.to_u64()] {
+                i += 1
+                j += 1
+            }
+            far[at] = i
+            if i >= ni && j >= mi {
+                found = .Some(d)
+                break
+            }
+            k += 2
+        }
+        if found is .Some(_) { break }
+    }
+    let last = found ?? return replaced(head, n, m)
+    // Walk back from the end, then turn it around.
+    let back: Vec<Run> = []
+    let i = ni
+    let j = mi
+    let d = last
+    while d >= 0 {
+        let was: view Vec<i64> = past[d.to_u64()]
+        let k = i - j
+        let here = (k + d + 1).to_u64()
+        let up = k == -d || (k != d && was[here - 1] < was[here + 1])
+        let i0 = if d == 0 { 0 } else if up { was[here + 1] } else { was[here - 1] }
+        let j0 = if d == 0 { 0 } else if up { i0 - k - 1 } else { i0 - k + 1 }
+        let start = if d == 0 { 0 } else if up { i0 } else { i0 + 1 }
+        if i > start { back.push(Run { side: .Same, old: head + start.to_u64(), new: head + (start - k).to_u64(), len: (i - start).to_u64() }) }
+        if d > 0 { back.push(if up { Run { side: .Add, old: head + i0.to_u64(), new: head + j0.to_u64(), len: 1 } } else { Run { side: .Cut, old: head + i0.to_u64(), new: head + j0.to_u64(), len: 1 } }) }
+        i = i0
+        j = j0
+        d -= 1
+    }
+    let out: Vec<Run> = []
+    for r in 0..back.len() { out.push(back[back.len() - 1 - r]) }
+    cuts_first(out)
+}
+
+priv fn replaced(head: u64, n: u64, m: u64) -> Vec<Run> {
+    let out: Vec<Run> = []
+    add(mut out, .Cut, head, head, n)
+    add(mut out, .Add, head + n, head, m)
+    out
+}
+
+/// Between two stretches that stay, show everything that goes before everything that comes.
+priv fn cuts_first(list: Vec<Run>) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let i: u64 = 0
+    while i < list.len() {
+        if list[i].side == .Same {
+            add(mut out, .Same, list[i].old, list[i].new, list[i].len)
+            i += 1
+            continue
+        }
+        let end = i
+        while end < list.len() && list[end].side != .Same { end += 1 }
+        for side in [Side.Cut, Side.Add] { for k in i..end { if list[k].side == side { add(mut out, side, list[k].old, list[k].new, list[k].len) } } }
+        i = end
+    }
+    out
+}

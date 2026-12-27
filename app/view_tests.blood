@@ -217,7 +217,7 @@ test "a page follows its links, copies code and scrolls no further than its end"
         let at = r.scene.rect_of(code) ?? return assert false
         let start = r.held.app.editor.docs[r.held.app.editor.active].top
         assert start == 0.0
-        r.click(code, pageview.page_left(at.w) + 8.0, pageview.page_top(at.w) + 12.0)
+        r.click(code, pageview.page_left([], at.w) + 8.0, pageview.page_top(at.w) + 12.0)
         let after = r.held.app.editor.docs[r.held.app.editor.active].top
         assert after > 200.0
         // The end is as far as it goes.

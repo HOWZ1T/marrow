@@ -14,7 +14,6 @@ Nothing right now.
 
 How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
-- [ ] **Review screen.** Changes grouped by definition, side by side or inline, with only what's new since you last looked.
 - [ ] **Accept and reject.** By block, definition, file or everything. Partial accepts are checked, and can be undone.
 - [ ] **Notes.** Change requests and questions, sent together or at once. Any note can become a rule in `AGENTS.md`.
 - [ ] **Blood tools for agents.** A tool server that any agent can use: read and answer notes, one definition's source,
@@ -48,6 +47,8 @@ These aren't agreed yet. Accept, drop or reorder them.
 
 ## Done
 
+- [x] **Review screen.** An agent's changes by definition, side by side or inline, who uses what changed, and only what's new
+  since you last looked. `done/review-screen`
 - [x] **Modules.** The editor, panels, start screen, commands and project are separate packages with their own state, and only
   the shell touches files and programs. `done/modules`
 - [x] **Shortcut profiles and autosave.** Change any shortcut, keep sets of them, and files that save themselves.

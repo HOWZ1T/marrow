@@ -16,6 +16,8 @@ pub struct Doc {
     read_only: bool = false
     /// Formatted text, in place of code. Then `top` is in points.
     page: Vec<page.Block> = []
+    /// The block to show at the top, until something scrolls.
+    goal: str = ""
     /// The plugin that shows it.
     owner: Option<u64> = .None
     /// Where the code was scrolled to before a page took its place.
@@ -118,14 +120,15 @@ fn motion(key: ui.KeyIn, mods: ui.Mods, rows: u64) -> Option<textbuf.Motion> {
 fn page_key(mut d: Doc, key: ui.KeyIn, mods: ui.Mods, ext: Extent) {
     let screen = ext.tall - 40.0
     let to = match key {
-        .Up => d.top - 40.0
-        .Down => d.top + 40.0
-        .PageUp => d.top - screen
-        .PageDown => d.top + screen
-        .Space => if mods.shift { d.top - screen } else { d.top + screen }
+        .Up => ext.top - 40.0
+        .Down => ext.top + 40.0
+        .PageUp => ext.top - screen
+        .PageDown => ext.top + screen
+        .Space => if mods.shift { ext.top - screen } else { ext.top + screen }
         .Home => 0.0
         .End => ext.end
         _ => return
     }
     d.top = look.clamp_f(to, 0.0, ext.end)
+    d.goal = ""
 }

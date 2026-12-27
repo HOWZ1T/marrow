@@ -148,14 +148,14 @@ fn longest(lines: Vec<str>) -> f32 {
 fn draw_page_tab(e: Editor, s: look.Scroller, p: look.Palette, width: f32, height: f32, base_ext: Extent, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
     let d: view Doc = e.docs[e.active]
-    let l = pageview.lay_page(d.page, d.top, p, width, height, mut v)
+    let l = pageview.lay_page(d.page, d.top, d.goal, p, width, height, mut v)
     let bar = look.Bar.of(width, height, l.end)
     v.stack("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
         pageview.paint_page(d.page, l, p, mut v)
         bar.paint(l.top, s.holds(""), p, mut v)
         s.paint("", p, mut v)
     }
-    let ext = Extent { tall: height, end: l.end, ..base_ext }
+    let ext = Extent { tall: height, top: l.top, end: l.end, ..base_ext }
     let owner = d.owner
     v.on_input({ move i =>
         if s.hear(i, look.Scroll { what: "", bar, top: l.top, unit: 1.0 }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {

@@ -25,6 +25,8 @@ pub struct Pan {
     pub y0: f32
     pub x: f32
     pub y: f32
+    /// Where it's scrolled to when this starts, in the steps below.
+    pub top: f32 = 0.0
     /// Points in one step of what scrolls: a line of code, a row, or a point.
     pub unit: f32
     /// As far as it goes, in points down and in cells to the right.
@@ -75,8 +77,9 @@ pub fn Scroller.update(mut s: Scroller, move m: ScrollMsg) -> Option<Shift> {
             .None
         }
         .PanStart(q) => {
+            let from = Shift { what: q.what.clone(), top: .Some(q.top) }
             s.pan = .Some(move q)
-            .None
+            .Some(from)
         }
         .PanMove { x, y } => {
             if std.mem.take(mut s.pan) is .Some(q) {
@@ -150,7 +153,7 @@ pub fn Scroller.hear(a: Scroller, e: ui.InputEvent, s: Scroll) -> Option<ScrollM
             if pans { return .Some(ScrollMsg.PanStop) }
             if button is .Middle {
                 if s.bar.end <= 0.0 && s.wide <= 0.0 { return .None }
-                return .Some(ScrollMsg.PanStart(Pan { what: s.what.clone(), x0: e.x, y0: e.y, x: e.x, y: e.y, unit: s.unit, end: s.bar.end, wide: s.wide, cell: s.cell }))
+                return .Some(ScrollMsg.PanStart(Pan { what: s.what.clone(), x0: e.x, y0: e.y, x: e.x, y: e.y, top: s.top / s.unit, unit: s.unit, end: s.bar.end, wide: s.wide, cell: s.cell }))
             }
             if button is .Left && s.bar.end > 0.0 && e.x >= s.bar.width - BAR_W {
                 let y = s.bar.y(s.top)

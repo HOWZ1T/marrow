@@ -6,7 +6,8 @@ namespace editor
 pub struct Extent {
     rows: u64 = 30
     cols: u64 = 80
-    /// How far a page can scroll, and how much of it shows, in points.
+    /// Where a page is scrolled to, how far it can go, and how much of it shows, in points.
+    top: f32 = 0.0
     end: f32 = 0.0
     tall: f32 = 0.0
 }
@@ -137,6 +138,7 @@ pub fn Editor.update(mut e: Editor, move msg: Msg) {
 pub fn Editor.shift(mut e: Editor, to: look.Shift) {
     if !e.has_doc() { return }
     e.docs[e.active].top = to.from(e.docs[e.active].top)
+    e.docs[e.active].goal = ""
     e.docs[e.active].left = to.across(e.docs[e.active].left)
 }
 
@@ -356,6 +358,7 @@ priv fn Editor.show(mut e: Editor, owner: u64, act: marrow_plugin.Act, front: bo
     d.lang = act.lang.clone()
     d.read_only = true
     d.page = act.blocks.clone()
+    d.goal = act.at.clone()
     d.owner = .Some(owner)
     d.marks.clear()
     d.buf.dirty_from = .Some(0)
@@ -363,6 +366,7 @@ priv fn Editor.show(mut e: Editor, owner: u64, act: marrow_plugin.Act, front: bo
     for k in 0..e.docs.len() {
         if e.docs[k].path == path {
             d.top = e.docs[k].top
+            if d.goal.is_empty() { d.goal = e.docs[k].goal.clone() }
             e.docs[k] = move d
             if front { e.active = k }
             return

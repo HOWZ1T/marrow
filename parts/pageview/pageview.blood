@@ -200,6 +200,8 @@ fn margins(b: page.Block, first: bool, last_item: bool) -> (f32, f32) {
         "heading" => (if first { 0.0 } else if b.level < 3 { 20.0 } else { 12.0 }, if b.level < 3 { 18.0 } else { 6.0 })
         "item" => (0.0, if last_item { 12.0 } else { 4.0 })
         "code" => (2.0, 16.0)
+        "diff" => (0.0, 24.0)
+        "actions" => (0.0, 14.0)
         "table" => (2.0, 18.0)
         "rule" => (12.0, 24.0)
         _ => (0.0, 12.0)
@@ -258,6 +260,8 @@ fn height_of(b: page.Block, width: f32, w: Widths) -> f32 {
     let room = width - inset(b)
     match b.kind {
         "rule" => 1.0
+        "diff" => diff_height(b, room, w)
+        "actions" => actions_height(b, room, w)
         "code" => {
             let (lines, cols) = code_lines(b.text, room, w)
             let n: u64 = 0
@@ -272,11 +276,14 @@ fn height_of(b: page.Block, width: f32, w: Widths) -> f32 {
         }
         "heading" => {
             let size = heading_size(b.level)
-            lines_of(b.spans, size, true, room, w).to_f32() * std.f32.round(size * 1.35)
+            lines_of(b.spans, size, true, room - beside(b, size, w), w).to_f32() * std.f32.round(size * 1.35)
         }
         _ => lines_of(b.spans, BODY, false, room, w).to_f32() * std.f32.round(BODY * LEAD)
     }
 }
+
+/// The room a heading's symbol and buttons take from its text.
+fn beside(b: page.Block, size: f32, w: Widths) -> f32 { (if b.mark.is_empty() { 0.0 } else { size + 8.0 }) + buttons_wide(b, w) }
 
 fn row_lines(b: page.Block, r: u64, cols: Vec<f32>, w: Widths) -> u64 {
     let most: u64 = 1
@@ -287,9 +294,11 @@ fn row_lines(b: page.Block, r: u64, cols: Vec<f32>, w: Widths) -> u64 {
     most
 }
 
-/// Room beside the text. The column sits in the middle once it's as wide as it gets.
-fn page_left(width: f32) -> f32 {
+/// Room beside the text. The column sits in the middle once it's as wide as it gets, unless there's code to compare.
+/// A page to work through, with buttons beside its headings, stays wide when all its code is folded away.
+fn page_left(page: Vec<page.Block>, width: f32) -> f32 {
     let side: f32 = if width > 620.0 { 44.0 } else { 18.0 }
+    for b in page { if b.kind == "diff" || (b.kind == "heading" && !b.buttons.is_empty()) { return side } }
     std.num.max(side, (width - COLUMN) / 2.0)
 }
 
@@ -298,12 +307,12 @@ fn page_top(width: f32) -> f32 { if width > 620.0 { 32.0 } else { 14.0 } }
 /// Something on the page that can be pressed.
 struct Hit { x: f32, y: f32, w: f32, h: f32, run: str, arg: str, to: Option<f32> = .None }
 
-/// Where everything on a page goes. `ui` skips a node's content when it looks for who hears an
+/// Where everything on a page goes, and where it's scrolled to. `ui` skips a node's content when it looks for who hears an
 /// input, so this has to be known before the node opens.
 struct Laid { w: Widths, tops: Vec<f32>, talls: Vec<f32>, width: f32, height: f32, top: f32, end: f32, hits: Vec<Hit> }
 
 /// Paints, or with `quiet` only notes what can be pressed.
-struct Pen { p: look.Palette, back: ui.Color, quiet: bool, hits: Vec<Hit> = [] }
+struct Pen { p: look.Palette, back: ui.Color, quiet: bool, height: f32, hits: Vec<Hit> = [], symbols: Vec<Symbol> = [] }
 
 fn Pen.fill<M>(k: Pen, mut v: ui.View<M>, x: f32, y: f32, w: f32, h: f32, c: ui.Color) { if !k.quiet { look.fill(mut v, x, y, w, h, c) } }
 
@@ -311,9 +320,10 @@ fn Pen.round<M>(k: Pen, mut v: ui.View<M>, x: f32, y: f32, w: f32, h: f32, c: ui
 
 fn Pen.put<M>(k: Pen, mut v: ui.View<M>, text: str, x: f32, y: f32, w: f32, h: f32, c: ui.Color, f: ui.Font) { if !k.quiet { look.put(mut v, text, x, y, w, h, c, f) } }
 
-fn lay_page<M>(page: Vec<page.Block>, at: f32, p: look.Palette, width: f32, height: f32, mut v: ui.View<M>) -> Laid {
+/// Lay out a page that's scrolled to `at`, or to the block called `goal`.
+fn lay_page<M>(page: Vec<page.Block>, at: f32, goal: str, p: look.Palette, width: f32, height: f32, mut v: ui.View<M>) -> Laid {
     let w = Widths.read(mut v)
-    let room = width - page_left(width) * 2.0
+    let room = width - page_left(page, width) * 2.0
     let tops: Vec<f32> = []
     let talls: Vec<f32> = []
     let y = page_top(width)
@@ -326,8 +336,10 @@ fn lay_page<M>(page: Vec<page.Block>, at: f32, p: look.Palette, width: f32, heig
     }
     let full = y + 40.0
     let end = std.num.max(full - height, 0.0)
-    let out = Laid { w: move w, tops: move tops, talls: move talls, width, height, top: look.clamp_f(at, 0.0, end), end, hits: [] }
-    let pen = Pen { p: p.clone(), back: p.code_bg, quiet: true }
+    let from = at
+    if !goal.is_empty() { for i in 0..page.len() { if page[i].id == goal { from = if i == 0 { 0.0 } else { tops[i] - 14.0 } } } }
+    let out = Laid { w: move w, tops: move tops, talls: move talls, width, height, top: look.clamp_f(from, 0.0, end), end, hits: [] }
+    let pen = Pen { p: p.clone(), back: p.code_bg, quiet: true, height }
     walk_page(page, out, mut pen, mut v)
     for h in 0..pen.hits.len() {
         if pen.hits[h].run != "page.go" { continue }
@@ -338,13 +350,15 @@ fn lay_page<M>(page: Vec<page.Block>, at: f32, p: look.Palette, width: f32, heig
 }
 
 fn paint_page<M>(page: Vec<page.Block>, l: Laid, p: look.Palette, mut v: ui.View<M>) {
-    let pen = Pen { p: p.clone(), back: p.code_bg, quiet: false }
+    let pen = Pen { p: p.clone(), back: p.code_bg, quiet: false, height: l.height }
     walk_page(page, l, mut pen, mut v)
+    // A symbol is a node of its own. `ui` drops what's painted after one, and can't put one above the page.
+    for i in 0..pen.symbols.len() { if pen.symbols[i].y >= 0.0 { paint_symbol(pen.symbols[i], i, p, mut v) } }
 }
 
 /// Go over the blocks in sight.
 fn walk_page<M>(page: Vec<page.Block>, l: Laid, mut pen: Pen, mut v: ui.View<M>) {
-    let x0 = page_left(l.width)
+    let x0 = page_left(page, l.width)
     let room = l.width - x0 * 2.0
     for i in 0..page.len() {
         let y = l.tops[i] - l.top
@@ -367,15 +381,20 @@ fn paint_block<M>(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths
         "heading" => {
             let size = heading_size(b.level)
             let line = std.f32.round(size * 1.35)
-            paint_flow(flow(b.spans, size, true, room, w), b.spans, size, true, line, p.text, x, y, mut pen, mut v)
+            let lead = if b.mark.is_empty() { 0.0 } else { size + 8.0 }
+            if !b.mark.is_empty() { pen.symbols.push(Symbol { name: b.mark.clone(), x, y: y + line / 2.0 - look.ICON / 2.0 }) }
+            paint_flow(flow(b.spans, size, true, room - beside(b, size, w), w), b.spans, size, true, !b.buttons.is_empty(), line, p.text, x + lead, y, mut pen, mut v)
+            if !b.buttons.is_empty() { paint_buttons(b, x + room - buttons_wide(b, w) + 12.0, y + (line - BTN_H) / 2.0, room, w, mut pen, mut v) }
             if b.level < 3 { pen.fill(mut v, x, y + tall + 7.0, room, 1.0, p.line) }
         }
+        "diff" => paint_diff(b, x, y, room, w, mut pen, mut v)
+        "actions" => paint_buttons(b, x, y, room, w, mut pen, mut v)
         "code" => paint_code_block(b, x, y, room, tall, w, mut pen, mut v)
         "table" => paint_table(b, x, y, room, w, mut pen, mut v)
         _ => {
             let line = std.f32.round(BODY * LEAD)
             if b.kind == "item" { paint_mark(b.mark, x, y, line, w, pen, mut v) }
-            paint_flow(flow(b.spans, BODY, false, room, w), b.spans, BODY, false, line, if b.quote > 0 || b.mark == "[x]" { p.muted } else { p.text }, x, y, mut pen, mut v)
+            paint_flow(flow(b.spans, BODY, false, room, w), b.spans, BODY, false, false, line, if b.quote > 0 || b.mark == "[x]" { p.muted } else { p.text }, x, y, mut pen, mut v)
         }
     }
 }
@@ -396,7 +415,8 @@ fn paint_mark<M>(mark: str, x: f32, y: f32, line: f32, w: Widths, pen: Pen, mut 
     }
 }
 
-fn paint_flow<M>(got: Flow, spans: Vec<page.Span>, size: f32, bold: bool, line: f32, color: ui.Color, x0: f32, y0: f32, mut pen: Pen, mut v: ui.View<M>) {
+/// With `aside`, code in the text is a quiet note beside it, such as the file a heading is about.
+fn paint_flow<M>(got: Flow, spans: Vec<page.Span>, size: f32, bold: bool, aside: bool, line: f32, color: ui.Color, x0: f32, y0: f32, mut pen: Pen, mut v: ui.View<M>) {
     let p = pen.p.clone()
     // Letters fit together a little closer than their widths say, so each piece starts where the one
     // before it really ends.
@@ -415,11 +435,12 @@ fn paint_flow<M>(got: Flow, spans: Vec<page.Span>, size: f32, bold: bool, line: 
         let x = x0 + q.x + shift
         let y = y0 + q.line.to_f32() * line
         let linked = !s.run.is_empty()
-        let ink = if linked { p.accent } else if s.italic && !s.bold { p.kind } else { color }
-        if s.code { pen.round(mut v, x - 2.0, y + line / 2.0 - size * 0.7, wide + 4.0, size * 1.4, ui.Color.over_srgb(pen.back, p.text, 0.075), 4.0) }
+        let note = aside && s.code
+        let ink = if note { p.muted } else if linked { p.accent } else if s.italic && !s.bold { p.kind } else { color }
+        if s.code && !note { pen.round(mut v, x - 2.0, y + line / 2.0 - size * 0.7, wide + 4.0, size * 1.4, ui.Color.over_srgb(pen.back, p.text, 0.075), 4.0) }
         pen.put(mut v, q.text, x, y, wide + 6.0, line, ink, font)
         if linked {
-            pen.fill(mut v, x, y + line / 2.0 + size * 0.56, wide, 1.0, p.accent)
+            if !note { pen.fill(mut v, x, y + line / 2.0 + size * 0.56, wide, 1.0, p.accent) }
             pen.hits.push(Hit { x, y, w: wide, h: line, run: s.run.clone(), arg: s.arg.clone() })
         }
         if s.strike { pen.fill(mut v, x, y + line / 2.0 + 1.0, wide, 1.0, ink) }
@@ -486,7 +507,7 @@ fn paint_table<M>(b: page.Block, x: f32, y: f32, room: f32, w: Widths, mut pen: 
                     got.pieces[i].x += if side == 'r' { free } else { free / 2.0 }
                 }
             }
-            paint_flow(got, spans, BODY - 0.5, r == 0, 22.0, p.text, cx + CELL_PAD, ry + 6.0, mut pen, mut v)
+            paint_flow(got, spans, BODY - 0.5, r == 0, false, 22.0, p.text, cx + CELL_PAD, ry + 6.0, mut pen, mut v)
             cx += cols[c]
         }
         ry += tall

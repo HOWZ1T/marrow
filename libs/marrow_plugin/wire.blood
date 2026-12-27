@@ -105,7 +105,7 @@ pub struct Mark {
 /// | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
 /// | `paths` | replaces this plugin's marks on file names | `marks` |
 /// | `open` | opens a file | `path`, `line`, `col` |
-/// | `show` | opens a read-only tab | `id`, `title`, `text`, `lang` |
+/// | `show` | opens a read-only tab | `id`, `title`, `text`, `lang`, and `at`: the `id` of a block to scroll to |
 /// | `view` | shows a page in an open file's own tab, in place of its code. Without `blocks`, the code comes back | `path`, `blocks` |
 /// | `tools` | puts buttons at the right end of the tab bar while a file is in front | `path`, or the `id` of a `show`, and `buttons` |
 /// | `refresh` | the same, but only for a tab that's still open, and leaves the front tab alone | |
@@ -146,6 +146,7 @@ pub struct Act {
     pub end_col: u64 = 0
     @std.Json(omit_empty: true) pub marks: Vec<Mark> = []
     @std.Json(omit_empty: true) pub blocks: Vec<page.Block> = []
+    @std.Json(omit_empty: true) pub at: str = ""
     /// The menu a command goes in, such as `View`, or one of the plugin's own.
     @std.Json(omit_empty: true) pub menu: str = ""
 }

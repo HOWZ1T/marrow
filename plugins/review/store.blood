@@ -5,7 +5,7 @@
 /// | `proposal.json` | its title, the project it's for, and what was left out |
 /// | `copy/NAME` | the copy an agent works in |
 /// | `base` | the same files as they were at the start, which only Marrow touches |
-/// | `looked` | changed files as they were when you last said you'd looked |
+/// | `looked.json` | the pieces you've seen, as they were then |
 /// | `judge` | an empty Git repository of Marrow's own, to ask what Git would ignore |
 ///
 /// Nothing the agent writes is ever run or trusted here. In particular Marrow doesn't use the Git

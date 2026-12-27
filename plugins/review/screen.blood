@@ -1,0 +1,204 @@
+/// The review screen: a page with every change, by definition.
+namespace marrow.review
+
+/// Lines that didn't change around the ones that did.
+const AROUND: u64 = 3
+/// A longer piece than this starts out cut short.
+const LONG: u64 = 300
+
+/// How you like to look at a proposal, and what you've opened in it.
+pub struct Screen {
+    /// The two versions side by side.
+    pub split: bool = true
+    /// Only what's new since you last looked.
+    pub fresh: bool = false
+    /// Seen pieces that show their code anyway, and gaps that were opened.
+    pub open: Set<str> = Set.new()
+    /// Who uses a definition, by its full name, once asked.
+    pub users: Map<str, Vec<User>> = Map.new()
+}
+
+/// A definition that uses another.
+@derive(std.Json)
+pub struct User { pub name: str = "", pub kind: str = "", pub file: str = "", pub line: u64 = 0 }
+
+fn say(text: str) -> page.Span { page.Span { text: text.clone() } }
+
+fn link(text: str, run: str, arg: str) -> page.Span { page.Span { text: text.clone(), run: run.clone(), arg: arg.clone() } }
+
+fn group(w: What) -> str { match w { .Changed => "Changed", .New => "New", .Removed => "Removed", .Moved => "Moved", .File => "Other files", .Undone => "Undone since you looked" } }
+
+/// The groups on the page. New and removed files go with the other files.
+fn group_of(p: Piece) -> str { if rank(p) == 4 { group(.File) } else { group(p.what) } }
+
+/// The name of a proposal's tab.
+pub fn tab_of(p: Proposal) -> str { "review-${p.id}" }
+
+/// The whole page.
+pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec<page.Block> {
+    let list = if s.fresh { since(all, looks) } else { all.clone() }
+    let out: Vec<page.Block> = [page.Block { kind: "heading", level: 1, id: "top", spans: [say(p.title)] }]
+    if all.is_empty() && list.is_empty() {
+        out.push(page.Block { kind: "text", spans: [say("Nothing has changed in the copy yet. Start an agent there, and its changes show up here by themselves.")] })
+        out.push(page.Block { kind: "actions", buttons: [link("Copy the path", "clip.copy", p.copy)] })
+        return out
+    }
+    out.push(page.Block { kind: "text", spans: [say(summary(all, looks))] })
+    let bar: Vec<page.Span> = [
+        link(if s.split { "Show inline" } else { "Show side by side" }, "review.split", "")
+        link(if s.fresh { "Show everything" } else { "Show only what's new" }, "review.fresh", "")
+    ]
+    if (all.any { q => !is_seen(looks, q) }) { bar.push(link("Mark all as seen", "review.seen-all", "")) }
+    out.push(page.Block { kind: "actions", buttons: move bar })
+    if list.is_empty() { out.push(page.Block { kind: "text", spans: [say("Nothing is new since you last looked.")] }) }
+    let last: str = ""
+    for q in list {
+        let g = group_of(q)
+        if g != last {
+            let n: u64 = 0
+            for r in list { if group_of(r) == g { n += 1 } }
+            out.push(page.Block { kind: "heading", level: 2, id: "group-$g", spans: [say("$g ($n)")] })
+            last = move g
+        }
+        show_piece(q, p, is_seen(looks, q), s, mut out)
+    }
+    out
+}
+
+/// The whole change in a line or two.
+pub fn summary(all: Vec<Piece>, looks: Vec<Look>) -> str {
+    let (defs, files, add, cut, seen): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
+    for q in all {
+        if rank(q) == 4 { files += 1 } else { defs += 1 }
+        add += q.count(.Add)
+        cut += q.count(.Cut)
+        if is_seen(looks, q) { seen += 1 }
+    }
+    let what = if files == 0 { count(defs, "definition") } else if defs == 0 { count(files, "file") } else { "${count(defs, "definition")} and ${count(files, "other file")}" }
+    let done = if seen == all.len() { "You've seen all of it." } else if seen > 0 { "You've seen $seen of ${all.len()}." } else { "" }
+    "$what, with ${count(add, "line")} added and $cut removed. $done".trim()
+}
+
+fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, mut out: Vec<page.Block>) {
+    let shut = seen && !s.open.contains(q.id)
+    let buttons: Vec<page.Span> = []
+    if !q.full.is_empty() && !shut { buttons.push(link("Who uses it", "review.users", q.full)) }
+    if seen { buttons.push(link(if shut { "Show" } else { "Hide" }, "review.open-piece", q.id)) }
+    buttons.push(link(if q.what is .Undone { "OK" } else if seen { "Not seen" } else { "Mark as seen" }, "review.seen", q.id))
+    let spans: Vec<page.Span> = [say(q.name)]
+    // A file's name is the piece's own, and says enough when it sits at the top of the project.
+    if q.path != q.name || q.what is .Removed {
+        spans.push(say("\u{2002}"))
+        let there = !(q.what is .Removed | .Undone)
+        spans.push(page.Span { text: q.path.clone(), code: true, run: if there { "go.place" } else { "" }, arg: "${p.copy}/${q.path}:${q.line}:1" })
+    }
+    out.push(page.Block { kind: "heading", level: 4, id: q.id.clone(), mark: if seen { "check" } else { q.icon.clone() }, spans: move spans, buttons: move buttons })
+    if shut { return }
+    if !q.from.is_empty() { out.push(page.Block { kind: "text", spans: [say("It moved here from "), page.Span { text: q.from.clone(), code: true }, say(", unchanged.")] }) }
+    else if q.what is .Moved { out.push(page.Block { kind: "text", spans: [say("It moved within the file, unchanged.")] }) }
+    for n in q.notes { out.push(page.Block { kind: "text", spans: [say(n)] }) }
+    if s.users.get_view(q.full) is .Some(list) && !q.full.is_empty() { out.push(page.Block { kind: "text", spans: users_line(list.to_owned(), p) }) }
+    if q.what is .Moved | .Undone || q.lines.is_empty() { return }
+    // With nothing on one side there's nothing to set beside it.
+    let both = q.count(.Cut) > 0 && q.count(.Add) > 0
+    out.push(page.Block { kind: "diff", lang: ext_of(q.path), split: s.split && both, lines: shown(q, s.open) })
+}
+
+fn ext_of(path: str) -> str {
+    let name = leaf(path)
+    let dot = name.rfind(".") ?? return ""
+    name[(dot + 1)..name.len()].clone()
+}
+
+fn users_line(list: Vec<User>, p: Proposal) -> Vec<page.Span> {
+    if list.is_empty() { return [say("Nothing in your project uses it.")] }
+    let out: Vec<page.Span> = [say("Used by ")]
+    for i in 0..(if list.len() > 12 { 12 } else { list.len() }) {
+        if i > 0 { out.push(say(", ")) }
+        out.push(page.Span { text: list[i].name.clone(), code: true, run: "go.place", arg: "${p.root}/${list[i].file}:${list[i].line}:1" })
+    }
+    if list.len() > 12 { out.push(say(" and ${list.len() - 12} more")) }
+    out.push(say(" in your project."))
+    out
+}
+
+/// The lines of a diff to show: what changed, with a little around it. Longer stretches become a line to press.
+pub fn shown(q: Piece, open: Set<str>) -> Vec<page.DiffLine> {
+    let n = q.lines.len()
+    let keep: Vec<bool> = Vec.filled(n, false)
+    for i in 0..n {
+        if q.lines[i].side is .Same { continue }
+        let from = if i > AROUND { i - AROUND } else { 0 }
+        for k in from..(if i + AROUND + 1 < n { i + AROUND + 1 } else { n }) { keep[k] = true }
+    }
+    // Pressing to open a line or two is more work than reading them.
+    let i: u64 = 0
+    while i < n {
+        let end = i
+        while end < n && !keep[end] { end += 1 }
+        if end > i && end - i < 4 { for k in i..end { keep[k] = true } }
+        i = end + 1
+    }
+    let long = "${q.id}@long"
+    let most = if open.contains(long) { n } else { LONG }
+    let out: Vec<page.DiffLine> = []
+    i = 0
+    while i < n {
+        if out.len() >= most && n - i > 20 {
+            out.push(page.DiffLine { side: "gap", text: "Show the other ${count(n - i, "line")}", run: "review.gap", arg: long })
+            break
+        }
+        let end = i
+        while end < n && !keep[end] { end += 1 }
+        let name = "${q.id}@${q.lines[i].old}"
+        if end > i && !open.contains(name) {
+            out.push(page.DiffLine { side: "gap", text: "Show ${count(end - i, "line")} that didn't change", run: "review.gap", arg: name })
+            i = end
+            continue
+        }
+        if end == i { end = i + 1 }
+        for k in i..end {
+            let l: view Line = q.lines[k]
+            out.push(page.DiffLine { side: match l.side { .Same => "", .Cut => "cut", .Add => "add" }, old: l.old, new: l.new, text: l.text.clone() })
+        }
+        i = end
+    }
+    mark_words(mut out)
+    out
+}
+
+/// Where lines were replaced one for one, mark the words that differ.
+fn mark_words(mut lines: Vec<page.DiffLine>) {
+    let i: u64 = 0
+    while i < lines.len() {
+        if lines[i].side != "cut" {
+            i += 1
+            continue
+        }
+        let from = i
+        while i < lines.len() && lines[i].side == "cut" { i += 1 }
+        let mid = i
+        while i < lines.len() && lines[i].side == "add" { i += 1 }
+        for k in 0..std.num.min(mid - from, i - mid) {
+            let (a, b) = words(lines[from + k].text, lines[mid + k].text)
+            lines[from + k].marks = move a
+            lines[mid + k].marks = move b
+        }
+    }
+}
+
+// ---- who uses it ----
+
+@derive(std.Json)
+struct UserReport { callers: Vec<User> = [] }
+
+/// Ask `blood` who uses a definition. It looks at your project and never at the agent's copy, whose files could make
+/// `blood` do things.
+pub fn users_of(root: str, full: str) -> Option<Vec<User>> needs { std.sys.Process } {
+    let cmd = std.sys.command("blood")
+    for a in ["show", full.clone(), "--callers", "--kind", "all", "--json"] { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, root)
+    std.sys.timeout(mut cmd, 30_000_000_000)
+    let o = (try std.sys.Process.run_status(cmd)).ok() ?? return .None
+    if (try std.json.decode<UserReport>(o.stdout)).ok() is .Some(r) && o.stdout.contains("\"callers\"") { .Some(r.callers.clone()) } else { .None }
+}

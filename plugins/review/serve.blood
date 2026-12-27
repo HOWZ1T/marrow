@@ -8,7 +8,10 @@ pub struct State {
     /// The open proposal, and how it differs from the start.
     at: str = ""
     changes: Vec<Change> = []
+    pieces: Vec<Piece> = []
     seen: Seen = Seen.new()
+    looks: Vec<Look> = []
+    screen: Screen = Screen {}
     /// Whether the list of what was left out shows.
     left: bool = false
 }
@@ -36,7 +39,8 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
             out.push(s.panel())
             out
         }
-        "tick" | "focus" => if s.look() { [s.panel()] } else { [] }
+        // The page goes on to `refresh`, which leaves a closed one closed.
+        "tick" | "focus" => if s.look() { s.both("refresh", "") } else { [] }
         "run" => s.obey(e)
         _ => []
     }
@@ -44,8 +48,9 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
 
 fn commands() -> Vec<marrow_plugin.Act> {
     let out: Vec<marrow_plugin.Act> = []
-    let list: [(str, str, str); 1] = [
+    let list: [(str, str, str); 2] = [
         ("review.start", "Review: New proposal", "")
+        ("review.show", "Review: Show the changes", "")
     ]
     for c in list { out.push(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Review" }) }
     out
@@ -56,6 +61,16 @@ fn State.open(s: State) -> Option<u64> {
     .None
 }
 
+/// The panel, and the open proposal's page: `show` brings it to the front, and `refresh` only updates it.
+fn State.both(s: State, verb: str, at: str) -> Vec<marrow_plugin.Act> {
+    let out = [s.panel()]
+    if s.open() is .Some(i) {
+        let p: view Proposal = s.list[i]
+        out.push(marrow_plugin.Act { verb: verb.clone(), id: tab_of(p), title: "Review: ${p.title}", blocks: page_of(p, s.pieces, s.looks, s.screen), at: at.clone() })
+    }
+    out
+}
+
 /// Look at the open copy again. Returns whether anything changed since the last look.
 fn State.look(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
     let i = s.open() ?? return false
@@ -64,6 +79,7 @@ fn State.look(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
     for i in 0..next.len() { if !gone && (next[i].path != s.changes[i].path || next[i].was != s.changes[i].was || next[i].now != s.changes[i].now) { gone = true } }
     if s.seen.moved || gone {
         s.changes = move next
+        s.pieces = read_pieces(s.home, s.list[i], s.changes)
         return true
     }
     false
@@ -90,6 +106,39 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             s.choose(if s.at == e.arg { "" } else { e.arg.clone() })
             [s.panel()]
         }
+        "review.show" => {
+            if s.open() is .None { return [note("Open a proposal in the Review panel first")] }
+            // Asked for by name, a piece you've seen shows its code.
+            if !e.arg.is_empty() { let _ = s.screen.open.insert(e.arg.clone()) }
+            s.both("show", e.arg)
+        }
+        "review.split" => {
+            s.screen.split = !s.screen.split
+            s.both("refresh", "")
+        }
+        "review.fresh" => {
+            s.screen.fresh = !s.screen.fresh
+            s.both("refresh", "top")
+        }
+        "review.gap" => {
+            let _ = s.screen.open.insert(e.arg.clone())
+            s.both("refresh", "")
+        }
+        "review.open-piece" => {
+            if s.screen.open.contains(e.arg) { let _ = s.screen.open.remove(e.arg) } else { let _ = s.screen.open.insert(e.arg.clone()) }
+            s.both("refresh", "")
+        }
+        "review.seen" => s.mark(.Some(e.arg.clone()))
+        "review.seen-all" => s.mark(.None)
+        "review.users" => {
+            if s.screen.users.contains(e.arg) {
+                let _ = s.screen.users.remove(e.arg)
+                return s.both("refresh", "")
+            }
+            let list = users_of(s.root, e.arg) ?? return [note("Blood can't say who uses ${e.arg}. It has to be in your project, and your project has to check without problems.")]
+            let _ = s.screen.users.insert(e.arg.clone(), move list)
+            s.both("refresh", "")
+        }
         "review.left" => {
             s.left = !s.left
             [s.panel()]
@@ -106,11 +155,32 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
     }
 }
 
+/// Mark a piece, or all of them, as seen. A piece that has the mark loses it.
+fn State.mark(mut s: State, id: Option<str>) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
+    let i = s.open() ?? return []
+    if id is .Some(one) {
+        for p in s.pieces {
+            if p.id != one { continue }
+            toggle_look(mut s.looks, p)
+            let _ = s.screen.open.remove(one)
+        }
+        // One that was undone isn't among the pieces any more. This lets go of it.
+        if !(s.pieces.any { p => p.id == one }) { s.looks.retain { l => l.id != one } }
+    } else { for p in s.pieces { if !is_seen(s.looks, p) { toggle_look(mut s.looks, p) } } }
+    let out = s.both("refresh", "")
+    if !save_looks(s.home, s.list[i].id, s.looks) { out.push(note("Can't keep what you've seen: the proposal's folder can't be written to.")) }
+    out
+}
+
 fn State.choose(mut s: State, id: str) needs { std.sys.Fs, std.sys.Process } {
     s.at = id.clone()
     s.seen = Seen.new()
     s.changes = []
+    s.pieces = []
     s.left = false
+    s.screen.open = Set.new()
+    s.screen.users = Map.new()
+    s.looks = if id.is_empty() { [] } else { load_looks(s.home, id) }
     let _ = s.look()
 }
 
@@ -123,16 +193,19 @@ fn State.panel(s: State) -> marrow_plugin.Act {
         rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), open: .Some(on), run: "review.open", arg: p.id.clone() })
         if !on { continue }
         rows.push(marrow_plugin.Row { indent: 1, buttons: [
-            marrow_plugin.Button { label: "Open", run: "window.open", arg: p.copy.clone() }
-            marrow_plugin.Button { label: "Copy path", run: "clip.copy", arg: p.copy.clone() }
+            marrow_plugin.Button { label: "Review", run: "review.show" }
             marrow_plugin.Button { label: "Delete", run: "review.delete", arg: p.id.clone(), confirm: "Delete this proposal and its copy? This can't be undone. Press Delete again to go ahead." }
         ] })
-        rows.push(marrow_plugin.Row { text: if s.changes.is_empty() { "Nothing changed yet" } else { "${count(s.changes.len(), "file")} changed" }, tone: "muted", indent: 1 })
+        rows.push(marrow_plugin.Row { indent: 1, buttons: [
+            marrow_plugin.Button { label: "Open the copy", run: "window.open", arg: p.copy.clone() }
+            marrow_plugin.Button { label: "Copy its path", run: "clip.copy", arg: p.copy.clone() }
+        ] })
+        rows.push(marrow_plugin.Row { text: if s.pieces.is_empty() { "Nothing changed yet" } else { summary_line(s.pieces, s.looks) }, tone: "muted", indent: 1 })
         if !p.left.is_empty() {
             rows.push(marrow_plugin.Row { text: "${count(p.left.len(), "item")} left out of the copy", tone: "muted", open: .Some(s.left), indent: 1, run: "review.left" })
             if s.left { for l in p.left { rows.push(marrow_plugin.Row { text: l.clone(), tone: "muted", indent: 2 }) } }
         }
-        for c in s.changes { rows.push(file_row(c, p.copy)) }
+        for q in s.pieces { rows.push(piece_row(q, is_seen(s.looks, q))) }
     }
     marrow_plugin.Act {
         verb: "panel", id: "review", title: "Review", slot: "left", rows: move rows
@@ -142,11 +215,18 @@ fn State.panel(s: State) -> marrow_plugin.Act {
     }
 }
 
-fn file_row(c: Change, copy: str) -> marrow_plugin.Row {
-    let (mark, tone) = if !c.was { ("A", "good") } else if !c.now { ("D", "bad") } else { ("M", "warn") }
+/// How far you are, for the panel.
+fn summary_line(all: Vec<Piece>, looks: Vec<Look>) -> str {
+    let left: u64 = 0
+    for q in all { if !is_seen(looks, q) { left += 1 } }
+    if left == 0 { "All ${count(all.len(), "change")} seen" } else if left == all.len() { count(left, "change") } else { "$left of ${count(all.len(), "change")} left to see" }
+}
+
+fn piece_row(q: Piece, seen: bool) -> marrow_plugin.Row {
+    let (mark, tone) = match q.what { .New => ("A", "good"), .Removed => ("D", "bad"), .Moved => ("R", "accent"), _ => ("M", "warn") }
     marrow_plugin.Row {
-        text: leaf(c.path), detail: if c.link { "a link" } else if c.ignored { "ignored by Git" } else { folder_of(c.path) }
-        mark: mark.clone(), tone: tone.clone(), indent: 1
-        run: if c.now && !c.link { "go.file" } else { "" }, arg: "$copy/${c.path}"
+        text: q.name.clone(), detail: if q.path == q.name { "" } else { leaf(q.path) }
+        mark: if seen { "\u{2713}" } else { mark.clone() }, tone: if seen { "faint" } else { tone.clone() }, indent: 1
+        run: "review.show", arg: q.id.clone()
     }
 }

@@ -1,0 +1,129 @@
+namespace marrow.review
+
+priv struct Dice { at: u64 }
+
+priv fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.at = (d.at * 48271 + 11) % 2147483647
+    (d.at / 7) % n
+}
+
+priv fn kind(w: What) -> str { match w { .Changed => "Changed", .New => "New", .Removed => "Removed", .Moved => "Moved", .File => "File", .Undone => "Undone" } }
+
+priv fn brief(list: Vec<Piece>) -> str {
+    let out: str = ""
+    for p in list { out.push("${kind(p.what)} ${p.name} +${p.count(.Add)} -${p.count(.Cut)}\n") }
+    out
+}
+
+test "runs lead from one list to the other" (seed: u64) {
+    let d = Dice { at: seed % 1000003 + 1 }
+    for _ in 0..40u64 {
+        let kinds = d.roll(6) + 1
+        let a: Vec<str> = []
+        let b: Vec<str> = []
+        for _ in 0..d.roll(14) { a.push("${d.roll(kinds)}") }
+        for _ in 0..d.roll(14) { b.push("${d.roll(kinds)}") }
+        let i: u64 = 0
+        let j: u64 = 0
+        for r in runs(a, b) {
+            assert r.old == i || r.side == .Add
+            assert r.new == j || r.side == .Cut
+            if r.side == .Same { for k in 0..r.len { assert a[i + k] == b[j + k] } }
+            if r.side != .Add { i += r.len }
+            if r.side != .Cut { j += r.len }
+        }
+        assert i == a.len() && j == b.len()
+    }
+}
+
+test "runs are short when little changed" {
+    let a: Vec<str> = []
+    for i in 0..400u64 { a.push("line $i") }
+    let b = a.clone()
+    b[10] = "x"
+    b[300] = "y"
+    let n: u64 = 0
+    for r in runs(a, b) { if r.side != .Same { n += r.len } }
+    assert n == 4
+}
+
+const OLD: str = "namespace shop\n\n/// A cart.\npub struct Cart { n: u64 }\n\nfn a() {\n    one()\n}\n\nfn b() {\n    two()\n}\n"
+
+test "a change belongs to its definition, comments included" {
+    let new = OLD.replace("two()", "two(2)").replace("/// A cart.", "/// A cart of things.")
+    let got = pieces("src/cart.blood", .Some(OLD), .Some(new))
+    assert brief(got) == "Changed Cart +1 -1\nChanged b +1 -1\n"
+    assert got[1].full == "shop.b" && got[1].icon == "fn" && got[1].line == 10
+    assert got[1].lines[1].old == 11 && got[1].lines[2].new == 11
+}
+
+test "new, gone and moved definitions" {
+    let got = pieces("x.blood", .Some(OLD), .Some(OLD.replace("fn a() {\n    one()\n}\n\n", "").replace("two()\n}\n", "two()\n}\n\nfn a() {\n    one()\n}\n\nconst N: u64 = 1\n")))
+    assert brief(got) == "Moved a +0 -0\nNew N +1 -0\n" || brief(got) == "Moved b +0 -0\nNew N +1 -0\n"
+    let gone = pieces("x.blood", .Some(OLD), .Some(OLD.replace("fn a() {\n    one()\n}\n\n", "")))
+    assert brief(gone) == "Removed a +0 -3\n"
+    assert gone[0].line == 6
+}
+
+test "a definition that goes to another file moved there" {
+    let list = pieces("a.blood", .Some(OLD), .Some(OLD.replace("fn a() {\n    one()\n}\n\n", "")))
+    for p in pieces("b.blood", .None, .Some("namespace shop\n\nfn a() {\n    one()\n}\n")) { list.push(p.clone()) }
+    let got = join_moves(list)
+    assert brief(got) == "New Top of the file +1 -0\nMoved a +0 -0\n"
+    assert got[1].from == "a.blood" && got[1].path == "b.blood"
+}
+
+test "small things still show" {
+    assert pieces("a.blood", .Some(OLD), .Some(OLD)).is_empty()
+    assert pieces("a.blood", .Some(OLD), .Some(OLD.replace("\n", "\r\n")))[0].notes == ["Line endings went from LF to CRLF."]
+    assert pieces("a.blood", .Some(OLD), .Some(OLD.replace("}\n\nfn b", "}\n\n\n\nfn b"))).len() == 1
+    assert pieces("a.txt", .None, .Some(""))[0].notes == ["The file is empty."]
+    assert pieces("a.txt", .Some("x"), .Some("x\n")).len() == 1
+    assert pieces("a.txt", .Some("x\n"), .None)[0].what == .Removed
+}
+
+test "characters that don't show are pointed out" {
+    let got = pieces("a.blood", .Some(OLD), .Some(OLD.replace("one()", "one() /* \u{202e} */")))
+    assert got[0].notes.len() == 1
+    assert !hides("日本語 — “quotes” é")
+}
+
+test "no change goes missing, whatever was done to a file" (seed: u64) {
+    let d = Dice { at: seed % 1000003 + 1 }
+    let stock = ["fn a() {", "fn b() {", "}", "    one()", "    two()", "/// Says.", "@derive(Copy)", "struct S {}", "", "", "test \"t\" {", "// aside", "namespace x", "const N: u64 = 1", "impl Eq for S {}"]
+    for _ in 0..30u64 {
+        let a: Vec<str> = []
+        for _ in 0..d.roll(20) { a.push(stock[d.roll(15)].clone()) }
+        let b = a.clone()
+        for _ in 0..(d.roll(4) + 1) {
+            let at = d.roll(b.len() + 1)
+            if d.roll(2) == 0 || b.is_empty() || at == b.len() { b.insert(at, stock[d.roll(15)].clone())? } else { let _ = b.remove(at)? }
+        }
+        let was = "${join(a, 0, a.len())}\n"
+        let now = "${join(b, 0, b.len())}\n"
+        let got = pieces("x.blood", .Some(was.clone()), .Some(now.clone()))
+        assert (was == now) == got.is_empty()
+        // A line there's more of than before is shown as new somewhere, and one there's less of as gone.
+        for s in stock {
+            if s.is_empty() { continue }
+            let (x, y) = (times(a, s), times(b, s))
+            let up: u64 = 0
+            let down: u64 = 0
+            for p in got { for l in p.lines { if l.text == s { if l.side == .Add { up += 1 } else if l.side == .Cut { down += 1 } } } }
+            assert y + down == x + up
+        }
+    }
+}
+
+priv fn times(list: Vec<str>, s: str) -> u64 {
+    let n: u64 = 0
+    for l in list { if l == s { n += 1 } }
+    n
+}
+
+test "the words that differ" {
+    let (a, b) = words("    total(x, 1)", "    total(y, 1)")
+    assert a == [10, 11] && b == [10, 11]
+    let (c, e) = words("let a = one()", "zzz")
+    assert c.is_empty() && e.is_empty()
+}

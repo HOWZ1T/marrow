@@ -32,7 +32,8 @@ accept it, and your notes are how you talk back.
 - **New access first**: a line at the top for every definition or package that can now reach files, the network,
   other programs and so on, and for every newly added package. It covers Blood code only, and says so.
 - Side by side or inline, with the changed words marked. A definition's callers are one press away.
-- **Only what's new**: shows a piece as it differs from when you last looked at it.
+- **Mark as seen** folds a piece away. It comes back when the agent changes it again.
+- **Only what's new**: shows a piece as it differs from when you marked it as seen, and lists what the agent undid since.
 - A definition that only moved is shown as moved.
 
 ## Notes

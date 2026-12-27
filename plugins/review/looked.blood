@@ -1,0 +1,107 @@
+/// What you've already looked at, so that a review can show only what's new.
+namespace marrow.review
+
+/// One piece as it was when you marked it as seen.
+@derive(std.Json)
+pub struct Look {
+    pub id: str
+    /// The definition's name, for when it has gone.
+    pub name: str = ""
+    pub path: str = ""
+    pub text: str = ""
+    /// It had been removed.
+    pub gone: bool = false
+}
+
+@derive(std.Json)
+struct LookFile { pieces: Vec<Look> = [] }
+
+/// Files bigger than this aren't compared.
+const BIG: u64 = 1_000_000
+
+fn looks_path(home: str, id: str) -> str { "$home/$id/looked.json" }
+
+pub fn load_looks(home: str, id: str) -> Vec<Look> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(looks_path(home, id)) ?? return []
+    if (try std.json.decode<LookFile>(text)).ok() is .Some(f) { f.pieces.clone() } else { [] }
+}
+
+pub fn save_looks(home: str, id: str, looks: Vec<Look>) -> bool needs { std.sys.Fs } {
+    (try std.sys.write_text(looks_path(home, id), std.json.encode(LookFile { pieces: looks.clone() }))).is_ok()
+}
+
+fn look_at(looks: Vec<Look>, id: str) -> Option<Look> {
+    for l in looks { if l.id == id { return .Some(l.clone()) } }
+    .None
+}
+
+/// Whether a piece is just as it was when you marked it as seen.
+pub fn is_seen(looks: Vec<Look>, p: Piece) -> bool {
+    let l = look_at(looks, p.id) ?? return false
+    l.text == p.now && l.gone == (p.what is .Removed)
+}
+
+/// Mark a piece as seen, or take the mark away when it has one.
+pub fn toggle_look(mut looks: Vec<Look>, p: Piece) {
+    let had = is_seen(looks, p)
+    looks.retain { l => l.id != p.id }
+    if !had && !(p.what is .Undone) { looks.push(Look { id: p.id.clone(), name: p.name.clone(), path: p.path.clone(), text: p.now.clone(), gone: p.what is .Removed }) }
+}
+
+/// Only what's new since you looked: pieces you haven't seen, and for one that changed again, what changed since. A
+/// piece you saw that's back to how it started is listed as undone.
+pub fn since(list: Vec<Piece>, looks: Vec<Look>) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for p in list {
+        if is_seen(looks, p) { continue }
+        let q = p.clone()
+        if look_at(looks, p.id) is .Some(l) {
+            q.was = l.text.clone()
+            // Its place in the file you saw isn't known any more, so those lines count from its own start.
+            q.lines = compare(q.was, q.now, 0, if q.what is .Removed { 0 } else { q.line - 1 })
+            q.notes.push("This shows what changed since you marked it as seen.")
+        }
+        out.push(move q)
+    }
+    for l in looks {
+        if (list.any { p => p.id == l.id }) { continue }
+        out.push(Piece { id: l.id.clone(), path: l.path.clone(), name: l.name.clone(), what: .Undone, was: l.text.clone(), notes: ["You marked this as seen. It's now back to how it was before the agent started."] })
+    }
+    out
+}
+
+/// Every piece of a proposal, in the order they're shown.
+pub fn read_pieces(home: str, p: Proposal, list: Vec<Change>) -> Vec<Piece> needs { std.sys.Fs } {
+    let all: Vec<Piece> = []
+    for c in list {
+        if c.link {
+            all.push(file_note(c, "The agent made a link here. Marrow doesn't follow it, and it can't be accepted."))
+            continue
+        }
+        let size = std.num.max(size_of("$home/${p.id}/base/${c.path}"), size_of("${p.copy}/${c.path}"))
+        if size > BIG {
+            all.push(file_note(c, "This file is too big to compare: ${size / 1000} kB."))
+            continue
+        }
+        let was: Option<str> = if c.was { try std.sys.Fs.read_text("$home/${p.id}/base/${c.path}") } else { .None }
+        let now: Option<str> = if c.now { try std.sys.Fs.read_text("${p.copy}/${c.path}") } else { .None }
+        if (c.was && was is .None) || (c.now && now is .None) {
+            all.push(file_note(c, "This isn't text, so there's nothing to compare."))
+            continue
+        }
+        for q in pieces(c.path, was, now) {
+            let r = q.clone()
+            if c.ignored { r.notes.push("Git would have ignored this file when the proposal started, so your own copy isn't in it.") }
+            all.push(move r)
+        }
+    }
+    let out = join_moves(all)
+    out.sort_by { a, b => rank(a).cmp(rank(b)).then(a.path.cmp(b.path)).then(a.line.cmp(b.line)) }
+    out
+}
+
+fn size_of(path: str) -> u64 needs { std.sys.Fs } { if (try std.sys.Fs.lstat(path)).ok() is .Some(s) { s.len } else { 0 } }
+
+fn file_note(c: Change, why: str) -> Piece {
+    Piece { id: "${c.path}#file", path: c.path.clone(), name: leaf(c.path), what: if !c.was { .New } else if !c.now { .Removed } else { .File }, notes: [why.clone()] }
+}

@@ -32,10 +32,12 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Git**: changes, diffs, staging, commits, pull and push, with bars beside changed lines.
 - **Markdown.** Three buttons at the top right of a Markdown file switch between editing, editing beside a
   preview that follows as you type, and the preview alone. `Ctrl+Shift+V` shows and hides the preview. Links, tables, task lists and highlighted code work. Pictures show as links for now.
-- **Proposals.** Say what should change in the **Review** panel, and Marrow makes a copy of the project for an agent
-  to work in. Your files don't change. Start any agent in the copy: **Copy path** gives you the folder. **Open** shows the copy
-  in another window, without running its tests or Git, since the agent may have changed those. How review will
-  work is in [docs/agent-review.md](docs/agent-review.md).
+- **Review an agent's changes.** Say what should change in the **Review** panel, and Marrow makes a copy of the project
+  for an agent to work in. Your files don't change. Start any agent in the copy: **Copy its path** gives you the folder.
+  **Review** shows what the agent did, by definition, side by side or inline, and who uses what it changed. Mark what
+  you've seen, and next time look at only what's new. **Open the copy** shows it in another window, without running its
+  tests or Git, since the agent may have changed those. Accepting changes comes next: see
+  [docs/agent-review.md](docs/agent-review.md).
 - **Autosave.** Files save by themselves a second after typing pauses, or when you switch away. Marrow never writes
   over a file that something else changed. Turn it off in Settings.
 - **Your own shortcuts.** File, Shortcuts lists every command. Change its keys there, and keep sets of them as

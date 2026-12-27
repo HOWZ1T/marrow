@@ -1,0 +1,327 @@
+/// What changed, cut into the pieces a person reviews: definitions in Blood files, and whole files otherwise.
+///
+/// The one rule that matters here: a change must never go missing. Whatever the pieces don't explain ends up in
+/// a piece of its own.
+namespace marrow.review
+
+@derive(Copy, Eq, Show)
+pub enum What { Changed, New, Removed, Moved, File, Undone }
+
+@derive(Copy, Eq, Show)
+pub enum Side { Same, Cut, Add }
+
+/// One line of a diff. Numbers count from 1, and 0 means the line isn't on that side.
+pub struct Line { pub side: Side, pub old: u64, pub new: u64, pub text: str }
+
+pub struct Piece {
+    /// Stays the same while the file and the definition's name do.
+    pub id: str
+    pub path: str
+    /// The definition's name, or the file's.
+    pub name: str
+    /// Its full name, for asking who uses it. Empty when nothing can.
+    pub full: str = ""
+    /// The symbol for its type.
+    pub icon: str = ""
+    pub what: What
+    /// The file it moved from.
+    pub from: str = ""
+    /// The code before and after.
+    pub was: str = ""
+    pub now: str = ""
+    /// Where it starts in the new file, or in the old one when it's gone.
+    pub line: u64 = 1
+    pub lines: Vec<Line> = []
+    /// Things worth knowing that a diff doesn't show.
+    pub notes: Vec<str> = []
+}
+
+pub fn Piece.count(p: Piece, side: Side) -> u64 {
+    let n: u64 = 0
+    for l in p.lines { if l.side == side { n += 1 } }
+    n
+}
+
+/// A stretch of a file that belongs together: a definition with the comments above it, or what's before the first.
+priv struct Part { key: str, name: str, full: str, icon: str, from: u64, to: u64, text: str }
+
+/// Lines without their endings. Nothing at all is no lines.
+priv fn cut(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if text.is_empty() { return out }
+    for l in text.split("\n") { out.push(if l.ends_with("\r") { l[0..(l.len() - 1)].clone() } else { l.clone() }) }
+    if out[out.len() - 1].is_empty() { let _ = try out.pop() }
+    out
+}
+
+priv fn join(lines: Vec<str>, from: u64, to: u64) -> str {
+    let out: str = ""
+    for i in from..to {
+        if i > from { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+fn icon_name(k: outline.DefKind) -> str {
+    match k {
+        .Fn => "fn", .Struct => "struct", .Enum => "enum", .Trait => "trait", .Impl => "impl", .Service => "service"
+        .Layer => "layer", .Const => "const", .Type => "type", .Test => "test"
+    }
+}
+
+priv fn parts(lines: Vec<str>) -> Vec<Part> {
+    let defs = outline.read(lines)
+    let starts: Vec<u64> = []
+    for i in 0..defs.len() {
+        let at = defs[i].line
+        let floor = if i > 0 { defs[i - 1].line + 1 } else { 0 }
+        // Comments and attributes right above belong to what they're about.
+        while at > floor && (lines[at - 1].starts_with("//") || lines[at - 1].starts_with("@")) { at -= 1 }
+        starts.push(at)
+    }
+    let out: Vec<Part> = []
+    let first = if starts.is_empty() { lines.len() } else { starts[0] }
+    if first > 0 { out.push(part(lines, "top", "Top of the file", "", "", 0, first)) }
+    let met: Map<str, u64> = Map.new()
+    for i in 0..defs.len() {
+        let end = if i + 1 < defs.len() { starts[i + 1] } else { lines.len() }
+        let kind = icon_name(defs[i].kind)
+        let key = "$kind ${defs[i].space} ${defs[i].name}"
+        // Two of a name happen halfway through someone's work.
+        let n = if met.get_view(key) is .Some(k) { k.to_owned() + 1 } else { 1 }
+        let _ = met.insert(key.clone(), n)
+        if n > 1 { key.push(" $n") }
+        let asks = !(defs[i].kind is .Impl | .Test)
+        let full = if !asks { "" } else if defs[i].space.is_empty() { defs[i].name.clone() } else { "${defs[i].space}.${defs[i].name}" }
+        out.push(part(lines, key, defs[i].name, full, kind, starts[i], end))
+    }
+    out
+}
+
+priv fn part(lines: Vec<str>, key: str, name: str, full: str, icon: str, from: u64, to: u64) -> Part {
+    let end = to
+    while end > from && lines[end - 1].trim().is_empty() { end -= 1 }
+    Part { key: key.clone(), name: name.clone(), full: full.clone(), icon: icon.clone(), from, to: end, text: join(lines, from, end) }
+}
+
+/// Compare two stretches line by line. `a0` and `b0` are how many lines come before them in their files.
+pub fn compare(a: str, b: str, a0: u64, b0: u64) -> Vec<Line> {
+    let x = cut(a)
+    let y = cut(b)
+    let out: Vec<Line> = []
+    for r in runs(x, y) {
+        for i in 0..r.len {
+            match r.side {
+                .Same => out.push(Line { side: .Same, old: a0 + r.old + i + 1, new: b0 + r.new + i + 1, text: x[r.old + i].clone() })
+                .Cut => out.push(Line { side: .Cut, old: a0 + r.old + i + 1, new: 0, text: x[r.old + i].clone() })
+                .Add => out.push(Line { side: .Add, old: 0, new: b0 + r.new + i + 1, text: y[r.new + i].clone() })
+            }
+        }
+    }
+    out
+}
+
+/// Characters that don't show, and that can make code read differently than it runs.
+pub fn hides(text: str) -> bool {
+    for c in text.chars() {
+        if (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069) || c == 0xfeff || c == 0xad { return true }
+    }
+    false
+}
+
+priv fn finish(mut p: Piece, a0: u64, b0: u64) {
+    p.lines = compare(p.was, p.now, a0, b0)
+    for l in p.lines {
+        if l.side == .Add && hides(l.text) {
+            p.notes.push("A new line has characters that don't show. They can make code read differently than it runs.")
+            break
+        }
+    }
+}
+
+/// Everything that changed in one file. `was` or `now` is empty text when the file isn't there.
+pub fn pieces(path: str, was: Option<str>, now: Option<str>) -> Vec<Piece> {
+    let old = was.clone() ?? ""
+    let new = now.clone() ?? ""
+    let out: Vec<Piece> = []
+    if was is .Some(_) && now is .Some(_) && old == new { return out }
+    if path.ends_with(".blood") { by_definition(path, old, new, mut out) } else { out.push(whole(path, was, now)) }
+    if was is .Some(_) && now is .Some(_) {
+        let (a, b) = (ending(old), ending(new))
+        let left = out.is_empty()
+        if a != b {
+            if left { out.push(Piece { id: "$path#file", path: path.clone(), name: leaf(path), what: .File }) }
+            out[0].notes.push("Line endings went from $a to $b.")
+        } else if left {
+            // Only spacing between definitions is left to explain it.
+            out.push(whole(path, was, now))
+            out[0].notes.push("Only the spacing between definitions, or at the end of lines, changed.")
+        }
+    } else if old.is_empty() && new.is_empty() {
+        if out.is_empty() { out.push(whole(path, was, now)) }
+        out[0].notes.push("The file is empty.")
+    } else if out.is_empty() { out.push(whole(path, was, now)) }
+    out
+}
+
+priv fn whole(path: str, was: Option<str>, now: Option<str>) -> Piece {
+    let p = Piece { id: "$path#file", path: path.clone(), name: leaf(path), was: was.clone() ?? "", now: now.clone() ?? "", what: if was is .None { .New } else if now is .None { .Removed } else { .File } }
+    finish(mut p, 0, 0)
+    p
+}
+
+priv fn ending(text: str) -> str {
+    let all: u64 = 0
+    let cr: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != '\n' { continue }
+        all += 1
+        if i > 0 && text.byte(i - 1) == '\r' { cr += 1 }
+    }
+    if cr == 0 { "LF" } else if cr == all { "CRLF" } else { "a mix of both" }
+}
+
+priv fn find(list: Vec<Part>, key: str) -> Option<u64> {
+    for i in 0..list.len() { if list[i].key == key { return .Some(i) } }
+    .None
+}
+
+priv fn by_definition(path: str, was: str, now: str, mut out: Vec<Piece>) {
+    let old = parts(cut(was))
+    let new = parts(cut(now))
+    // Which old part each new one is, so that a part out of order shows as moved.
+    let pairs: Vec<(u64, u64)> = []
+    for k in 0..new.len() { if find(old, new[k].key) is .Some(i) { pairs.push((i, k)) } }
+    let stay = in_order(pairs)
+    for k in 0..new.len() {
+        let n: view Part = new[k]
+        let p = Piece { id: "$path#${n.key}", path: path.clone(), name: n.name.clone(), full: n.full.clone(), icon: n.icon.clone(), what: .Changed, now: n.text.clone(), line: n.from + 1 }
+        let i = find(old, n.key) ?? {
+            // A file's first lines aren't worth a mention when there's nothing in them.
+            if n.text.trim().is_empty() { continue }
+            p.what = .New
+            p.full = ""
+            finish(mut p, 0, n.from)
+            out.push(move p)
+            continue
+        }
+        let moved = !stay.contains(k)
+        if old[i].text == n.text && !moved { continue }
+        p.was = old[i].text.clone()
+        if old[i].text == n.text { p.what = .Moved } else if moved { p.notes.push("It also moved within the file.") }
+        finish(mut p, old[i].from, n.from)
+        out.push(move p)
+    }
+    for i in 0..old.len() {
+        let o: view Part = old[i]
+        if o.text.trim().is_empty() || find(new, o.key) is .Some(_) { continue }
+        let p = Piece { id: "$path#${o.key}", path: path.clone(), name: o.name.clone(), full: o.full.clone(), icon: o.icon.clone(), what: .Removed, was: o.text.clone(), line: o.from + 1 }
+        finish(mut p, o.from, 0)
+        out.push(move p)
+    }
+}
+
+/// The new places of the largest set of parts that kept their order. The rest moved.
+priv fn in_order(pairs: Vec<(u64, u64)>) -> Vec<u64> {
+    let n = pairs.len()
+    let best: Vec<u64> = Vec.filled(n, 1)
+    let prev: Vec<u64> = Vec.filled(n, n)
+    let end = n
+    for i in 0..n {
+        for k in 0..i {
+            if pairs[k].0 < pairs[i].0 && best[k] + 1 > best[i] {
+                best[i] = best[k] + 1
+                prev[i] = k
+            }
+        }
+        if end == n || best[i] > best[end] { end = i }
+    }
+    let out: Vec<u64> = []
+    while end < n {
+        out.push(pairs[end].1)
+        end = prev[end]
+    }
+    out
+}
+
+/// A definition that left one file and turned up unchanged in another moved there.
+pub fn join_moves(list: Vec<Piece>) -> Vec<Piece> {
+    let gone: Vec<u64> = []
+    let out: Vec<Piece> = []
+    for p in list {
+        let q = p.clone()
+        if q.what == .New && !q.icon.is_empty() {
+            for i in 0..list.len() {
+                let o: view Piece = list[i]
+                if o.what != .Removed || o.icon != q.icon || o.name != q.name || o.was != q.now || gone.contains(i) { continue }
+                gone.push(i)
+                q.what = .Moved
+                q.from = o.path.clone()
+                q.was = o.was.clone()
+                q.lines = compare(q.was, q.now, o.line - 1, q.line - 1)
+                break
+            }
+        }
+        out.push(move q)
+    }
+    let kept: Vec<Piece> = []
+    for p in out {
+        let dropped = false
+        for g in gone { if list[g].id == p.id && p.what == .Removed { dropped = true } }
+        if !dropped { kept.push(p.clone()) }
+    }
+    kept
+}
+
+/// Definitions first: changed, new, removed, moved. Then other files.
+pub fn rank(p: Piece) -> u64 {
+    if p.what is .Undone { return 5 }
+    if p.icon.is_empty() && !p.id.ends_with("#top") { return 4 }
+    match p.what { .Changed => 0, .New => 1, .Removed => 2, .Moved => 3, .File => 4, .Undone => 5 }
+}
+
+/// Which bytes of two lines differ, by word, as pairs of start and end. Nothing when they have too little in common
+/// for that to help.
+pub fn words(a: str, b: str) -> (Vec<u64>, Vec<u64>) {
+    let x = tokens(a)
+    let y = tokens(b)
+    let left: Vec<u64> = []
+    let right: Vec<u64> = []
+    let same: u64 = 0
+    for r in runs(cut_at(a, x), cut_at(b, y)) {
+        match r.side {
+            .Same => same += x[r.old + r.len] - x[r.old]
+            .Cut => {
+                left.push(x[r.old])
+                left.push(x[r.old + r.len])
+            }
+            .Add => {
+                right.push(y[r.new])
+                right.push(y[r.new + r.len])
+            }
+        }
+    }
+    if same * 5 < (a.trim().len() + b.trim().len()) { return ([], []) }
+    (move left, move right)
+}
+
+/// Where each word starts, and the end.
+priv fn tokens(s: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let last: u64 = 9
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let kind: u64 = if std.text.is_ascii_alnum(c) || c == '_' || c >= 128 { 0 } else if c == ' ' { 1 } else { 2 }
+        if kind != last || kind == 2 { out.push(i) }
+        last = kind
+    }
+    out.push(s.len())
+    out
+}
+
+priv fn cut_at(s: str, at: Vec<u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..(at.len() - 1) { out.push(s[at[i]..at[i + 1]].clone()) }
+    out
+}

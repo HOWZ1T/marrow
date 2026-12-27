@@ -132,7 +132,7 @@ for line in sys.stdin:
 | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
 | `paths` | replaces this plugin's colors on file names | `marks` |
 | `open` | opens a file | `path`, `line`, `col` |
-| `show` | opens a read-only tab | `id`, `title`, `text`, `lang` |
+| `show` | opens a read-only tab | `id`, `title`, `text`, `lang`, and `at`: the `id` of a block to scroll to |
 | `view` | shows a page in an open file's own tab, in place of its code. Without `blocks`, the code comes back | `path`, `blocks` |
 | `tools` | puts buttons at the right end of the tab bar while a file is in front | `path`, or the `id` of a `show`, and `buttons` |
 | `refresh` | the same as `show`, but only for a tab that's still open, and leaves the front tab alone | |
@@ -175,11 +175,16 @@ preview is made this way, and so can any page of your own.
 | `kind` | Shows | Fields |
 |---|---|---|
 | `text` | a paragraph | `spans`, `indent` |
-| `heading` | a heading | `spans`, `level` from 1 to 6, `id` for links to it |
+| `heading` | a heading | `spans`, `level` from 1 to 6, `id` for links to it, `mark` for a symbol before it, and `buttons` at its right end |
 | `item` | a list item | `spans`, `indent`, `mark`: `-`, a number such as `1.`, `[ ]` or `[x]` |
 | `code` | highlighted code, with a button that copies it | `text`, `lang`, `indent` |
 | `table` | a table | `rows` of `cells` of `spans`, the first being its header, and `align`: `l`, `c` or `r` for each column |
 | `rule` | a line across | |
+| `diff` | two versions of some code | `lines`, `lang`, and `split` for side by side where there's room |
+| `actions` | a row of buttons | `buttons`: spans with a `run`, the main one `bold` |
+
+A line of a `diff` has `side` (`cut`, `add`, `gap` for lines left out, or none for a line on both sides), `old` and `new` for
+its numbers, `text`, and `marks`: pairs of bytes to highlight. A `gap` can have a `run` and an `arg`.
 
 Every block can also have a `quote`: how many quotes it's inside. A span is `text` with `bold`, `italic`,
 `code` or `strike`. With `run` and `arg` it's a link that runs a command:

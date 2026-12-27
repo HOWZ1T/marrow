@@ -1,0 +1,70 @@
+namespace marrow.review
+
+const BEFORE: str = "/// Adds.\nfn add(a: u64, b: u64) -> u64 {\n    a + b\n}\n\nfn gone() {}\n"
+const AFTER: str = "/// Adds.\nfn add(a: u64, b: u64) -> u64 {\n    a + b + 1\n}\n\nfn fresh() {}\n"
+
+priv fn of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> str {
+    let out: str = ""
+    for b in page_of(p, all, looks, s) {
+        out.push("${b.kind} ${page.plain(b.spans)}")
+        for q in b.buttons { out.push(" [${q.text}]") }
+        for l in b.lines { out.push("\n  ${l.side} ${l.old} ${l.new} ${l.text}") }
+        out.push("\n")
+    }
+    out
+}
+
+test "the page lists changes by definition, and seeing one folds it away" {
+    let p = Proposal { id: "1-x", title: "Be off by one", root: "/p", copy: "/c" }
+    let all = pieces("m.blood", .Some(BEFORE), .Some(AFTER))
+    let s = Screen {}
+    let text = of(p, all, [], s)
+    assert text.contains("heading Be off by one")
+    assert text.contains("3 definitions, with 2 lines added and 2 removed.")
+    assert text.contains("heading Changed (1)\nheading add\u{2002}m.blood [Who uses it] [Mark as seen]")
+    assert text.contains("  cut 3 0     a + b\n  add 0 3     a + b + 1")
+    assert text.contains("heading New (1)\nheading fresh\u{2002}m.blood [Mark as seen]")
+    assert text.contains("heading Removed (1)\nheading gone\u{2002}m.blood")
+    let looks: Vec<Look> = []
+    toggle_look(mut looks, all[0])
+    let after = of(p, all, looks, s)
+    assert after.contains("heading add\u{2002}m.blood [Show] [Not seen]")
+    assert !after.contains("a + b + 1")
+    assert after.contains("You've seen 1 of 3.")
+}
+
+test "only what's new: a piece that changed again shows what changed since, and one that was undone is said so" {
+    let looks: Vec<Look> = []
+    for q in pieces("m.blood", .Some(BEFORE), .Some(AFTER)) { toggle_look(mut looks, q) }
+    assert since(pieces("m.blood", .Some(BEFORE), .Some(AFTER)), looks).is_empty()
+    // The agent changes one again, and takes back another.
+    let again = pieces("m.blood", .Some(BEFORE), .Some(AFTER.replace("+ 1", "+ 2").replace("fn fresh() {}\n", "")))
+    let list = since(again, looks)
+    assert list.len() == 2
+    assert list[0].name == "add" && list[0].was.contains("+ 1") && list[0].now.contains("+ 2")
+    assert list[0].count(.Cut) == 1 && list[0].count(.Add) == 1
+    assert list[1].name == "fresh" && list[1].what is .Undone
+    let page = of(Proposal { title: "x" }, again, looks, Screen { fresh: true })
+    assert page.contains("heading Undone since you looked (1)\nheading fresh\u{2002}m.blood [OK]")
+    // A second press takes the mark away.
+    let one = pieces("m.blood", .Some(BEFORE), .Some(AFTER))[0].clone()
+    assert is_seen(looks, one)
+    toggle_look(mut looks, one)
+    assert !is_seen(looks, one)
+}
+
+test "long stretches that didn't change become a line to press" {
+    let old: str = ""
+    for i in 0..60u64 { old.push("line $i\n") }
+    let q = pieces("notes.txt", .Some(old.clone()), .Some(old.replace("line 30\n", "line thirty\n")))[0].clone()
+    let open: Set<str> = Set.new()
+    let some = shown(q, open)
+    assert some.len() == 2 + 3 + 2 + 3
+    assert some[0].side == "gap" && some[0].text == "Show 27 lines that didn't change"
+    assert some[4].side == "cut" && some[4].marks == [5, 7]
+    let _ = open.insert(some[0].arg.clone())
+    assert shown(q, open).len() == some.len() + 26
+    // Nothing goes missing without a line that says so.
+    let _ = open.insert(some[some.len() - 1].arg.clone())
+    assert shown(q, open).len() == 61
+}
