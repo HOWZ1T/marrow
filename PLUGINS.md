@@ -122,7 +122,9 @@ for line in sys.stdin:
 | `tested` | a test run finished | `arg` is `asked` when the user started it, and empty after a save |
 | `tick` | about every two seconds, if the plugin sent `tick` | |
 | `changed` | the open file was edited, once typing pauses, if the plugin sent `watch` | `path`, `text` |
-| `run` | someone used a command, row, button or field | `run`, `arg`, the open file's `path`, `line`, `col` and selected `text`, and in `unsaved` the open files with work that isn't on disk yet |
+| `run` | someone used a command, row, button or field | `run`, `arg`, the open file's `path`, `line`, `col` and selected `text`, in `unsaved` the open files with work that isn't on disk yet, and in `projects` the folder of every open project |
+| `said` | a program the plugin started wrote whole lines | `id`, and the lines in `text` |
+| `ended` | that program is gone, or couldn't start | `id`, and its last words in `text` |
 
 ## What a plugin can ask for
 
@@ -130,22 +132,25 @@ for line in sys.stdin:
 |---|---|---|
 | `panel` | adds or replaces a panel | `id`, `title`, `slot`, `rows`, `buttons`, `field`, `badge`, `tone`, and `text` to show when it's empty |
 | `command` | adds a command | `id`, `title`, `keys`, `menu` |
-| `work` | lists what's going on, such as agents at work, in the **Agents** panel of every open project. Pressing a row goes to this project first | `id`, `rows`, and in `badge` how many wait for the user |
+| `work` | lists what's going on, such as agents at work, in the **Agents** panel of every open project. Pressing a row goes to this project first | `id`, `rows`. See below |
 | `status` | sets an item in the status bar, or removes it when `text` is empty | `id`, `text`, `tone`, `run` |
 | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
 | `paths` | replaces this plugin's colors on file names | `marks` |
 | `open` | opens a file | `path`, `line`, `col` |
-| `show` | opens a read-only tab | `id`, `title`, `text`, `lang`, and `at`: the `id` of a block to scroll to |
+| `show` | opens a read-only tab | `id`, `title`, `text`, `lang`, `field` for a box to type in below a page, and `at`: the `id` of a block to scroll to, or `@end` to stay at the end as the page grows |
 | `view` | shows a page in an open file's own tab, in place of its code. Without `blocks`, the code comes back | `path`, `blocks` |
 | `tools` | puts buttons at the right end of the tab bar while a file is in front | `path`, or the `id` of a `show`, and `buttons` |
 | `refresh` | the same as `show`, but only for a tab that's still open, and leaves the front tab alone | |
 | `close` | closes a tab that `show` opened | `id` |
 | `remove` | takes one of this plugin's panels away | `id` |
 | `edit` | changes an open file, as one undo step | `path`, `line`, `col`, `end_line`, `end_col`, `text` |
-| `clear` | empties a panel's field | `id` |
+| `clear` | empties the field of a panel or a tab | `id` |
 | `reload` | reads open files and the tree from disk again, after the plugin changed files | `arg`: `check` runs the checks and tests too |
 | `note` | says something in the status bar | `text` |
 | `run` | runs any command | `run`, `arg` |
+| `program` | starts a program that works with the plugin, such as a language server. It ends with the plugin | `id`, the program and its arguments in `args`, and in `path` the folder it runs in |
+| `send` | writes a line to that program | `id`, `text` |
+| `stop` | ends that program | `id` |
 | `watch` | asks for `changed` | |
 | `tick` | asks for `tick`, to look for changes that nobody announces | |
 
@@ -156,13 +161,19 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
   `indent`, `open` for an arrow, `run` and `arg` for a click, and `buttons`. With `heading: true` and an `id` it
   starts a group that folds.
 - **An icon** is a small symbol before the text: `struct`, `enum`, `type`, `trait`, `impl`, `service`,
-  `layer`, `const`, `fn`, `test`, `check`, `cross`, `folder`, `plus`, `sliders`, `back`, `pencil`, `split` or `eye`.
+  `layer`, `const`, `fn`, `test`, `check`, `cross`, `folder`, `plus`, `sliders`, `back`, `pencil`, `split`, `eye`,
+  `play`, `stop`, `prompt`, `search`, `globe`, `dots`, `branch` or `ask`.
 - **A button** has `label`, `run`, `arg`, and `confirm`: a warning to show first, so that only a second
   press goes ahead.
 - **`menu`** puts a command in the menu bar: `File`, `Edit`, `View`, `Go`, `Run`, `Terminal`, `Help`, or a menu of your own. In a
   menu of your own, `Git: Commit` shows as `Commit`.
 - **A button** can have an `icon` in place of its label, and `on` when it's the choice in use.
-- **A field** has `hint` and `run`. Enter sends what's typed as `arg`.
+- **A field** has `hint` and `run`. Enter sends what's typed as `arg`. In a tab it's a box that grows with its text:
+  Shift+Enter starts a new line, `label` names its button, and `buttons` adds others.
+- **Work** is a list of rows. One without an `indent` is a piece of work: a `call` dot says it's going on, and a `warn` or
+  `bad` dot that it waits for the user, which the number on the project counts. Rows with an `indent` belong to the one above.
+  When two plugins list a piece with the same `id`, it's one row: the first plugin's, with what waits in the other added once
+  the first is done.
 - **A mark** has `line`, `end`, `tone` and `text`. With `text` it's a note after the code. Without, it's
   a bar beside the line number, or with `outer` in the next column, where test results are. With `shade` it shades the
   code, from `col` on the first line to just before `end_col` on the last.
@@ -187,6 +198,8 @@ preview is made this way, and so can any page of your own.
 | `rule` | a line across | |
 | `diff` | two versions of some code | `lines`, `lang`, and `split` for side by side where there's room |
 | `actions` | a row of buttons | `buttons`: spans with a `run`, the main one `bold` |
+| `said` | something a person said, set apart | `spans` |
+| `step` | one thing that was done, in a line | `spans`, `mark` for a symbol, `tone` for its color, `run` and `arg` for a press on it, `open` for an arrow |
 
 A line of a `diff` has `side` (`cut`, `add`, `gap` for lines left out, or none for a line on both sides), `old` and `new` for
 its numbers, `text`, and `marks`: pairs of bytes to highlight. A `gap` can have a `run` and an `arg`.

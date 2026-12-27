@@ -66,7 +66,7 @@ fn seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000
 fn plan_plugins(mut a: App) needs { std.sys.Fs, std.sys.Process } {
     let me = std.sys.Process.self_path() ?? ""
     let list: Vec<Plugin> = []
-    if !me.is_empty() { for n in ["git", "markdown", "review", "coverage"] { list.push(Plugin { name: n.clone(), folder: if a.config.is_empty() { "" } else { std.path.join(a.config, n) }, run: [me.clone(), "--plugin", n.clone()] }) } }
+    if !me.is_empty() { for n in ["git", "markdown", "agents", "review", "coverage"] { list.push(Plugin { name: n.clone(), folder: if a.config.is_empty() { "" } else { std.path.join(a.config, n) }, run: [me.clone(), "--plugin", n.clone()] }) } }
     let (found, themes) = find_plugins(a.config)
     list.append_move(move found)
     for i in 0..list.len() { if a.settings.off.contains(list[i].name) { list[i].on = false } }
@@ -471,6 +471,7 @@ pub fn main() -> u8 {
             // The IDE runs itself as the plugins it ships with, so there's one program to install.
             if args[1] == "git" { marrow.git.serve() }
             if args[1] == "markdown" { marrow.markdown.serve() }
+            if args[1] == "agents" { marrow.agents.serve() }
             if args[1] == "review" { marrow.review.serve() }
             if args[1] == "coverage" { marrow.coverage.serve() }
             return 0

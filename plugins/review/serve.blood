@@ -49,8 +49,13 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
         }
         // The page goes on to `refresh`, which leaves a closed one closed.
         "tick" | "focus" => {
+            // Starting an agent makes a proposal too, and that can be for several projects.
+            let list = all(s.home, s.root)
+            let new = list.len() != s.list.len() || (list.len() > 0 && list[0].id != s.list[0].id)
+            s.list = move list
             let out = if s.look() { s.both("refresh", "") } else { [] }
-            if s.survey() { out.push(s.work()) }
+            if new && out.is_empty() { out.push(s.panel()) }
+            if s.survey() || new { out.push(s.work()) }
             out
         }
         "run" => {
@@ -69,6 +74,8 @@ fn commands() -> Vec<marrow_plugin.Act> {
         ("review.start", "Review: New proposal", "")
         ("review.show", "Review: Show the changes", "")
     ]
+    // Without a name it isn't in any list, but another plugin can run it.
+    out.push(marrow_plugin.Act { verb: "command", id: "review.go" })
     for c in list { out.push(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Review" }) }
     out
 }
@@ -181,7 +188,7 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             s.list = all(s.home, s.root)
             s.choose("")
             let out = [marrow_plugin.Act { verb: "close", id: "review-$id" }, s.panel()].to_vec()
-            if gone.is_err() { out.push(note("Some of the copy is in use, so it's still there. Close what uses it, then delete it from the Review panel.")) }
+            if gone.is_err() { in_use(id, mut out) }
             out
         }
         "review.left" => {
@@ -193,11 +200,17 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             s.list = all(s.home, s.root)
             if s.open() is .None { s.choose("") }
             let out = [s.panel()]
-            if gone.is_err() { out.push(note("Some of the copy is in use, so it's still there. Close what uses it, then delete it again.")) }
+            if gone.is_err() { in_use(e.arg, mut out) }
             out
         }
         _ => []
     }
+}
+
+/// A copy can't go while a program works in it. An agent that rests can be told to leave.
+fn in_use(id: str, mut out: Vec<marrow_plugin.Act>) {
+    out.push(marrow_plugin.Act { verb: "run", run: "agents.release", arg: id.clone() })
+    out.push(note("Something still had the copy open, so it's still there. If that was its agent, it has let go now: delete it again. Otherwise close the terminal or window that uses it first."))
 }
 
 /// The names of some pieces, in a few words.
@@ -480,14 +493,14 @@ fn state_of(t: Stand) -> (str, str) {
 
 fn State.work(s: State) -> marrow_plugin.Act {
     let rows: Vec<marrow_plugin.Row> = []
-    let waiting: u64 = 0
     for p in s.list {
         for t in s.stands {
             if t.id != p.id { continue }
             let (word, dot) = state_of(t)
-            if dot == "warn" { waiting += 1 }
-            rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), detail: move word, dot: move dot, run: "review.go", arg: p.id.clone() })
+            // Its agent is listed with the other project, so there's nothing to say here yet.
+            if !p.part_of.is_empty() && t.all == 0 { continue }
+            rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), detail: move word, dot: move dot, run: "review.go", arg: p.id.clone(), buttons: [marrow_plugin.Button { label: "Review", run: "review.go", arg: p.id.clone() }] })
         }
     }
-    marrow_plugin.Act { verb: "work", id: "review", rows: move rows, badge: "$waiting" }
+    marrow_plugin.Act { verb: "work", id: "review", rows: move rows }
 }

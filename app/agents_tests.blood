@@ -1,0 +1,145 @@
+/// What agents need of the window: a box to type in, programs that work with a plugin, and one list of work.
+namespace marrow
+
+priv fn with_box() -> App needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all("/p")
+    let a = App.open("/p", "p")
+    a.desk.plugins = [Plugin { name: "x", run: ["x"], live: true }, Plugin { name: "y", run: ["y"], live: true }]
+    let asks: Vec<Ask> = []
+    a.take(0, tab("show"), mut asks)
+    a.desk.outbox = []
+    a
+}
+
+priv fn tab(verb: str) -> marrow_plugin.Act {
+    marrow_plugin.Act { verb: verb.clone(), id: "t", title: "Talk", at: "@end", blocks: [page.Block { kind: "text", spans: [page.Span { text: "Hello" }] }], field: .Some(marrow_plugin.Field { hint: "Reply", run: "x.say", label: "Send" }) }
+}
+
+priv fn put(mut a: App, text: str) needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    update(mut a, .Text { text: text.clone(), ext: Extent {} }, mut asks)
+}
+
+priv fn hit(mut a: App, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    update(mut a, .Key { key, mods, ext: Extent {} }, mut asks)
+}
+
+priv fn typed(a: App) -> str { a.desk.editor.docs[a.desk.editor.active].buf.to_text() }
+
+test "the box below a page takes several lines, and Enter sends them" {
+    provide { std.sys.MemFs } {
+        let a = with_box()
+        put(mut a, "one (")
+        hit(mut a, .Enter, ui.Mods { shift: true })
+        put(mut a, "two")
+        // Prose, so no bracket closed by itself.
+        assert typed(a) == "one (\ntwo"
+        a.paste("!\n?")
+        assert typed(a) == "one (\ntwo!\n?"
+        let asks: Vec<Ask> = []
+        a.act("edit.undo", "", .None, mut asks, Extent {})
+        assert typed(a) == "one (\ntwo"
+        // It isn't a file, so there's nothing to save or lose.
+        assert !a.desk.editor.docs[a.desk.editor.active].buf.is_dirty()
+        hit(mut a, .Enter, ui.Mods {})
+        assert a.desk.outbox.len() == 1 && a.desk.outbox[0].0 == 0
+        let e = marrow_plugin.Event.decode(a.desk.outbox[0].1)?
+        assert e.run == "x.say" && e.arg == "one (\ntwo" && e.projects == ["/p"]
+    }
+}
+
+test "what's typed stays while the page changes, until the plugin clears it" {
+    provide { std.sys.MemFs } {
+        let a = with_box()
+        put(mut a, "draft")
+        let asks: Vec<Ask> = []
+        a.take(0, tab("refresh"), mut asks)
+        assert typed(a) == "draft"
+        a.take(1, marrow_plugin.Act { verb: "clear", id: "t" }, mut asks)
+        assert typed(a) == "draft"
+        a.take(0, marrow_plugin.Act { verb: "clear", id: "t" }, mut asks)
+        assert typed(a).is_empty()
+        hit(mut a, .Enter, ui.Mods {})
+        assert a.desk.outbox.is_empty()
+    }
+}
+
+test "a growing page stays at its end until you scroll up, and again when you come back" {
+    provide { std.sys.MemFs } {
+        let a = with_box()
+        let asks: Vec<Ask> = []
+        assert a.desk.editor.docs[0].goal == "@end"
+        update(mut a, .Scroll(.To { what: "", top: 40.0 }), mut asks)
+        a.take(0, tab("refresh"), mut asks)
+        assert a.desk.editor.docs[0].goal.is_empty() && a.desk.editor.docs[0].top == 40.0
+        update(mut a, .Scroll(.To { what: "", top: 2.0e9 }), mut asks)
+        assert a.desk.editor.docs[0].goal == "@end"
+    }
+}
+
+test "two plugins on one piece of work make one row" {
+    provide { std.sys.MemFs } {
+        let a = with_box()
+        let asks: Vec<Ask> = []
+        let agent = marrow_plugin.Row { id: "1", text: "Fix it", detail: "Reading", dot: "call", run: "x.open", arg: "1", buttons: [marrow_plugin.Button { label: "Stop", run: "x.stop", arg: "1" }] }
+        let review = marrow_plugin.Row { id: "1", text: "Fix it", detail: "2 changes to review", dot: "warn", run: "y.go", arg: "1", buttons: [marrow_plugin.Button { label: "Review", run: "y.go", arg: "1" }] }
+        // Whichever answers first.
+        a.take(1, marrow_plugin.Act { verb: "work", id: "r", rows: [review.clone()] }, mut asks)
+        a.take(0, marrow_plugin.Act { verb: "work", id: "a", rows: [agent.clone(), marrow_plugin.Row { id: "1/c", text: "Helper", indent: 1, dot: "call" }] }, mut asks)
+        let (rows, waiting) = a.all_work()
+        assert rows.len() == 3 && rows[1].detail == "Reading" && rows[1].dot == "call" && rows[1].buttons.len() == 1 && rows[2].text == "Helper" && waiting == 0
+        // Once it's done, what waits in Review shows.
+        agent.dot = "good"
+        agent.buttons = []
+        a.take(0, marrow_plugin.Act { verb: "work", id: "a", rows: [agent.clone()] }, mut asks)
+        let (after, waits) = a.all_work()
+        assert after.len() == 2 && after[1].detail == "2 changes to review" && waits == 1
+        a.desk.outbox = []
+        a.act(after[1].run, after[1].arg, .None, mut asks, Extent {})
+        a.act(after[1].buttons[0].run, after[1].buttons[0].arg, .None, mut asks, Extent {})
+        assert a.desk.outbox.len() == 2 && a.desk.outbox[0].0 == 0 && a.desk.outbox[1].0 == 1 && a.desk.outbox[1].1.contains("y.go")
+    }
+}
+
+test "closing or quitting asks first while an agent works" {
+    provide { std.sys.MemFs } {
+        let a = with_box()
+        let asks: Vec<Ask> = []
+        a.take(0, marrow_plugin.Act { verb: "work", id: "a", rows: [marrow_plugin.Row { id: "1", text: "Fix it", dot: "call" }] }, mut asks)
+        // Work that Marrow doesn't run goes on without it.
+        assert a.desk.at_work() == 0
+        a.desk.helpers = 1
+        a.act("app.quit", "", .None, mut asks, Extent {})
+        assert asks.is_empty() && a.desk.note.contains("still working")
+        a.act("app.quit", "", .None, mut asks, Extent {})
+        assert asks.len() == 1
+        a.desk.armed = ""
+        a.act("project.close", "", .None, mut asks, Extent {})
+        assert asks.len() == 1 && a.desk.note.contains("still working here")
+    }
+}
+
+test "a plugin's program hears it, answers in whole lines, and says why it ended" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        if std.os.target() is .Windows { return }
+        let a = App { desk: Desk { plugins: [Plugin { name: "x", run: ["x"], live: true }] } }
+        let c = Crew.new(0)
+        let asks: Vec<Ask> = []
+        a.take(0, marrow_plugin.Act { verb: "program", id: "h", args: ["sh", "-c", "read l; printf 'got '; sleep 0.1; echo \"$$l\"; echo sad >&2; exit 3"], path: "/" }, mut asks)
+        a.take(0, marrow_plugin.Act { verb: "send", id: "h", text: "hi" }, mut asks)
+        a.take(0, marrow_plugin.Act { verb: "program", id: "none", args: ["/no/such/program"], path: "/" }, mut asks)
+        let heard: Vec<str> = []
+        for _ in 0..200u64 {
+            c.obey(mut a)
+            c.listen(mut a)
+            for m in std.mem.take(mut a.desk.outbox) { if (try marrow_plugin.Event.decode(m.1)).ok() is .Some(e) { heard.push("${e.on} ${e.id} ${e.text.trim()}") } }
+            if heard.len() >= 3 { break }
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+        let left = a.desk.helpers
+        Crew.close(move c)
+        assert heard == ["ended none Can't run /no/such/program", "said h got hi", "ended h sad"]
+        assert left == 0
+    }
+}

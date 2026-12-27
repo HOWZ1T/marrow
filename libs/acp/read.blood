@@ -1,0 +1,343 @@
+/// The client's side of the Agent Client Protocol (https://agentclientprotocol.com), version 1: what an agent's lines mean,
+/// and the lines to send it. It neither starts agents nor waits for them. Whoever uses it does that, one JSON object per
+/// line in each direction.
+///
+/// ```blood
+/// match acp.read(line) {
+///     .Update { session, what: .Said { text, .. } } => show(session, text)
+///     .Permission { id, options, .. } => send(acp.allow(id, options[0].id))
+///     _ => {}
+/// }
+/// ```
+///
+/// What it doesn't know it passes on as `Other`, so a newer agent never breaks an older client.
+namespace acp
+
+pub const VERSION: u64 = 1
+
+/// A line from the agent.
+pub enum Got {
+    /// The answer to a request of ours, by the number it was sent with.
+    Answer { id: u64, value: std.json.Value }
+    Refused { id: u64, code: i64, message: str }
+    /// Something happened in a session, or in a session that one started.
+    Update { session: str, what: Update }
+    /// The agent wants leave to do something. `id` goes back with the answer, as it is.
+    Permission { id: str, session: str, step: Step, options: Vec<Choice> }
+    /// The agent asks something.
+    Question { id: str, session: str, text: str, fields: Vec<Ask> }
+    /// It no longer needs an answer.
+    Withdrawn { id: str }
+    /// A request this client doesn't know. Answer it with `cannot`.
+    Other { id: str, method: str }
+    Nothing
+}
+
+pub enum Update {
+    /// A part of what the agent says. Parts with one `id` belong together, when there's an `id`.
+    Said { text: str, id: str }
+    Thought { text: str, id: str }
+    /// What the user said, when a session is played back.
+    Heard { text: str }
+    Step(Step)
+    Plan(Vec<Todo>)
+    /// A session that this one started.
+    Child(Child)
+    /// One session wrote to another.
+    Message { id: str, from: str, to: str, text: str, more: bool }
+    Title(str)
+    Settings(Vec<Setting>)
+    Mode(str)
+    Used { used: u64, size: u64, cost: str }
+    Other
+}
+
+/// Something the agent does with a tool. An update to one names only what changed, and `merge` puts it in.
+pub struct Step {
+    pub id: str = ""
+    pub title: Option<str> = .None
+    /// `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode` or `other`.
+    pub kind: Option<str> = .None
+    /// `pending`, `in_progress`, `completed` or `failed`.
+    pub status: Option<str> = .None
+    pub path: Option<str> = .None
+    pub line: u64 = 0
+    /// What it said, what it changed, and the sessions it started, when the message had any of these.
+    pub content: Option<Content> = .None
+}
+
+pub struct Content { pub text: str = "", pub changes: Vec<Change> = [], pub sessions: Vec<str> = [] }
+
+pub struct Change { pub path: str, pub was: str, pub now: str }
+
+pub struct Todo { pub text: str, pub status: str }
+
+/// What a parent says of a session it started. What's `None` hasn't changed.
+pub struct Child {
+    pub id: str
+    pub title: Option<str> = .None
+    pub about: Option<str> = .None
+    /// `running`, `requires_action`, `idle` or `unknown`.
+    pub state: Option<str> = .None
+    pub ended: str = ""
+    /// Whether it can be stopped by itself.
+    pub stops: Option<bool> = .None
+}
+
+/// One of several things to choose.
+pub struct Choice {
+    pub id: str
+    pub name: str
+    /// For a permission: `allow_once`, `allow_always`, `reject_once` or `reject_always`.
+    pub kind: str = ""
+    pub about: str = ""
+}
+
+/// One question in a form.
+pub struct Ask {
+    pub name: str
+    pub title: str
+    pub about: str = ""
+    pub kind: AskKind
+    pub choices: Vec<Choice> = []
+    pub needed: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum AskKind { Text, Number, Yes, One, Many }
+
+/// Something about a session that can be set, such as its model or how much it may do without asking.
+pub struct Setting {
+    pub id: str
+    pub name: str
+    /// `mode`, `model`, `thought_level` and so on.
+    pub kind: str = ""
+    pub now: str
+    pub choices: Vec<Choice> = []
+    /// It's on or off.
+    pub flag: bool = false
+}
+
+// ---- reading ----
+
+/// The value at a path such as `params.update`, or null.
+pub fn at(v: std.json.Value, path: str) -> std.json.Value {
+    let now = v.clone()
+    for key in path.split(".") {
+        let next = if now.get_view(key) is .Some(x) { x.to_owned() } else { return .Null }
+        now = move next
+    }
+    now
+}
+
+pub fn text_at(v: std.json.Value, path: str) -> str { at(v, path).as_str() ?? "" }
+
+priv fn maybe(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(x) { x.as_str() } else { .None } }
+
+priv fn items(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.get_view(key) is .Some(x) && x.is_array() { for i in 0..x.len() { if x.at_view(i) is .Some(one) { out.push(one.to_owned()) } } }
+    out
+}
+
+/// What a line from the agent means.
+pub fn read(line: str) -> Got {
+    let v = (try std.json.Value.parse(line)).ok() ?? return .Nothing
+    let method = text_at(v, "method")
+    if method.is_empty() {
+        let id = at(v, "id").as_u64() ?? return .Nothing
+        if v.get_view("error") is .Some(e) && !e.is_null() { return .Refused { id, code: at(e.clone(), "code").as_i64() ?? 0, message: complaint(e.clone()) } }
+        return .Answer { id, value: at(v, "result") }
+    }
+    let p = at(v, "params")
+    let session = text_at(p, "sessionId")
+    let asked = at(v, "id")
+    if method == "session/update" { return .Update { session, what: read_update(at(p, "update")) } }
+    if method == "$$/cancel_request" { return .Withdrawn { id: at(p, "requestId").encode() } }
+    if asked.is_null() { return .Nothing }
+    let id = asked.encode()
+    match method {
+        "session/request_permission" => .Permission { id, session, step: read_step(at(p, "toolCall")), options: items(p, "options").map { o => Choice { id: text_at(o, "optionId"), name: text_at(o, "name"), kind: text_at(o, "kind") } } }
+        "elicitation/create" if text_at(p, "mode") != "url" => .Question { id, session, text: text_at(p, "message"), fields: read_form(at(p, "requestedSchema")) }
+        _ => .Other { id, method }
+    }
+}
+
+/// What an agent says of itself in answer to `hello`.
+pub struct Welcome {
+    pub name: str
+    /// It can take up a session without playing it back, or only by playing it back.
+    pub resumes: bool
+    pub loads: bool
+    /// Ways to sign in that it can carry out itself.
+    pub ways: Vec<Choice> = []
+}
+
+pub fn read_welcome(v: std.json.Value) -> Welcome {
+    let ways: Vec<Choice> = []
+    for m in items(v, "authMethods") {
+        // One that needs a key or a terminal of its own isn't something a press can do.
+        if text_at(m, "type") == "terminal" || text_at(m, "id").contains("api-key") { continue }
+        ways.push(Choice { id: text_at(m, "id"), name: text_at(m, "name"), about: text_at(m, "description") })
+    }
+    Welcome { name: text_at(v, "agentInfo.title"), resumes: at(v, "agentCapabilities.sessionCapabilities.resume").is_object(), loads: at(v, "agentCapabilities.loadSession").as_bool() ?? false, ways: move ways }
+}
+
+/// What went wrong, with the detail agents tend to put in `data`.
+priv fn complaint(e: std.json.Value) -> str {
+    let said = text_at(e, "message")
+    let more = at(e, "data")
+    let detail = if more.is_str() { more.as_str() ?? "" } else { let d = text_at(more, "details"); if d.is_empty() { text_at(more, "message") } else { d } }
+    if detail.is_empty() || said.contains(detail) { said } else if said.is_empty() || said == "Internal error" { detail } else { "$said: $detail" }
+}
+
+/// The words in one block of content. Others are named, so nothing goes missing unseen.
+priv fn words_of(c: std.json.Value) -> str {
+    match text_at(c, "type") {
+        "text" => text_at(c, "text")
+        "image" => "[a picture]"
+        "audio" => "[a sound]"
+        "resource_link" => { let n = text_at(c, "name"); if n.is_empty() { text_at(c, "uri") } else { n } }
+        "resource" => text_at(c, "resource.text")
+        _ => ""
+    }
+}
+
+priv fn read_update(u: std.json.Value) -> Update {
+    match text_at(u, "sessionUpdate") {
+        "agent_message_chunk" => .Said { text: words_of(at(u, "content")), id: text_at(u, "messageId") }
+        "agent_thought_chunk" => .Thought { text: words_of(at(u, "content")), id: text_at(u, "messageId") }
+        "user_message_chunk" => .Heard { text: words_of(at(u, "content")) }
+        "tool_call" | "tool_call_update" => .Step(read_step(u))
+        "plan" => .Plan(items(u, "entries").map { e => Todo { text: text_at(e, "content"), status: text_at(e, "status") } })
+        "subagent_update" => .Child(read_child(u))
+        "session_message" => {
+            let said: str = ""
+            for c in items(u, "content") { said.push(words_of(c)) }
+            .Message { id: text_at(u, "messageId"), from: text_at(u, "senderSessionId"), to: text_at(u, "recipientSessionId"), text: said, more: false }
+        }
+        "session_message_chunk" => .Message { id: text_at(u, "messageId"), from: "", to: "", text: words_of(at(u, "content")), more: true }
+        "session_info_update" => if maybe(u, "title") is .Some(t) { .Title(t) } else { .Other }
+        "config_option_update" => .Settings(read_settings(u))
+        "current_mode_update" => .Mode(text_at(u, "currentModeId"))
+        "usage_update" => {
+            let cost = at(u, "cost.amount").as_f64()
+            .Used { used: at(u, "used").as_u64() ?? 0, size: at(u, "size").as_u64() ?? 0, cost: if cost is .Some(n) { "${cents(n)} ${text_at(u, "cost.currency")}" } else { "" } }
+        }
+        _ => .Other
+    }
+}
+
+/// An amount with two decimals.
+priv fn cents(n: f64) -> str {
+    let c = if n > 0.0 { (n * 100.0 + 0.5).to_u64() } else { 0 }
+    let few = c % 100
+    "${c / 100}.${if few < 10 { "0" } else { "" }}$few"
+}
+
+priv fn read_child(u: std.json.Value) -> Child {
+    let can = at(u, "capabilities")
+    Child {
+        id: text_at(u, "sessionId"), title: maybe(u, "title"), about: maybe(u, "description")
+        state: maybe(at(u, "state"), "state"), ended: text_at(u, "state.stopReason")
+        stops: if u.get_view("capabilities") is .None { .None } else { .Some(at(can, "cancel").is_object()) }
+    }
+}
+
+priv fn read_step(u: std.json.Value) -> Step {
+    let out = Step { id: text_at(u, "toolCallId"), title: maybe(u, "title"), kind: maybe(u, "kind"), status: maybe(u, "status") }
+    let places = items(u, "locations")
+    if !places.is_empty() {
+        out.path = .Some(text_at(places[0], "path"))
+        out.line = at(places[0], "line").as_u64() ?? 0
+    }
+    if u.get_view("content") is .Some(c) && c.is_array() {
+        let got = Content {}
+        for one in items(u, "content") {
+            match text_at(one, "type") {
+                "content" => {
+                    if !got.text.is_empty() { got.text.push("\n") }
+                    got.text.push(words_of(at(one, "content")))
+                }
+                "diff" => got.changes.push(Change { path: text_at(one, "path"), was: text_at(one, "oldText"), now: text_at(one, "newText") })
+                "session" => got.sessions.push(text_at(one, "sessionId"))
+                _ => {}
+            }
+        }
+        out.content = .Some(move got)
+    }
+    out
+}
+
+/// Put what an update says into a step.
+pub fn Step.merge(mut s: Step, u: Step) {
+    if u.title is .Some(_) { s.title = u.title.clone() }
+    if u.kind is .Some(_) { s.kind = u.kind.clone() }
+    if u.status is .Some(_) { s.status = u.status.clone() }
+    if u.path is .Some(_) {
+        s.path = u.path.clone()
+        s.line = u.line
+    }
+    if u.content is .Some(_) { s.content = u.content.clone() }
+}
+
+/// The settings in an answer that starts a session, or in an update.
+pub fn read_settings(v: std.json.Value) -> Vec<Setting> {
+    let out: Vec<Setting> = []
+    for o in items(v, "configOptions") {
+        let s = Setting { id: text_at(o, "id"), name: text_at(o, "name"), kind: text_at(o, "category"), now: text_at(o, "currentValue") }
+        if text_at(o, "type") == "boolean" {
+            s.flag = true
+            s.now = if at(o, "currentValue").as_bool() ?? false { "true" } else { "false" }
+            s.choices = [Choice { id: "true", name: "On" }, Choice { id: "false", name: "Off" }]
+        } else {
+            for c in items(o, "options") {
+                let inner = items(c, "options")
+                if inner.is_empty() { inner.push(c.clone()) }
+                for k in inner { s.choices.push(Choice { id: text_at(k, "value"), name: text_at(k, "name"), about: text_at(k, "description") }) }
+            }
+        }
+        out.push(move s)
+    }
+    if !out.is_empty() { return out }
+    // An agent without settings can still have modes.
+    let modes = items(at(v, "modes"), "availableModes")
+    if modes.is_empty() { return [] }
+    [Setting { id: "", name: "Mode", kind: "mode", now: text_at(v, "modes.currentModeId"), choices: modes.map { m => Choice { id: text_at(m, "id"), name: text_at(m, "name"), about: text_at(m, "description") } } }]
+}
+
+priv fn read_form(schema: std.json.Value) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    let needed = items(schema, "required").map { r => r.as_str() ?? "" }
+    if schema.get_view("properties") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() {
+            let f: view std.json.Value = values[i]
+            let title = text_at(f, "title")
+            let a = Ask { name: keys[i].clone(), title: if title.is_empty() { keys[i].clone() } else { title }, about: text_at(f, "description"), kind: .Text, needed: needed.contains(keys[i]) }
+            match text_at(f, "type") {
+                "boolean" => {
+                    a.kind = .Yes
+                    a.choices = [Choice { id: "true", name: "Yes" }, Choice { id: "false", name: "No" }]
+                }
+                "number" | "integer" => a.kind = .Number
+                "array" => {
+                    a.kind = .Many
+                    a.choices = choices_in(at(f, "items"))
+                }
+                _ => {
+                    a.choices = choices_in(f.clone())
+                    if !a.choices.is_empty() { a.kind = .One }
+                }
+            }
+            out.push(move a)
+        }
+    }
+    out
+}
+
+priv fn choices_in(f: std.json.Value) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    for key in ["oneOf", "anyOf"] { for o in items(f, key) { out.push(Choice { id: text_at(o, "const"), name: text_at(o, "title"), about: text_at(o, "description") }) } }
+    if out.is_empty() { for o in items(f, "enum") { let t = o.as_str() ?? ""; out.push(Choice { id: t.clone(), name: move t }) } }
+    out
+}

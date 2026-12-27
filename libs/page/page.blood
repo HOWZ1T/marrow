@@ -56,6 +56,8 @@ pub struct DiffLine {
 /// | `rule` | a line across | |
 /// | `diff` | two versions of some code | `lines`, `lang`, and `split` for side by side where there's room |
 /// | `actions` | a row of buttons | `buttons`: spans with a `run`, the main one `bold` |
+/// | `said` | something a person said, set apart | `spans` |
+/// | `step` | one thing that was done, in a line | `spans`, `mark` for a symbol, `tone` for its color, `run` and `arg` for a press on it, `open` for an arrow |
 ///
 /// A page with a `diff`, or with buttons beside a heading, is as wide as its window. Any other keeps to a width
 /// that reads well.
@@ -77,6 +79,12 @@ pub struct Block {
     @std.Json(omit_empty: true) pub buttons: Vec<Span> = []
     @std.Json(omit_empty: true) pub lines: Vec<DiffLine> = []
     pub split: bool = false
+    /// `accent`, `good`, `bad`, `warn`, `call`, `faint` or any other tone the theme knows.
+    @std.Json(omit_empty: true) pub tone: str = ""
+    @std.Json(omit_empty: true) pub run: str = ""
+    @std.Json(omit_empty: true) pub arg: str = ""
+    /// Down when true, right when false.
+    pub open: Option<bool> = .None
 }
 
 /// A page's words without their styles.

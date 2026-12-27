@@ -58,6 +58,17 @@ pub struct StatusItem { owner: u64, id: str, text: str, tone: str, run: str }
 
 fn App.event(a: App, on: str) -> marrow_plugin.Event { marrow_plugin.Event { on: on.clone(), root: a.desk.project.root.clone() } }
 
+/// The folders of the open projects, without agents' copies.
+fn App.roots(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in a.order {
+        if a.desk.id == id { out.push(a.desk.project.root.clone()) }
+        for d in a.others { if d.id == id { out.push(d.project.root.clone()) } }
+    }
+    out.retain { r => !r.is_empty() && !a.holds_copy(r) }
+    out
+}
+
 /// Tell every running plugin what happened to a file.
 fn App.tell_all(mut a: App, on: str, path: str) {
     let e = a.event(on)
@@ -134,7 +145,11 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
             let c = commands.Command { id: act.id.clone(), label: act.title.clone(), keys: act.keys.clone(), menu: act.menu.clone(), owner: .Some(i) }
             let at: Option<u64> = .None
             for k in 0..a.desk.plugin_commands.len() { if a.desk.plugin_commands[k].id == act.id { at = .Some(k) } }
-            if at is .Some(k) { a.desk.plugin_commands[k] = move c } else { a.desk.plugin_commands.push(move c) }
+            if at is .Some(k) { a.desk.plugin_commands[k] = move c } else {
+                a.desk.plugin_commands.push(move c)
+                // Menus keep one order, whichever plugin answers first.
+                a.desk.plugin_commands.sort_by { x, y => (x.owner ?? 0).cmp(y.owner ?? 0) }
+            }
             a.wire()
         }
         "status" => {
@@ -143,8 +158,13 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
         }
         "work" => {
             a.desk.work.retain { w => !(w.owner == i && w.id == act.id) }
-            if !act.rows.is_empty() { a.desk.work.push(Work { owner: i, id: act.id.clone(), rows: act.rows.clone(), waiting: words.number(act.badge) ?? 0 }) }
+            if !act.rows.is_empty() { a.desk.work.push(Work { owner: i, id: act.id.clone(), rows: act.rows.clone() }) }
+            // Plugins answer in any order, and the list shouldn't change places for it.
+            a.desk.work.sort_by { x, y => x.owner.cmp(y.owner) }
         }
+        "program" => a.desk.orders.push(.Start { plugin: i, id: act.id.clone(), args: act.args.clone(), folder: act.path.clone() })
+        "send" => a.desk.orders.push(.Send { plugin: i, id: act.id.clone(), text: act.text.clone() })
+        "stop" => a.desk.orders.push(.Stop { plugin: i, id: act.id.clone() })
         "paths" => {
             a.desk.project.paths.retain { t => t.0 != i }
             for m in act.marks { a.desk.project.paths.push((i, m.clone())) }
@@ -155,7 +175,12 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
             if act.arg == "check" { asks.push(.Check) }
         }
         "note" => a.desk.note = act.text.clone()
-        "run" => a.act(act.run, act.arg, .Some(i), mut asks, Extent {})
+        "run" => {
+            // One plugin can press another's command.
+            let own: Option<u64> = .Some(i)
+            for c in a.desk.plugin_commands { if c.id == act.run { own = c.owner } }
+            a.act(act.run, act.arg, own, mut asks, Extent {})
+        }
         "watch" => {
             a.desk.plugins[i].watches = true
             // Work that isn't saved yet can't be read from disk, so tell it now.
@@ -184,6 +209,7 @@ pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
     a.desk.editor.drop_owner(i)
     a.desk.project.paths.retain { t => t.0 != i }
     a.desk.outbox.retain { m => m.0 != i }
+    a.desk.orders.retain { o => (match o { .Start { plugin, .. } | .Send { plugin, .. } | .Stop { plugin, .. } => plugin }) != i }
     a.wire()
     a.rebuild()
 }

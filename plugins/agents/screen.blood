@@ -1,0 +1,347 @@
+/// The pages: a conversation, and the form that starts an agent.
+namespace marrow.agents
+
+/// What's folded out or picked, by name.
+pub struct Look {
+    open: Set<str>
+    /// How many things a conversation shows from its end.
+    room: u64 = ROOM
+}
+
+const ROOM: u64 = 160
+
+fn say(text: str) -> page.Span { page.Span { text: text.clone() } }
+
+/// A line in which `backticks` mark code.
+fn line_of(text: str) -> Vec<page.Span> {
+    let out: Vec<page.Span> = []
+    let code = false
+    for part in text.split("`") {
+        if !part.is_empty() { out.push(page.Span { text: part.clone(), code }) }
+        code = !code
+    }
+    out
+}
+
+fn button(text: str, run: str, arg: str, main: bool) -> page.Span { page.Span { text: text.clone(), run: run.clone(), arg: arg.clone(), bold: main } }
+
+/// The symbol for a kind of tool.
+fn icon_of(tool: str) -> str {
+    match tool { "read" => "eye", "edit" | "delete" | "move" => "pencil", "search" => "search", "execute" => "prompt", "fetch" => "globe", "think" => "dots", _ => "sliders" }
+}
+
+fn tone_of(status: str) -> str { match status { "in_progress" | "pending" => "call", "failed" => "bad", _ => "" } }
+
+/// Text an agent wrote, as Markdown.
+fn prose(text: str, mut out: Vec<page.Block>) {
+    let blocks = page.md.render(text)
+    page.relink(mut blocks, { run, arg =>
+        let _ = run
+        let low = std.text.lower(arg)
+        if low.starts_with("http://") || low.starts_with("https://") { ("app.browse", arg.clone()) } else { ("", "") }
+    })
+    // Headings are for the page. Within a message they're just strong.
+    for i in 0..blocks.len() { if blocks[i].kind == "heading" { blocks[i].level = if blocks[i].level < 3 { 3 } else { 4 } } }
+    out.append_move(move blocks)
+}
+
+/// A path as it's called in its project.
+fn Agent.short(a: Agent, path: str) -> str {
+    let homes: Vec<str> = [a.rec.copy.clone()]
+    for f in a.folders() { homes.push(f.clone()) }
+    for h in homes { if path.starts_with("$h/") { return path[(h.len() + 1)..path.len()].clone() } }
+    path.clone()
+}
+
+fn Agent.tidy(a: Agent, text: str) -> str {
+    let out = text.replace("${a.rec.copy}/", "")
+    for f in a.folders() { out = out.replace("$f/", "") }
+    out
+}
+
+/// The lines of a change, with three around each that didn't.
+fn diff_of(c: Change) -> page.Block {
+    let lines = marrow.review.compare(c.was, c.now, 0, 0)
+    let keep: Vec<bool> = Vec.filled(lines.len(), false)
+    for i in 0..lines.len() {
+        if lines[i].side is .Same { continue }
+        for k in (if i > 3 { i - 3 } else { 0 })..(if i + 4 < lines.len() { i + 4 } else { lines.len() }) { keep[k] = true }
+    }
+    let out: Vec<page.DiffLine> = []
+    let gap = false
+    for i in 0..lines.len() {
+        if !keep[i] {
+            if !gap { out.push(page.DiffLine { side: "gap", text: "\u{2026}" }) }
+            gap = true
+            continue
+        }
+        gap = false
+        out.push(page.DiffLine { side: match lines[i].side { .Same => "", .Cut => "cut", .Add => "add" }, old: lines[i].old, new: lines[i].new, text: lines[i].text.clone() })
+    }
+    let cut = c.path.rfind(".") ?? c.path.len()
+    page.Block { kind: "diff", lang: if cut < c.path.len() { c.path[(cut + 1)..c.path.len()].clone() } else { "" }, lines: move out }
+}
+
+fn detail_of(a: Agent, i: Item, mut out: Vec<page.Block>) {
+    for c in i.changes {
+        if i.changes.len() > 1 { out.push(page.Block { kind: "text", spans: [page.Span { text: a.short(c.path), code: true }], indent: 1 }) }
+        out.push(diff_of(c))
+    }
+    if !i.out.trim().is_empty() { out.push(page.Block { kind: "code", text: a.tidy(plain_code(i.out)).trim(), indent: 1 }) }
+}
+
+/// Output that came inside a Markdown fence, without it.
+fn plain_code(text: str) -> str {
+    let t = text.trim()
+    if !t.starts_with("```") || !t.ends_with("```") || t.len() < 7 { return text.clone() }
+    let cut = t.find("\n") ?? return text.clone()
+    if cut + 1 > t.len() - 3 { return text.clone() }
+    t[(cut + 1)..(t.len() - 3)].clone()
+}
+
+/// One conversation, from the top.
+fn page_of(a: Agent, k: u64, look: Look, now: i64) -> Vec<page.Block> {
+    let t: view Talk = a.rec.talks[k]
+    let id = a.rec.id.clone()
+    let out: Vec<page.Block> = []
+    let head: Vec<page.Span> = []
+    if k == 0 {
+        if !(a.phase is .Starting) { head.push(button("Review changes", "agents.review", id, false)) }
+        out.push(page.Block { kind: "heading", level: 2, spans: [say(a.rec.title)], buttons: move head })
+    } else {
+        if t.stops && t.state == "running" { head.push(button("Stop", "agents.stop", "$id/${t.id}", false)) }
+        head.push(button("Back", "agents.open", if t.parent == a.rec.talks[0].id { id.clone() } else { "$id/${t.parent}" }, false))
+        out.push(page.Block { kind: "heading", level: 2, spans: [say(t.name)], buttons: move head })
+    }
+    out.push(status_line(a, k, look, now))
+    if k == 0 && look.open.contains("settings") { settings_of(a, mut out) }
+    if k > 0 && !t.task.is_empty() && !(t.items.any { i => i.kind == "told" }) { out.push(page.Block { kind: "said", spans: [say(t.task)] }) }
+
+    let from: u64 = 0
+    if t.items.len() > look.room {
+        from = t.items.len() - look.room
+        out.push(page.Block { kind: "step", spans: [say("Show what came before")], mark: "back", run: "agents.more" })
+    }
+    // A step that waits for leave shows with its question.
+    for i in from..t.items.len() { if !(t.items[i].kind == "step" && (a.waits.any { w => w.step is .Some(s) && s.id == t.items[i].id && w.session == t.id })) { item_of(a, k, i, look, mut out) } }
+    if k == 0 && a.rec.plan.len() > 0 && a.phase is .Working { plan_of(a, look, mut out) }
+    for w in a.waits { if w.session == t.id || (k == 0 && a.rec.find(w.session) is .None) { wait_of(a, w, mut out) } }
+    // Its subagents ask here too, so that nothing waits out of sight.
+    if k == 0 {
+        for w in a.waits {
+            let c = a.rec.find(w.session) ?? 0
+            if c == 0 { continue }
+            out.push(page.Block { kind: "step", spans: [say("${a.rec.talks[c].name} asks")], mark: "branch", run: "agents.open", arg: "$id/${w.session}" })
+            wait_of(a, w, mut out)
+        }
+        for q in a.queue { if !(a.phase is .Starting) || a.locked { out.push(page.Block { kind: "said", spans: [say(q), page.Span { text: "\n${if a.phase is .Off { "Not sent yet" } else { "It gets this when it's done with this turn" }}", italic: true }] }) } }
+        if !a.trouble.is_empty() { trouble_of(a, mut out) }
+    }
+    if t.state == "running" && a.waits.is_empty() && (k > 0 || a.phase is .Working | .Starting) && t.busy_with() is .None {
+        out.push(page.Block { kind: "step", mark: "dots", tone: "call", spans: [say(if k == 0 && a.phase is .Starting { "Starting ${a.name()}" } else { t.doing() })] })
+    }
+    out
+}
+
+/// Who it is, how long it's been at it, where it works and what it cost. A press shows its settings.
+fn status_line(a: Agent, k: u64, look: Look, now: i64) -> page.Block {
+    let t: view Talk = a.rec.talks[k]
+    let words: Vec<str> = []
+    let tone: str = ""
+    if k == 0 {
+        words.push(a.name())
+        let (said, dot) = a.stand(now)
+        words.push(if a.waits.is_empty() { if a.phase is .Working { "Working for ${span(now - t.from)}" } else if a.locked { "Not signed in" } else if !a.trouble.is_empty() { "Stopped" } else { said } } else { "Needs you" })
+        tone = if dot == "good" || dot == "faint" { "" } else { dot }
+        let all = marrow.review.leaf(a.rec.root)
+        for m in a.rec.more { all.push(", ${marrow.review.leaf(m.root)}") }
+        words.push("In a copy of $all")
+        for s in a.settings { if s.kind == "mode" { words.push(name_of(s)) } }
+        if !a.rec.cost.is_empty() { words.push(a.rec.cost.clone()) }
+    } else {
+        words.push(if t.state == "running" { "Working for ${span(now - t.from)}" } else if t.state == "asks" { "Needs you" } else if t.state == "stopped" { "Stopped" } else { done_in(t) })
+        words.push("A subagent of ${if t.parent == a.rec.talks[0].id { a.name() } else { if a.rec.find(t.parent) is .Some(p) { a.rec.talks[p].name.clone() } else { a.name() } }}")
+    }
+    let text: str = ""
+    for w in words { text.push(if text.is_empty() { w } else { "  \u{b7}  $w" }) }
+    let more = k == 0 && !a.settings.is_empty()
+    page.Block { kind: "step", mark: if k == 0 { "sliders" } else { "branch" }, tone: move tone, spans: [say(text)], open: if more { .Some(look.open.contains("settings")) } else { .None }, run: if more { "agents.fold" } else { "" }, arg: if more { "settings" } else { "" } }
+}
+
+fn name_of(s: acp.Setting) -> str {
+    for c in s.choices { if c.id == s.now { return c.name.clone() } }
+    s.now.clone()
+}
+
+/// The agent's own settings, such as its model and what it may do without asking.
+fn settings_of(a: Agent, mut out: Vec<page.Block>) {
+    for s in a.settings {
+        let about: str = ""
+        for c in s.choices { if c.id == s.now { about = c.about.clone() } }
+        out.push(page.Block { kind: "text", spans: [page.Span { text: s.name.clone(), bold: true }, say(if about.is_empty() { "" } else { "  $about" })] })
+        out.push(page.Block { kind: "actions", buttons: s.choices.map { c => button(c.name, "agents.set", "${a.rec.id}\n${s.id}\n${c.id}", c.id == s.now) } })
+    }
+}
+
+fn plan_of(a: Agent, look: Look, mut out: Vec<page.Block>) {
+    let done: u64 = 0
+    let now: str = ""
+    for p in a.rec.plan { if p.status == "completed" { done += 1 } else if p.status == "in_progress" && now.is_empty() { now = ": ${one_line(p.text)}" } }
+    let shut = look.open.contains("plan")
+    out.push(page.Block { kind: "step", mark: "enum", spans: [say("Plan, $done of ${a.rec.plan.len()} done$now")], open: .Some(!shut), run: "agents.fold", arg: "plan" })
+    if !shut { for p in a.rec.plan { out.push(page.Block { kind: "item", mark: if p.status == "completed" { "[x]" } else { "[ ]" }, spans: [page.Span { text: p.text.clone(), bold: p.status == "in_progress" }], indent: 1 }) } }
+}
+
+fn item_of(a: Agent, k: u64, i: u64, look: Look, mut out: Vec<page.Block>) {
+    let t: view Talk = a.rec.talks[k]
+    let it: view Item = t.items[i]
+    // Unique in the conversation, since only one shows at a time.
+    let key = "$k.$i"
+    match it.kind {
+        "you" | "told" => out.push(page.Block { kind: "said", spans: [say(it.text)] })
+        "says" => prose(a.tidy(it.text), mut out)
+        "note" => out.push(page.Block { kind: "step", mark: "dots", spans: [say(it.text)] })
+        "thinks" => {
+            let open = look.open.contains(key)
+            let live = i + 1 == t.items.len() && t.state == "running"
+            if live { return }
+            out.push(page.Block { kind: "step", mark: "dots", spans: [say("Thought about it")], open: .Some(open), run: "agents.fold", arg: key.clone() })
+            if open { for b in page.md.render(it.text) { let q = b.clone(); q.quote += 1; out.push(move q) } }
+        }
+        _ => {
+            for c in it.kids {
+                let n = a.rec.find(c) ?? continue
+                let s: view Talk = a.rec.talks[n]
+                let said = if s.state == "running" { "${a.tidy(s.doing())}  \u{b7}  ${s.items.len()} steps" } else if s.state == "asks" { "Needs you" } else { done_in(s) }
+                out.push(page.Block { kind: "step", mark: "branch", tone: if s.state == "running" { "call" } else if s.state == "asks" { "warn" } else { "" }, spans: [page.Span { text: s.name.clone(), bold: true }, say("  $said")], run: "agents.open", arg: "${a.rec.id}/$c" })
+            }
+            if !it.kids.is_empty() { return }
+            let more = !it.changes.is_empty() || !it.out.trim().is_empty()
+            let open = look.open.contains(key)
+            let name = if it.text.is_empty() { a.short(it.path) } else { a.tidy(it.text) }
+            let spans = line_of(name)
+            let (plus, less) = counts(it.changes)
+            if plus + less > 0 { spans.push(say("  +$plus \u{2212}$less")) }
+            if it.status == "failed" { spans.push(say("  Didn't work")) }
+            out.push(page.Block { kind: "step", mark: icon_of(it.tool), tone: tone_of(it.status), spans: move spans, open: if more { .Some(open) } else { .None }, run: if more { "agents.fold" } else { "" }, arg: if more { key.clone() } else { "" } })
+            if open { detail_of(a, it, mut out) }
+        }
+    }
+}
+
+/// How many lines come and go.
+fn counts(changes: Vec<Change>) -> (u64, u64) {
+    let plus: u64 = 0
+    let less: u64 = 0
+    for c in changes { for l in marrow.review.compare(c.was, c.now, 0, 0) { match l.side { .Add => plus += 1, .Cut => less += 1, _ => {} } } }
+    (plus, less)
+}
+
+fn asks(what: str) -> Vec<page.Span> {
+    let out = [page.Span { text: "Allow this?", bold: true }, say("  ")].to_vec()
+    for s in line_of(what) { out.push(s.clone()) }
+    out
+}
+
+/// Something that waits for you, with what you can answer.
+fn wait_of(a: Agent, w: Wait, mut out: Vec<page.Block>) {
+    if w.step is .Some(s) {
+        out.push(page.Block { kind: "step", mark: "ask", tone: "warn", spans: asks(a.tidy(s.text)) })
+        detail_of(a, s, mut out)
+        let first = true
+        let row: Vec<page.Span> = []
+        for o in w.options {
+            row.push(button(o.name, "agents.permit", "${a.rec.id}\n${w.id}\n${o.id}", first && o.kind == "allow_once"))
+            if o.kind == "allow_once" { first = false }
+        }
+        out.push(page.Block { kind: "actions", buttons: move row })
+        return
+    }
+    out.push(page.Block { kind: "step", mark: "ask", tone: "warn", spans: [page.Span { text: if w.text.is_empty() { "A question for you" } else { w.text.clone() }, bold: true }] })
+    let words = a.wants_words()
+    let ready = true
+    // With one choice to make, making it is the answer.
+    let alone = w.fields.len() == 1 && w.fields[0].kind is .One | .Yes
+    for f in w.fields {
+        if w.fields.len() > 1 || f.title != w.text { out.push(page.Block { kind: "text", spans: [page.Span { text: f.title.clone(), bold: true }, say(if f.about.is_empty() || f.about == f.title { "" } else { "  ${f.about}" })] }) }
+        let mine: Vec<str> = []
+        for p in w.picks { if p.0 == f.name { mine.push(p.1.clone()) } }
+        if f.needed && mine.is_empty() { ready = false }
+        if f.kind is .Text | .Number {
+            let here = words is .Some((id, name)) && id == w.id && name == f.name
+            out.push(page.Block { kind: "text", spans: [page.Span { text: if !mine.is_empty() { mine[0].clone() } else if here { "Type it in the box below, if you like" } else { "Nothing yet" }, italic: mine.is_empty() }] })
+        } else {
+            for c in f.choices { if !c.about.is_empty() { out.push(page.Block { kind: "item", mark: "-", spans: [page.Span { text: c.name.clone(), bold: true }, say(": ${c.about}")] }) } }
+            let row = f.choices.map { c => button(c.name, "agents.pick", "${a.rec.id}\n${w.id}\n${f.name}\n${c.id}", mine.contains(c.id)) }
+            if alone { row.push(button("Don't answer", "agents.skip", "${a.rec.id}\n${w.id}", false)) }
+            out.push(page.Block { kind: "actions", buttons: move row })
+        }
+    }
+    if alone { return }
+    let row: Vec<page.Span> = []
+    if ready { row.push(button("Answer", "agents.answer", "${a.rec.id}\n${w.id}", true)) }
+    row.push(button("Don't answer", "agents.skip", "${a.rec.id}\n${w.id}", false))
+    out.push(page.Block { kind: "actions", buttons: move row })
+}
+
+/// Why it stopped, and what helps.
+fn trouble_of(a: Agent, mut out: Vec<page.Block>) {
+    out.push(page.Block { kind: "step", mark: "cross", tone: "bad", spans: [say(if a.locked { "${a.name()} needs you to sign in. ${a.trouble}" } else { a.trouble.clone() })] })
+    let row: Vec<page.Span> = []
+    if a.locked {
+        for w in a.ways { row.push(button("Sign in: ${w.name}", "agents.sign-in", "${a.rec.id}\n${w.id}", true)) }
+        if a.ways.is_empty() { row.push(button("Sign in in a terminal", "agents.sign-in", "${a.rec.id}\n", true)) }
+    }
+    row.push(button("Try again", "agents.again", a.rec.id, false))
+    out.push(page.Block { kind: "actions", buttons: move row })
+}
+
+/// The box below an agent's conversation.
+fn field_of(a: Agent) -> marrow_plugin.Field {
+    let busy = a.phase is .Working | .Starting
+    let hint = if a.wants_words() is .Some(_) { "Your answer" } else if busy { "Add something for when it's done with this" } else { "Reply to ${a.name()}" }
+    let more: Vec<marrow_plugin.Button> = []
+    if busy { more.push(marrow_plugin.Button { label: if a.stopping { "End it now" } else { "Stop" }, run: "agents.stop", arg: a.rec.id.clone() }) }
+    marrow_plugin.Field { hint, run: "agents.say/${a.rec.id}", label: "Send", buttons: move more }
+}
+
+// ---- starting one ----
+
+/// What's picked in the form for a new agent.
+pub struct Form {
+    kinds: Vec<Kind> = []
+    kind: str = ""
+    /// Every open project, and whether it takes part. The first is the one it starts in.
+    projects: Vec<(str, bool)> = []
+    /// Something's missing or went wrong.
+    why: str = ""
+}
+
+fn Form.chosen(f: Form) -> Option<u64> {
+    for i in 0..f.kinds.len() { if f.kinds[i].name == f.kind { return .Some(i) } }
+    .None
+}
+
+fn form_page(f: Form) -> Vec<page.Block> {
+    let out: Vec<page.Block> = [
+        page.Block { kind: "heading", level: 2, spans: [say("New agent")] }
+        page.Block { kind: "text", spans: [say("Write the task in the box below. The agent works in a copy of each project you pick, so your own files don't change until you accept what it did.")] }
+        page.Block { kind: "heading", level: 4, spans: [say("Which agent")] }
+        page.Block { kind: "actions", buttons: f.kinds.map { k => button(k.name, "agents.kind", k.name, k.name == f.kind) } }
+    ]
+    if f.chosen() is .Some(i) && f.kinds[i].found.is_empty() {
+        let k: view Kind = f.kinds[i]
+        if k.install.is_empty() { out.push(page.Block { kind: "text", spans: [say("There's no "), page.Span { text: k.run[0].clone(), code: true }, say(" on your PATH. Check the command under \"agents\" in settings.json.")] }) } else {
+            out.push(page.Block { kind: "text", spans: [say("${k.name} needs a small program that connects it to editors. It installs with npm, which comes with Node.js:")] })
+            out.push(page.Block { kind: "code", text: k.install.clone(), lang: "sh" })
+            out.push(page.Block { kind: "actions", buttons: [button("Install it in a terminal", "agents.install", "", true), button("Look again", "agents.look", "", false)] })
+        }
+    }
+    out.push(page.Block { kind: "heading", level: 4, spans: [say("Where it works")] })
+    out.push(page.Block { kind: "actions", buttons: f.projects.map { p => button(marrow.review.leaf(p.0), "agents.project", p.0, p.1) } })
+    if f.projects.len() == 1 { out.push(page.Block { kind: "text", spans: [page.Span { text: "Open another project to let an agent work in both.", italic: true }] }) }
+    if !f.why.is_empty() { out.push(page.Block { kind: "step", mark: "cross", tone: "bad", spans: [say(f.why)] }) }
+    out
+}
+
+fn form_field() -> marrow_plugin.Field { marrow_plugin.Field { hint: "What should it do?", run: "agents.start", label: "Start" } }

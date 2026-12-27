@@ -180,6 +180,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             for d in a.desk.editor.docs { if d.buf.is_dirty() { e.unsaved.push(words.slashes(d.path)) } }
             e.run = run.clone()
             e.arg = arg.clone()
+            e.projects = a.roots()
             if a.desk.editor.has_doc() {
                 let c = a.desk.editor.docs[a.desk.editor.active].buf.main()
                 e.path = a.desk.editor.docs[a.desk.editor.active].path.clone()
@@ -196,6 +197,13 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
     match cmd {
         .Quit => {
             let file = a.unsaved()
+            let busy = a.desk.at_work()
+            for d in a.others { busy += d.at_work() }
+            if busy > 0 && file.is_empty() && a.desk.armed != "quit" {
+                a.desk.armed = "quit"
+                a.desk.note = "${agents_here(busy)} still working. Quit again to stop ${if busy == 1 { "it" } else { "them" }}."
+                return
+            }
             if !file.is_empty() && a.desk.armed != "quit" {
                 a.desk.armed = "quit"
                 a.desk.note = "$file has unsaved changes. Quit again to discard them."

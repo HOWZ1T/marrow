@@ -106,6 +106,36 @@ fn draw_icon<M>(mut v: ui.View<M>, key: str, name: str, color: ui.Color) {
                 path(mut c, [(3.4, 4.6), (7.2, 1.8), (10.6, 4.4), (8.8, 6.4), (6.9, 5.0), (5.2, 6.4)], true, st)
                 path(mut c, [(7.4, 6.4), (12.0, 11.8)], false, ui.canvas.StrokeStyle { width: 2.0, ..st })
             }
+            "right" => path(mut c, [(5.4, 3.6), (9.0, 7.0), (5.4, 10.4)], false, st)
+            "down" => path(mut c, [(3.6, 5.4), (7.0, 9.0), (10.4, 5.4)], false, st)
+            // A prompt, a magnifying glass, a globe, and three dots for a thought.
+            "prompt" => {
+                path(mut c, [(2.6, 3.8), (5.8, 7.0), (2.6, 10.2)], false, st)
+                path(mut c, [(7.4, 10.6), (11.8, 10.6)], false, st)
+            }
+            "search" => {
+                c.arc(pt(6.0, 6.0), 3.9, 0.0, round, st)
+                path(mut c, [(9.0, 9.0), (12.0, 12.0)], false, st)
+            }
+            "globe" => {
+                c.arc(pt(7.0, 7.0), 5.0, 0.0, round, st)
+                path(mut c, [(2.0, 7.0), (12.0, 7.0)], false, st)
+                c.quad_bezier(pt(7.0, 2.0), pt(3.0, 7.0), pt(7.0, 12.0), st)
+                c.quad_bezier(pt(7.0, 2.0), pt(11.0, 7.0), pt(7.0, 12.0), st)
+            }
+            "dots" => for x in [3.2f32, 7.0, 10.8] { c.arc(pt(x, 7.0), 0.5, 0.0, round, ui.canvas.StrokeStyle { width: 1.6, ..st }) }
+            // One branch off another: an agent of an agent.
+            "branch" => {
+                path(mut c, [(3.4, 1.8), (3.4, 9.6), (9.4, 9.6)], false, st)
+                c.arc(pt(11.0, 9.6), 1.4, 0.0, round, st)
+            }
+            // A question in a circle.
+            "ask" => {
+                c.arc(pt(7.0, 7.0), 5.2, 0.0, round, st)
+                c.quad_bezier(pt(5.4, 5.6), pt(7.0, 2.8), pt(8.5, 5.4), st)
+                path(mut c, [(8.5, 5.4), (7.0, 7.4), (7.0, 7.9)], false, st)
+                path(mut c, [(7.0, 9.9), (7.05, 9.9)], false, st)
+            }
             "back" => path(mut c, [(8.8, 2.8), (4.6, 7.0), (8.8, 11.2)], false, st)
             _ => {}
         }

@@ -177,28 +177,66 @@ fn longest(lines: Vec<str>) -> f32 {
     most.to_f32()
 }
 
+/// Scrolled to the end means staying there, for a page that grows.
+fn at_end(move m: look.ScrollMsg, follows: bool, end: f32) -> look.ScrollMsg {
+    match move m {
+        .To { what, top } if follows && top >= end - 2.0 => .To { what, top: FAR }
+        .Grab { what, off, top } if follows && top >= end - 2.0 => .Grab { what, off, top: FAR }
+        other => other
+    }
+}
+
+/// The buttons of the box below a page: the plugin's own, then the one that sends what's typed.
+fn box_buttons(f: marrow_plugin.Field) -> Vec<page.Span> {
+    let out: Vec<page.Span> = []
+    for b in f.buttons { out.push(page.Span { text: b.label.clone(), run: b.run.clone(), arg: b.arg.clone() }) }
+    if !f.label.is_empty() { out.push(page.Span { text: f.label.clone(), run: "@send", bold: true }) }
+    out
+}
+
 /// The page in the front tab. It takes the code view's place, and the keyboard with it.
 fn draw_page_tab(e: Editor, s: look.Scroller, p: look.Palette, width: f32, height: f32, base_ext: Extent, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
     let d: view Doc = e.docs[e.active]
-    let l = pageview.lay_page(d.page, d.top, d.goal, p, width, height, mut v)
-    let bar = look.Bar.of(width, height, l.end)
-    v.stack("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
-        pageview.paint_page(d.page, l, p, mut v)
-        bar.paint(l.top, s.holds(""), p, mut v)
-        s.paint("", p, mut v)
+    let foot: Option<pageview.Box> = if d.field is .Some(f) { .Some(pageview.lay_box(d.buf, box_buttons(f), width, height, mut v)) } else { .None }
+    let room = if foot is .Some(b) { height - b.height } else { height }
+    let l = pageview.lay_page(d.page, d.top, d.goal, p, width, room, mut v)
+    let bar = look.Bar.of(width, room, l.end)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
+        v.stack("paper", ui.Box { style: clip, ..ui.Box.fixed(width, room) }) { mut v =>
+            pageview.paint_page(d.page, l, p, mut v)
+            bar.paint(l.top, s.holds(""), p, mut v)
+            s.paint("", p, mut v)
+        }
+        if foot is .Some(b) { v.stack("box", ui.Box { style: clip, ..ui.Box.fixed(width, b.height) }) { mut v => pageview.paint_box(b, d.buf, if d.field is .Some(f) { f.hint } else { "" }, p, mut v) } }
     }
-    let ext = Extent { tall: height, top: l.top, end: l.end, ..base_ext }
+    let ext = Extent { tall: room, top: l.top, end: l.end, ..base_ext }
+    if foot is .Some(b) {
+        let (up, down) = b.beside(d.buf)
+        ext.above = up
+        ext.below = down
+    }
     let owner = d.owner
     v.on_input({ move i =>
-        if s.hear(i, look.Scroll { what: "", bar, top: l.top, unit: 1.0 }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
+        if s.hear(i, look.Scroll { what: "", bar, top: l.top, unit: 1.0 }) is .Some(m) { return .Send(Msg.Scroll(at_end(move m, d.follows, l.end))) }
+        if foot is .Some(b) {
             match i.kind {
-                .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext })
-                .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
-                .Down { button, clicks: _ } => if button is .Left && pageview.hit_at(l.hits, i.x, i.y) is .Some(m) { .Send(press_on(move m, owner)) } else { .Take }
-                .Wheel { dx: _, dy, precise: _ } => .Send(Msg.Scroll(.To { what: "", top: look.clamp_f(l.top + dy, 0.0, l.end) }))
-                _ => .Pass
+                .Down { button, clicks } if button is .Left && i.y >= b.top() => {
+                    if b.button_at(i.x, i.y) is .Some(m) { return if m is .Run { run: "@send", .. } { .Send(Msg.Key { key: .Enter, mods: ui.Mods {}, ext }) } else { .Send(press_on(m, owner, l.top)) } }
+                    return if b.place(d.buf, i.x, i.y) is .Some(at) { .Send(Msg.BoxPress { at, clicks, mods: i.mods }) } else { .Take }
+                }
+                .Move if e.selecting => return if b.place(d.buf, i.x, std.num.max(i.y, b.top())) is .Some(at) { .Send(Msg.BoxDrag(at)) } else { .Take }
+                .Up { button: _ } | .Cancel => return .Send(Msg.Release)
+                _ => {}
             }
+        }
+        match i.kind {
+            .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext })
+            .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
+            .Down { button, clicks: _ } => if button is .Left && i.y < room && pageview.hit_at(l.hits, i.x, i.y) is .Some(m) { .Send(press_on(move m, owner, l.top)) } else { .Take }
+            .Wheel { dx: _, dy, precise: _ } => .Send(Msg.Scroll(at_end(.To { what: "", top: look.clamp_f(l.top + dy, 0.0, l.end) }, d.follows, l.end)))
+            _ => .Pass
         }
     })
 }
@@ -344,10 +382,11 @@ fn paint_welcome(hints: Vec<(str, str)>, p: look.Palette, width: f32, height: f3
 }
 
 /// What a press on a page asks for.
-fn press_on(move m: pageview.Press, owner: Option<u64>) -> Msg {
+fn press_on(move m: pageview.Press, owner: Option<u64>, top: f32) -> Msg {
     match move m {
         .To(top) => .Scroll(.To { what: "", top })
-        .Run { run, arg } => .Act { run, arg, confirm: "", owner }
+        .Run { run, arg, stays: true } => .Fold { run, arg, owner, top }
+        .Run { run, arg, .. } => .Act { run, arg, confirm: "", owner }
     }
 }
 

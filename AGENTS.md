@@ -30,7 +30,11 @@ Then:
 - `plugins/coverage` never touches the project, except for `marrow.json`. It marks a copy in Marrow's own folder. Markers
   never add a line, so a line in the copy is the same line in the project. When Marrow starts with `MARROW_CC` set, it's
   acting as `blood`'s C compiler, and has to pass on everything it isn't there to change.
-- `plugins/git`, `plugins/markdown`, `plugins/coverage` and `plugins/review` may use `libs/` and nothing from `app/` or `parts/`.
+- `plugins/agents` never waits for an agent. The shell runs the agent's program and passes on its lines (`Crew.listen`),
+  `Agent.hear` says what they mean, and answers collect in `Agent.out`. `live.blood` reads and writes nothing, so its tests
+  are a conversation in text. An agent only ever works in a proposal's copy.
+- `plugins/git`, `plugins/markdown`, `plugins/coverage`, `plugins/agents` and `plugins/review` may use `libs/` and nothing from `app/` or `parts/`.
+  `plugins/agents` also uses `plugins/review`, to make copies.
 - `BOARD.md` lists the features. Move a feature to **In progress** when you start it. Finish it with one commit
   that also moves it to **Done**, and tag that commit `done/NAME`.
 - `ui` skips a node's content when it looks for who hears an input. Work out what an `on_input` handler needs

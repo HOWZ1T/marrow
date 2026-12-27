@@ -193,6 +193,12 @@ fn inset(b: page.Block) -> f32 {
 const CODE: f32 = 13.0
 const CODE_LINE: f32 = 19.0
 const CELL_PAD: f32 = 10.0
+/// The room around something that was said.
+const SAID_PAD: f32 = 14.0
+const STEP_SIZE: f32 = 13.0
+const STEP_LINE: f32 = 22.0
+/// The room for a step's symbol.
+const STEP_LEAD: f32 = 24.0
 
 /// Room above and below a block's text.
 fn margins(b: page.Block, first: bool, last_item: bool) -> (f32, f32) {
@@ -203,6 +209,8 @@ fn margins(b: page.Block, first: bool, last_item: bool) -> (f32, f32) {
         "diff" => (0.0, 24.0)
         "actions" => (0.0, 14.0)
         "table" => (2.0, 18.0)
+        "said" => (6.0, 16.0)
+        "step" => (0.0, if last_item { 12.0 } else { 0.0 })
         "rule" => (12.0, 24.0)
         _ => (0.0, 12.0)
     }
@@ -262,6 +270,8 @@ fn height_of(b: page.Block, width: f32, w: Widths) -> f32 {
         "rule" => 1.0
         "diff" => diff_height(b, room, w)
         "actions" => actions_height(b, room, w)
+        "said" => lines_of(b.spans, BODY, false, room - SAID_PAD * 2.0, w).to_f32() * std.f32.round(BODY * LEAD) + SAID_PAD * 1.5
+        "step" => lines_of(b.spans, STEP_SIZE, false, room - STEP_LEAD - 18.0, w).to_f32() * STEP_LINE + 2.0
         "code" => {
             let (lines, cols) = code_lines(b.text, room, w)
             let n: u64 = 0
@@ -298,6 +308,8 @@ fn row_lines(b: page.Block, r: u64, cols: Vec<f32>, w: Widths) -> u64 {
 /// A page to work through, with buttons beside its headings, stays wide when all its code is folded away.
 fn page_left(page: Vec<page.Block>, width: f32) -> f32 {
     let side: f32 = if width > 620.0 { 44.0 } else { 18.0 }
+    // A conversation reads as text, whatever is folded out in it.
+    for b in page { if b.kind == "said" || b.kind == "step" { return std.num.max(side, (width - COLUMN) / 2.0) } }
     for b in page { if b.kind == "diff" || (b.kind == "heading" && !b.buttons.is_empty()) { return side } }
     std.num.max(side, (width - COLUMN) / 2.0)
 }
@@ -305,7 +317,7 @@ fn page_left(page: Vec<page.Block>, width: f32) -> f32 {
 fn page_top(width: f32) -> f32 { if width > 620.0 { 32.0 } else { 14.0 } }
 
 /// Something on the page that can be pressed.
-struct Hit { x: f32, y: f32, w: f32, h: f32, run: str, arg: str, to: Option<f32> = .None }
+struct Hit { x: f32, y: f32, w: f32, h: f32, run: str, arg: str, to: Option<f32> = .None, stays: bool = false }
 
 /// Where everything on a page goes, and where it's scrolled to. `ui` skips a node's content when it looks for who hears an
 /// input, so this has to be known before the node opens.
@@ -328,7 +340,7 @@ fn lay_page<M>(page: Vec<page.Block>, at: f32, goal: str, p: look.Palette, width
     let talls: Vec<f32> = []
     let y = page_top(width)
     for i in 0..page.len() {
-        let (over, under) = margins(page[i], i == 0, i + 1 == page.len() || page[i + 1].kind != "item")
+        let (over, under) = margins(page[i], i == 0, i + 1 == page.len() || page[i + 1].kind != page[i].kind)
         let tall = height_of(page[i], room, w)
         tops.push(y + over)
         talls.push(tall)
@@ -336,7 +348,7 @@ fn lay_page<M>(page: Vec<page.Block>, at: f32, goal: str, p: look.Palette, width
     }
     let full = y + 40.0
     let end = std.num.max(full - height, 0.0)
-    let from = at
+    let from = if goal == "@end" { end } else { at }
     if !goal.is_empty() { for i in 0..page.len() { if page[i].id == goal { from = if i == 0 { 0.0 } else { tops[i] - 14.0 } } } }
     let out = Laid { w: move w, tops: move tops, talls: move talls, width, height, top: look.clamp_f(from, 0.0, end), end, hits: [] }
     let pen = Pen { p: p.clone(), back: p.code_bg, quiet: true, height }
@@ -382,13 +394,18 @@ fn paint_block<M>(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths
             let size = heading_size(b.level)
             let line = std.f32.round(size * 1.35)
             let lead = if b.mark.is_empty() { 0.0 } else { size + 8.0 }
-            if !b.mark.is_empty() { pen.symbols.push(Symbol { name: b.mark.clone(), x, y: y + line / 2.0 - look.ICON / 2.0 }) }
+            if !b.mark.is_empty() { pen.symbols.push(Symbol { name: b.mark.clone(), x, y: y + line / 2.0 - look.ICON / 2.0, tone: .None }) }
             paint_flow(flow(b.spans, size, true, room - beside(b, size, w), w), b.spans, size, true, !b.buttons.is_empty(), line, p.text, x + lead, y, mut pen, mut v)
             if !b.buttons.is_empty() { paint_buttons(b, x + room - buttons_wide(b, w) + 12.0, y + (line - BTN_H) / 2.0, room, w, mut pen, mut v) }
             if b.level < 3 { pen.fill(mut v, x, y + tall + 7.0, room, 1.0, p.line) }
         }
         "diff" => paint_diff(b, x, y, room, w, mut pen, mut v)
         "actions" => paint_buttons(b, x, y, room, w, mut pen, mut v)
+        "said" => {
+            pen.round(mut v, x, y, room, tall, ui.Color.over_srgb(pen.back, p.accent, 0.10), 9.0)
+            paint_flow(flow(b.spans, BODY, false, room - SAID_PAD * 2.0, w), b.spans, BODY, false, false, std.f32.round(BODY * LEAD), p.text, x + SAID_PAD, y + SAID_PAD * 0.75, mut pen, mut v)
+        }
+        "step" => paint_step(b, x, y, room, tall, w, mut pen, mut v)
         "code" => paint_code_block(b, x, y, room, tall, w, mut pen, mut v)
         "table" => paint_table(b, x, y, room, w, mut pen, mut v)
         _ => {
@@ -397,6 +414,20 @@ fn paint_block<M>(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths
             paint_flow(flow(b.spans, BODY, false, room, w), b.spans, BODY, false, false, line, if b.quote > 0 || b.mark == "[x]" { p.muted } else { p.text }, x, y, mut pen, mut v)
         }
     }
+}
+
+/// One thing that was done: a symbol, what it was, and an arrow when there's more to see.
+fn paint_step<M>(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths, mut pen: Pen, mut v: ui.View<M>) {
+    let p = pen.p.clone()
+    let tone = if b.tone.is_empty() { p.muted } else { p.named(b.tone) }
+    if !b.mark.is_empty() { pen.symbols.push(Symbol { name: b.mark.clone(), x, y: y + STEP_LINE / 2.0 - look.ICON / 2.0, tone: .Some(tone) }) }
+    let got = flow(b.spans, STEP_SIZE, false, room - STEP_LEAD - 18.0, w)
+    let end: f32 = 0.0
+    if !pen.quiet && (b.open is .Some(_)) { for q in got.pieces { if q.line + 1 == got.lines { end += v.measure_text(q.text, Face.of(b.spans[q.span], STEP_SIZE, false).font(STEP_LINE)) } } }
+    let last = y + (got.lines - 1).to_f32() * STEP_LINE
+    if b.open is .Some(open) { pen.symbols.push(Symbol { name: if open { "down" } else { "right" }, x: x + STEP_LEAD + end + 4.0, y: last + STEP_LINE / 2.0 - look.ICON / 2.0, tone: .Some(p.faint) }) }
+    paint_flow(got, b.spans, STEP_SIZE, false, false, STEP_LINE, if b.tone == "call" || b.tone == "warn" || b.tone == "bad" { p.text } else { p.muted }, x + STEP_LEAD, y, mut pen, mut v)
+    if !b.run.is_empty() { pen.hits.push(Hit { x, y, w: room, h: tall, run: b.run.clone(), arg: b.arg.clone(), stays: b.open is .Some(_) }) }
 }
 
 fn paint_mark<M>(mark: str, x: f32, y: f32, line: f32, w: Widths, pen: Pen, mut v: ui.View<M>) {
@@ -519,7 +550,8 @@ fn paint_table<M>(b: page.Block, x: f32, y: f32, room: f32, w: Widths, mut pen: 
 pub enum Press {
     /// Scroll here.
     To(f32)
-    Run { run: str, arg: str }
+    /// With `stays`, what was pressed keeps its place while something unfolds below it.
+    Run { run: str, arg: str, stays: bool = false }
 }
 
 /// What a press at a place on the page does.
@@ -530,7 +562,7 @@ pub fn hit_at(hits: Vec<Hit>, x: f32, y: f32) -> Option<Press> {
             let to = h.to ?? return .None
             return .Some(Press.To(to))
         }
-        return .Some(Press.Run { run: h.run.clone(), arg: h.arg.clone() })
+        return .Some(Press.Run { run: h.run.clone(), arg: h.arg.clone(), stays: h.stays })
     }
     .None
 }

@@ -12,19 +12,38 @@ linear struct Worker {
     outbox: std.bytes.Bytes
 }
 
+/// A program that works with a plugin, such as an agent. It must be stopped, never dropped.
+linear struct Helper {
+    child: std.sys.IoChild
+    plugin: u64
+    id: str
+    inbox: std.bytes.Bytes
+    outbox: std.bytes.Bytes
+    /// What it wrote about its trouble.
+    err: std.bytes.Bytes
+}
+
+/// What a plugin wants done with a program.
+pub enum Order {
+    Start { plugin: u64, id: str, args: Vec<str>, folder: str }
+    Send { plugin: u64, id: str, text: str }
+    Stop { plugin: u64, id: str }
+}
+
 /// Every program that runs for one project.
 linear struct Crew {
     desk: u64
     job: Option<std.sys.IoChild>
     out: std.bytes.Bytes
     workers: Vec<Worker>
+    helpers: Vec<Helper>
     shells: Vec<Shell>
 }
 
 /// A plugin that sends or ignores more than this in one go is broken.
 const TOO_MUCH: u64 = 32_000_000
 
-fn Crew.new(desk: u64) -> Crew { Crew { desk, job: .None, out: std.bytes.Bytes.new(), workers: Vec.new_linear<Worker>(), shells: Vec.new_linear<Shell>() } }
+fn Crew.new(desk: u64) -> Crew { Crew { desk, job: .None, out: std.bytes.Bytes.new(), workers: Vec.new_linear<Worker>(), helpers: Vec.new_linear<Helper>(), shells: Vec.new_linear<Shell>() } }
 
 fn Crew.busy(c: Crew) -> bool { c.workers.len() > 0 || (c.job is .Some(_)) }
 
@@ -99,7 +118,13 @@ fn Crew.dismiss(mut c: Crew, plugin: u64) needs { std.sys.Process } {
             }
             .Err(_) => {}
         }
-        return
+        break
+    }
+    // What it started goes with it.
+    let i = c.helpers.len()
+    while i > 0 {
+        i -= 1
+        if c.helpers[i].plugin == plugin { c.end_helper(i) }
     }
 }
 
@@ -113,8 +138,8 @@ fn Crew.sync(mut c: Crew, mut a: App) needs { std.sys.Process } {
         // Plugins work on a project, so without one they wait.
         if a.desk.project.root.is_empty() || !a.desk.plugins[i].on || a.desk.plugins[i].run.is_empty() || c.has(i) { continue }
         // Git runs hooks and settings from the repository it's in, and coverage runs tests. In a copy the agent can
-        // write both.
-        if a.is_copy() && (a.desk.plugins[i].name == "git" || a.desk.plugins[i].name == "coverage") { continue }
+        // write both. And an agent for a copy would work in a copy of a copy.
+        if a.is_copy() && (a.desk.plugins[i].name == "git" || a.desk.plugins[i].name == "coverage" || a.desk.plugins[i].name == "agents") { continue }
         let cmd = std.sys.command(a.desk.plugins[i].run[0])
         for k in 1..a.desk.plugins[i].run.len() { std.sys.arg(mut cmd, a.desk.plugins[i].run[k]) }
         std.sys.in_dir(mut cmd, a.desk.project.root)
@@ -175,6 +200,8 @@ fn Crew.pump(mut c: Crew, mut a: App, mut asks: Vec<Ask>) -> bool needs { std.sy
             c.workers[i].outbox.push_byte('\n')
         }
     }
+    c.obey(mut a)
+    c.listen(mut a)
     let changed = false
     let i: u64 = 0
     while i < c.workers.len() {
@@ -200,6 +227,106 @@ fn Crew.pump(mut c: Crew, mut a: App, mut asks: Vec<Ask>) -> bool needs { std.sy
     changed
 }
 
+// ---- programs that plugins start ----
+
+fn Crew.end_helper(mut c: Crew, i: u64) needs { std.sys.Process } {
+    let got = try c.helpers.remove(i)
+    match move got {
+        .Ok(h) => {
+            let Helper { child, plugin: _, id: _, inbox: _, outbox: _, err: _ } = move h
+            child.abort()
+        }
+        .Err(_) => {}
+    }
+}
+
+fn Crew.helper(c: Crew, plugin: u64, id: str) -> Option<u64> {
+    for i in 0..c.helpers.len() { if c.helpers[i].plugin == plugin && c.helpers[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Tell a plugin about its program.
+fn App.tell_of(mut a: App, plugin: u64, on: str, id: str, text: str) {
+    let e = a.event(on)
+    e.id = id.clone()
+    e.text = text.clone()
+    a.desk.outbox.push((plugin, e.encode()))
+}
+
+/// Start, stop and write to the programs that plugins asked for.
+fn Crew.obey(mut c: Crew, mut a: App) needs { std.sys.Process } {
+    for o in move std.mem.take(mut a.desk.orders) {
+        match o {
+            .Send { plugin, id, text } => if c.helper(plugin, id) is .Some(i) {
+                c.helpers[i].outbox.push_str(text)
+                c.helpers[i].outbox.push_byte('\n')
+            }
+            .Stop { plugin, id } => if c.helper(plugin, id) is .Some(i) { c.end_helper(i) }
+            .Start { plugin, id, args, folder } => {
+                if c.helper(plugin, id) is .Some(i) { c.end_helper(i) }
+                if !c.start_helper(plugin, id, args, folder) { a.tell_of(plugin, "ended", id, "Can't run ${if args.is_empty() { "nothing" } else { args[0] }}") }
+            }
+        }
+    }
+    a.desk.helpers = c.helpers.len()
+}
+
+fn Crew.start_helper(mut c: Crew, plugin: u64, id: str, args: Vec<str>, folder: str) -> bool needs { std.sys.Process } {
+    if args.is_empty() { return false }
+    for line in ways_to_run(args) {
+        let cmd = std.sys.command(line[0])
+        for k in 1..line.len() { std.sys.arg(mut cmd, line[k]) }
+        std.sys.in_dir(mut cmd, folder)
+        let got = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true })
+        match move got {
+            .Ok(child) => {
+                c.helpers.push_linear(Helper { child: move child, plugin, id: id.clone(), inbox: std.bytes.Bytes.new(), outbox: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() })
+                return true
+            }
+            .Err(_) => {}
+        }
+    }
+    false
+}
+
+/// How much of what a program says about its trouble is worth keeping.
+const LAST_WORDS: u64 = 8192
+
+/// Pass on what programs wrote, in whole lines, and say which ones ended.
+fn Crew.listen(mut c: Crew, mut a: App) needs { std.sys.Process } {
+    let i: u64 = 0
+    while i < c.helpers.len() {
+        let alive = send_some(mut c.helpers[i].child, mut c.helpers[i].outbox)
+        let ended = read_some(mut c.helpers[i].child, mut c.helpers[i].inbox)
+        // Nobody else empties this, and a full pipe would hold the program up.
+        for _ in 0..16u64 {
+            let n = try { c.helpers[i].child.read_stderr_within(mut c.helpers[i].err, 0)? } catch { std.sys.IoError { .. } => break }
+            if n == 0 { break }
+        }
+        if c.helpers[i].err.len() > LAST_WORDS * 2 {
+            let rest = c.helpers[i].err.view_of()[(c.helpers[i].err.len() - LAST_WORDS)..].to_vec()
+            c.helpers[i].err.clear()
+            c.helpers[i].err.push_bytes(rest)
+        }
+        let lines = take_lines(mut c.helpers[i].inbox)
+        let (plugin, id) = (c.helpers[i].plugin, c.helpers[i].id.clone())
+        if !lines.is_empty() {
+            let text: str = ""
+            for l in lines { text.push("$l\n") }
+            a.tell_of(plugin, "said", id, text)
+        }
+        let flooded = c.helpers[i].inbox.len() > TOO_MUCH || c.helpers[i].outbox.len() > TOO_MUCH
+        if alive && !ended && !flooded {
+            i += 1
+            continue
+        }
+        let words = std.text.from_utf8_lossy(c.helpers[i].err.view_of())
+        c.end_helper(i)
+        a.tell_of(plugin, "ended", id, words)
+    }
+    a.desk.helpers = c.helpers.len()
+}
+
 /// The last line a plugin wrote about its trouble, or what little else is known.
 fn last_words(mut child: std.sys.IoChild) -> str {
     let err = std.bytes.Bytes.new()
@@ -214,7 +341,12 @@ fn last_words(mut child: std.sys.IoChild) -> str {
 
 fn Crew.close(move c: Crew) needs { std.sys.Process, pty.PtySys, std.os.Libc } {
     while c.shells.len() > 0 { c.end_shell(0) }
-    let Crew { desk: _, job, out: _, workers, shells } = move c
+    while c.helpers.len() > 0 { c.end_helper(0) }
+    let Crew { desk: _, job, out: _, workers, helpers, shells } = move c
+    Vec.drain_with(move helpers) { move h =>
+        let Helper { child, plugin: _, id: _, inbox: _, outbox: _, err: _ } = move h
+        child.abort()
+    }
     Vec.drain_with(move shells) { move s =>
         let Shell { id: _, pty: p } = move s
         let _ = pty.Pty.kill_and_close(move p)

@@ -185,7 +185,7 @@ fn draw_row(panel: Panel, p: look.Palette, i: u64, arrows: bool, mut v: ui.View<
 fn press_on(move m: pageview.Press, what: str, owner: Option<u64>) -> Msg {
     match move m {
         .To(top) => .Scroll(.To { what: what.clone(), top })
-        .Run { run, arg } => .Act { run, arg, confirm: "", owner }
+        .Run { run, arg, .. } => .Act { run, arg, confirm: "", owner }
     }
 }
 

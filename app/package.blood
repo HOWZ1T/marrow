@@ -7,6 +7,7 @@ Package {
     // A window program on Windows: no console opens behind it.
     ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
     deps: [
+        Dep { name: "marrow.agents", source: .Path { path: "../plugins/agents" }, caps: [.Clock, .Env, .Fs, .Process, .Stdio] }
         Dep { name: "marrow.coverage", source: .Path { path: "../plugins/coverage" }, caps: [.Env, .Fs, .Process, .Stdio] }
         Dep { name: "marrow.git", source: .Path { path: "../plugins/git" }, caps: [.Fs, .Process, .Stdio] }
         Dep { name: "marrow.markdown", source: .Path { path: "../plugins/markdown" }, caps: [.Fs, .Stdio] }

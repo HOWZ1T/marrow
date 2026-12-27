@@ -1,0 +1,57 @@
+/// The agent programs Marrow can work with, and whether they're here.
+namespace marrow.agents
+
+pub struct Kind {
+    pub name: str
+    pub run: Vec<str>
+    /// A command that installs it, and one that signs in.
+    pub install: str = ""
+    pub sign_in: str = ""
+    /// Where it is, or empty when it isn't installed.
+    pub found: str = ""
+}
+
+@derive(std.Json)
+struct Chosen { agents: Map<str, str> = Map.new() }
+
+/// The ones Marrow knows, then the user's own from `settings.json`. One of the user's with the same name replaces it.
+fn kinds(config: str) -> Vec<Kind> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<Kind> = [
+        Kind { name: "Claude Code", run: ["claude-agent-acp"], install: "npm install -g @agentclientprotocol/claude-agent-acp", sign_in: "claude auth login" }
+        Kind { name: "Codex", run: ["codex-acp"], install: "npm install -g @agentclientprotocol/codex-acp", sign_in: "codex login" }
+    ]
+    let text = std.sys.Fs.read_text("$config/settings.json") ?? ""
+    if (try std.json.decode<Chosen>(text)).ok() is .Some(c) {
+        let names: Vec<str> = []
+        for name in c.agents.keys() { names.push(name.clone()) }
+        names.sort()
+        for name in names {
+            let run: Vec<str> = []
+            let line = c.agents.get(name) ?? ""
+            for w in line.split(" ") { if !w.is_empty() { run.push(w.clone()) } }
+            if run.is_empty() { continue }
+            out.retain { k => k.name != name }
+            out.push(Kind { name: name.clone(), run: move run })
+        }
+    }
+    let windows = std.os.target() is .Windows
+    let dirs = (std.sys.Env.var("PATH") ?? "").replace("\\", "/")
+    for i in 0..out.len() { out[i].found = where_is(out[i].run[0], dirs, windows) }
+    out
+}
+
+/// Look for a program along the PATH, as a shell would.
+fn where_is(name: str, dirs: str, windows: bool) -> str needs { std.sys.Fs } {
+    let ends: Vec<str> = if windows { [".exe", ".cmd", ".bat"] } else { [""] }
+    if name.contains("/") || name.contains("\\") { return if std.sys.Fs.exists(name) ?? false { name.clone() } else { "" } }
+    for d in dirs.split(if windows { ";" } else { ":" }) {
+        if d.is_empty() { continue }
+        for e in ends {
+            let full = "$d/$name$e"
+            if std.sys.Fs.exists(full) ?? false { return full }
+            if e.is_empty() || !name.ends_with(e) { continue }
+            if std.sys.Fs.exists("$d/$name") ?? false { return "$d/$name" }
+        }
+    }
+    ""
+}

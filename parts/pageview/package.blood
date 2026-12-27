@@ -5,6 +5,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "look", source: .Path { path: "../look" } }
+        Dep { name: "textbuf", source: .Path { path: "../../libs/textbuf" } }
         Dep { name: "page", source: .Path { path: "../../libs/page" } }
         Dep { name: "syntax", source: .Blood }
         Dep { name: "ui", allow_ffi: true }

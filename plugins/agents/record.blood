@@ -1,0 +1,217 @@
+/// What's kept of an agent: its task, where it works, and everything that was said and done. It's in `agent.json`, in the
+/// folder of the proposal it works on, and goes when that goes.
+namespace marrow.agents
+
+/// Another project it may work in, and the copy it has of that.
+@derive(std.Json)
+pub struct Place { pub root: str, pub id: str, pub copy: str }
+
+@derive(std.Json)
+pub struct Record {
+    /// The proposal it works on.
+    pub id: str = ""
+    pub title: str = ""
+    /// The agent program's name.
+    pub kind: str = ""
+    pub root: str = ""
+    pub copy: str = ""
+    pub more: Vec<Place> = []
+    /// The agent's own conversation, then those of its subagents.
+    pub talks: Vec<Talk> = []
+    pub plan: Vec<Todo> = []
+    pub cost: str = ""
+    /// What you said that it hasn't been told, and why it stopped, if something went wrong.
+    pub unsent: Vec<str> = []
+    pub trouble: str = ""
+    pub locked: bool = false
+}
+
+@derive(std.Json)
+pub struct Todo { pub text: str, pub status: str }
+
+/// One conversation: the agent's with you, or a subagent's with the agent.
+@derive(std.Json)
+pub struct Talk {
+    /// The agent program's name for it.
+    pub id: str = ""
+    /// The conversation it was started from.
+    pub parent: str = ""
+    pub name: str = ""
+    pub task: str = ""
+    /// `running`, `asks`, `idle`, or `stopped`.
+    pub state: str = "idle"
+    /// When it last began and ended, in seconds since 1970.
+    pub from: i64 = 0
+    pub until: i64 = 0
+    pub stops: bool = false
+    pub items: Vec<Item> = []
+}
+
+/// Something in a conversation.
+@derive(std.Json)
+pub struct Item {
+    /// `you`, `says`, `thinks`, `step`, `told` for what one agent said to another, or `note` for what Marrow has to say.
+    pub kind: str
+    pub id: str = ""
+    pub text: str = ""
+    /// For a step: what kind of tool, how it stands, and the file it's about.
+    @std.Json(omit_empty: true) pub tool: str = ""
+    @std.Json(omit_empty: true) pub status: str = ""
+    @std.Json(omit_empty: true) pub path: str = ""
+    pub line: u64 = 0
+    /// What came out of it, what it changed, and the subagents it started.
+    @std.Json(omit_empty: true) pub out: str = ""
+    @std.Json(omit_empty: true) pub changes: Vec<Change> = []
+    @std.Json(omit_empty: true) pub kids: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Change { pub path: str, pub was: str, pub now: str }
+
+/// The most text kept of one step.
+const MOST: u64 = 20_000
+
+fn cut(text: str) -> str {
+    if text.len() <= MOST { return text.clone() }
+    "${text[0..text.floor_char_boundary(MOST)]}\n[The rest is left out]"
+}
+
+/// Add text to what's being said, or start something new when the last thing was of another kind.
+fn Talk.add(mut t: Talk, kind: str, id: str, text: str) {
+    if text.is_empty() { return }
+    let n = t.items.len()
+    if n > 0 && t.items[n - 1].kind == kind && t.items[n - 1].id == id {
+        t.items[n - 1].text.push(text)
+        return
+    }
+    t.items.push(Item { kind: kind.clone(), id: id.clone(), text: text.clone() })
+}
+
+/// Take in a step, or what's new about one.
+fn Talk.step(mut t: Talk, s: acp.Step) {
+    let k = t.items.len()
+    // It's nearly always one of the last.
+    while k > 0 && !(t.items[k - 1].kind == "step" && t.items[k - 1].id == s.id) { k -= 1 }
+    if k == 0 {
+        t.items.push(Item { kind: "step", id: s.id.clone(), tool: "other", status: "pending" })
+        k = t.items.len()
+    }
+    let i = k - 1
+    if s.title is .Some(x) { t.items[i].text = x.clone() }
+    if s.kind is .Some(x) { t.items[i].tool = x.clone() }
+    if s.status is .Some(x) { t.items[i].status = x.clone() }
+    if s.path is .Some(x) {
+        t.items[i].path = x.replace("\\", "/")
+        t.items[i].line = s.line
+    }
+    if s.content is .Some(c) {
+        t.items[i].out = cut(c.text)
+        t.items[i].changes = c.changes.map { x => Change { path: x.path.replace("\\", "/"), was: cut(x.was), now: cut(x.now) } }
+        for k in c.sessions { if !t.items[i].kids.contains(k) { t.items[i].kids.push(k.clone()) } }
+    }
+}
+
+/// The last step that isn't finished.
+fn Talk.busy_with(t: Talk) -> Option<u64> {
+    let k = t.items.len()
+    while k > 0 {
+        k -= 1
+        if t.items[k].kind == "step" && (t.items[k].status == "in_progress" || t.items[k].status == "pending") { return .Some(k) }
+        if t.items[k].kind == "you" { break }
+    }
+    .None
+}
+
+/// What it's doing now, in a few words.
+fn Talk.doing(t: Talk) -> str {
+    if t.busy_with() is .Some(k) { return one_line(t.items[k].text) }
+    if t.items.is_empty() { return "Starting" }
+    match t.items[t.items.len() - 1].kind { "says" => "Writing", _ => "Thinking" }
+}
+
+/// The last thing it said, for one that's done.
+fn Talk.last_said(t: Talk) -> str {
+    let k = t.items.len()
+    while k > 0 {
+        k -= 1
+        if t.items[k].kind == "says" { return one_line(t.items[k].text) }
+    }
+    ""
+}
+
+/// Nothing in it goes on any more.
+fn Talk.close(mut t: Talk, state: str, now: i64) {
+    if t.state == "running" || t.state == "asks" { t.until = now }
+    t.state = state.clone()
+    for i in 0..t.items.len() { if t.items[i].status == "in_progress" || t.items[i].status == "pending" { t.items[i].status = if state == "stopped" { "failed" } else { "completed" } } }
+}
+
+/// The first line of some text, short enough for a row and without Markdown's marks.
+fn one_line(text: str) -> str {
+    let out: str = ""
+    for l in text.split("\n") {
+        out = l.trim().replace("`", "").replace("**", "")
+        while out.starts_with("#") { out = out[1..out.len()].trim() }
+        if !out.is_empty() { break }
+    }
+    if out.len() <= 300 { out } else { "${out[0..out.floor_char_boundary(298)]}\u{2026}" }
+}
+
+/// A name for a task: its first sentence, or as many of its words as fit in a tab.
+fn title_of(task: str) -> str {
+    let out = one_line(task)
+    let end = out.find(". ") ?? out.len()
+    out = out[0..end].clone()
+    if out.ends_with(".") { out = out[0..(out.len() - 1)].clone() }
+    if out.len() <= TITLE { return out }
+    let cut = out[0..out.floor_char_boundary(TITLE)].clone()
+    let word = cut.rfind(" ") ?? cut.len()
+    cut = cut[0..word].clone()
+    if cut.ends_with(",") { cut = cut[0..(cut.len() - 1)].clone() }
+    "$cut\u{2026}"
+}
+
+const TITLE: u64 = 44
+
+/// How long something took, such as `2m 10s`.
+fn span(seconds: i64) -> str {
+    let s = if seconds > 0 { seconds.to_u64() } else { 0 }
+    if s < 60 { return "${s}s" }
+    if s < 3600 { return "${s / 60}m ${s % 60}s" }
+    "${s / 3600}h ${s / 60 % 60}m"
+}
+
+fn done_in(t: Talk) -> str { if t.until <= t.from { "Done" } else { "Done in ${span(t.until - t.from)}" } }
+
+fn Record.find(r: Record, session: str) -> Option<u64> {
+    for i in 0..r.talks.len() { if r.talks[i].id == session { return .Some(i) } }
+    .None
+}
+
+// ---- on disk ----
+
+fn file_of(store: str, id: str) -> str { "$store/$id/agent.json" }
+
+/// The agents of one project, newest first.
+fn load(store: str, root: str) -> Vec<Record> needs { std.sys.Fs } {
+    let out: Vec<Record> = []
+    for p in marrow.review.all(store, root) {
+        let text = std.sys.Fs.read_text(file_of(store, p.id)) ?? continue
+        if (try std.json.decode<Record>(text)).ok() is .Some(r) && !r.talks.is_empty() {
+            let mine = r.clone()
+            mine.id = p.id.clone()
+            mine.copy = p.copy.clone()
+            // Whatever it was doing ended with the window it ran in.
+            for i in 0..mine.talks.len() { if mine.talks[i].state == "running" || mine.talks[i].state == "asks" { mine.talks[i].close("stopped", mine.talks[i].from) } }
+            out.push(move mine)
+        }
+    }
+    out
+}
+
+fn Record.save(r: Record, store: str) needs { std.sys.Fs } {
+    // A deleted proposal stays deleted.
+    if !(std.sys.Fs.exists("$store/${r.id}/proposal.json") ?? false) { return }
+    let path = file_of(store, r.id)
+    if (try std.sys.write_text("$path.new", std.json.encode(r))).is_ok() { let _ = try std.sys.Fs.rename("$path.new", path) }
+}

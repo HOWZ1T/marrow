@@ -1,0 +1,55 @@
+namespace acp
+
+test "what an agent says, does and asks" {
+    let a = read("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"messageId\":\"m\",\"content\":{\"type\":\"text\",\"text\":\"Hi\"}}}}")
+    assert a is .Update { session: "s1", what: .Said { text: "Hi", id: "m" } }
+    let b = read("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t\",\"title\":\"Edit a.blood\",\"kind\":\"edit\",\"status\":\"pending\",\"locations\":[{\"path\":\"/p/a.blood\",\"line\":4}],\"content\":[{\"type\":\"diff\",\"path\":\"/p/a.blood\",\"oldText\":null,\"newText\":\"x\"}]}}}")
+    if b is .Update { session: _, what: .Step(s) } {
+        assert s.title == .Some("Edit a.blood") && s.path == .Some("/p/a.blood") && s.line == 4
+        s.merge(Step { id: "t", status: .Some("completed") })
+        assert s.status == .Some("completed") && s.kind == .Some("edit")
+        assert s.content is .Some(c) && c.changes.len() == 1 && c.changes[0].now == "x" && c.changes[0].was.is_empty()
+    } else { assert false }
+    let c = read("{\"jsonrpc\":\"2.0\",\"id\":\"q-1\",\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"t\"},\"options\":[{\"optionId\":\"y\",\"name\":\"Allow\",\"kind\":\"allow_once\"}]}}")
+    assert c is .Permission { id, session: "s1", step: _, options } && options.len() == 1 && allow(id, options[0].id) == "{\"jsonrpc\":\"2.0\",\"id\":\"q-1\",\"result\":{\"outcome\":{\"outcome\":\"selected\",\"optionId\":\"y\"}}}"
+}
+
+test "a subagent and what it's called" {
+    let a = read("{\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"subagent_update\",\"sessionId\":\"c1\",\"title\":\"Tests\",\"state\":{\"state\":\"idle\",\"stopReason\":\"end_turn\"},\"capabilities\":{\"cancel\":{}}}}}")
+    assert a is .Update { session: "s1", what: .Child(c) } && c.id == "c1" && c.title == .Some("Tests") && c.about is .None && c.state == .Some("idle") && c.ended == "end_turn" && c.stops == .Some(true)
+}
+
+test "a form with several kinds of questions, filled in" {
+    let a = read("{\"id\":7,\"method\":\"elicitation/create\",\"params\":{\"mode\":\"form\",\"sessionId\":\"s\",\"message\":\"Which?\",\"requestedSchema\":{\"type\":\"object\",\"required\":[\"a\"],\"properties\":{\"a\":{\"type\":\"string\",\"title\":\"Store\",\"oneOf\":[{\"const\":\"x\",\"title\":\"Ex\"},{\"const\":\"y\",\"title\":\"Why\"}]},\"b\":{\"type\":\"array\",\"items\":{\"anyOf\":[{\"const\":\"1\",\"title\":\"One\"},{\"const\":\"2\",\"title\":\"Two\"}]}},\"c\":{\"type\":\"boolean\"},\"d\":{\"type\":\"string\"}}}}}")
+    if a is .Question { id, session: _, text, fields } {
+        assert text == "Which?" && fields.len() == 4
+        assert fields[0].kind is .One && fields[0].needed && fields[1].kind is .Many && fields[2].kind is .Yes && fields[3].kind is .Text
+        assert fill(id, fields, [("a", "y"), ("b", "1"), ("b", "2"), ("c", "true")]) == "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"action\":\"accept\",\"content\":{\"a\":\"y\",\"b\":[\"1\",\"2\"],\"c\":true}}}"
+    } else { assert false }
+}
+
+test "answers, refusals and lines that mean nothing" {
+    assert read("{\"id\":3,\"result\":{\"sessionId\":\"s\"}}") is .Answer { id: 3, value } && text_at(value, "sessionId") == "s"
+    assert read("{\"id\":3,\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}") is .Refused { id: 3, code: -32000, message: "Authentication required" }
+    assert read("{\"id\":3,\"error\":{\"code\":-32603,\"message\":\"Internal error\",\"data\":{\"details\":\"No credit\"}}}") is .Refused { id: _, code: _, message: "No credit" }
+    assert read("{\"id\":9,\"method\":\"fs/read_text_file\",\"params\":{}}") is .Other { id: "9", method: "fs/read_text_file" }
+    assert read("{\"method\":\"$$/cancel_request\",\"params\":{\"requestId\":9}}") is .Withdrawn { id: "9" }
+    assert read("not json") is .Nothing && read("[1]") is .Nothing && read("{\"method\":\"_auth/status_update\"}") is .Nothing
+}
+
+test "settings of a session, and modes where there are none" {
+    let v = std.json.Value.parse("{\"modes\":{\"currentModeId\":\"a\",\"availableModes\":[{\"id\":\"a\",\"name\":\"Ask\"}]},\"configOptions\":[{\"id\":\"model\",\"name\":\"Model\",\"category\":\"model\",\"type\":\"select\",\"currentValue\":\"big\",\"options\":[{\"group\":\"g\",\"name\":\"G\",\"options\":[{\"value\":\"big\",\"name\":\"Big\"}]}]},{\"id\":\"fast\",\"name\":\"Fast\",\"type\":\"boolean\",\"currentValue\":true}]}")?
+    let all = read_settings(v)
+    assert all.len() == 2 && all[0].choices.len() == 1 && all[0].choices[0].id == "big" && all[1].flag && all[1].now == "true"
+    assert set(1, "s", all[1], "false").contains("\"type\":\"boolean\",\"value\":false")
+    let w = std.json.Value.parse("{\"modes\":{\"currentModeId\":\"a\",\"availableModes\":[{\"id\":\"a\",\"name\":\"Ask\"}]}}")?
+    let modes = read_settings(w)
+    assert modes.len() == 1 && set(1, "s", modes[0], "a").contains("session/set_mode")
+}
+
+test "what this client sends is JSON whatever is in it" {
+    for l in [hello(1, Client { name: "m", title: "M", version: "1" }), begin(2, "C:/a \"b\"", ["/x"]), again(3, true, "s", "/p", []), say(4, "s", ["a\nb", "\"q\""]), stop("s"), cannot("\"x\"", "a/b"), decline("5"), dismiss("5")] {
+        assert !l.contains("\n")
+        assert (try std.json.Value.parse(l)).is_ok()
+    }
+}

@@ -10,7 +10,13 @@ pub struct Extent {
     top: f32 = 0.0
     end: f32 = 0.0
     tall: f32 = 0.0
+    /// Where the caret goes from its row to the ones beside it, in the box below a page.
+    above: textbuf.Pos = textbuf.Pos { line: 0, col: 0 }
+    below: textbuf.Pos = textbuf.Pos { line: 0, col: 0 }
 }
+
+/// Further down than any page goes.
+const FAR: f32 = 1.0e9
 
 /// Buttons a plugin shows at the end of the tab bar, for one tab.
 pub struct Tools { owner: u64, path: str, buttons: Vec<marrow_plugin.Button> }
@@ -46,6 +52,9 @@ pub enum Msg {
     Press { line: u64, cell: u64, clicks: u32, mods: ui.Mods, gutter: bool }
     DragTo { line: u64, cell: u64, ext: Extent }
     Release
+    /// The mouse in the box below a page.
+    BoxPress { at: textbuf.Pos, clicks: u32, mods: ui.Mods }
+    BoxDrag(textbuf.Pos)
     /// Scroll the front tab by lines and cells, no further than `end` and `wide`.
     Wheel { dx: f32, dy: f32, end: f32, wide: f32 }
     Scroll(look.ScrollMsg)
@@ -54,6 +63,8 @@ pub enum Msg {
     /// Run a command by name. `owner` is the plugin whose page or button it came from.
     /// One with a `confirm` text needs a second press.
     Act { run: str, arg: str, confirm: str, owner: Option<u64> }
+    /// The same, for something that unfolds in a page scrolled to `top`. What's in sight stays there.
+    Fold { run: str, arg: str, owner: Option<u64>, top: f32 }
 }
 
 /// What a command does to the text or the carets.
@@ -125,6 +136,15 @@ pub fn Editor.update(mut e: Editor, move msg: Msg) {
             e.docs[i].buf.drag_to(p)
             reveal(mut e.docs[i], ext)
         }
+        .BoxPress { at, clicks, mods } => {
+            let i = e.active
+            e.selecting = clicks < 2
+            if clicks >= 3 { e.docs[i].buf.select_line(at.line) } else if clicks == 2 { e.docs[i].buf.select_word(at) } else if mods.shift { e.docs[i].buf.drag_to(at) } else { e.docs[i].buf.set_caret(at) }
+        }
+        .BoxDrag(at) => {
+            let i = e.active
+            e.docs[i].buf.drag_to(at)
+        }
         .Wheel { dx, dy, end, wide } => {
             let i = e.active
             e.docs[i].top = look.clamp_f(e.docs[i].top + dy, 0.0, end)
@@ -134,11 +154,18 @@ pub fn Editor.update(mut e: Editor, move msg: Msg) {
     }
 }
 
+/// Keep the page in front where it is, even if it was following its end.
+pub fn Editor.hold(mut e: Editor, top: f32) {
+    if !e.has_doc() { return }
+    e.docs[e.active].top = top
+    e.docs[e.active].goal = ""
+}
+
 /// Scroll the front tab.
 pub fn Editor.shift(mut e: Editor, to: look.Shift) {
     if !e.has_doc() { return }
     e.docs[e.active].top = to.from(e.docs[e.active].top)
-    e.docs[e.active].goal = ""
+    e.docs[e.active].goal = if e.docs[e.active].follows && e.docs[e.active].top >= FAR { "@end" } else { "" }
     e.docs[e.active].left = to.across(e.docs[e.active].left)
 }
 
@@ -148,31 +175,33 @@ priv fn Editor.place_at(e: Editor, line: u64, cell: u64) -> textbuf.Pos {
     textbuf.Pos { line: row, col: look.col_of(d.buf.lines[row], cell) }
 }
 
-/// A key that isn't a shortcut.
-pub fn Editor.key(mut e: Editor, key: ui.KeyIn, mods: ui.Mods, ext: Extent) {
-    if e.search is .Some(_) && search_key(mut e, key, mods) { return }
-    if !e.has_doc() { return }
+/// A key that isn't a shortcut. Enter in a box answers with a command to run.
+pub fn Editor.key(mut e: Editor, key: ui.KeyIn, mods: ui.Mods, ext: Extent) -> Option<Msg> {
+    if e.search is .Some(_) && search_key(mut e, key, mods) { return .None }
+    if !e.has_doc() { return .None }
     let i = e.active
+    if e.docs[i].has_box() { return box_key(mut e.docs[i], key, mods, ext) }
     if e.on_page() {
         page_key(mut e.docs[i], key, mods, ext)
-        return
+        return .None
     }
     if motion(key, mods, ext.rows) is .Some(m) {
         e.docs[i].buf.go(m, mods.shift)
     } else if key is .Escape {
         e.docs[i].buf.collapse()
     } else {
-        if e.docs[i].read_only { return }
+        if e.docs[i].read_only { return .None }
         match key {
             .Enter => e.docs[i].buf.newline()
             .Backspace => e.docs[i].buf.erase(if mods.cmd { .WordLeft } else { .Left })
             .Delete => e.docs[i].buf.erase(if mods.cmd { .WordRight } else { .Right })
             .Space => e.docs[i].buf.type_text(" ")
             .Tab => if mods.shift { e.docs[i].buf.outdent() } else { e.docs[i].buf.indent() }
-            _ => return
+            _ => return .None
         }
     }
     reveal(mut e.docs[i], ext)
+    .None
 }
 
 /// Text typed into the search field, when it's open, or into the front tab.
@@ -184,6 +213,12 @@ pub fn Editor.type_in(mut e: Editor, text: str, ext: Extent) {
         return
     }
     if !e.has_doc() || e.docs[e.active].locked() { return }
+    if e.docs[e.active].has_box() {
+        // Prose, so no brackets close by themselves.
+        e.docs[e.active].buf.insert(text, true)
+        e.docs[e.active].buf.mark_saved()
+        return
+    }
     e.docs[e.active].buf.type_text(text)
     reveal(mut e.docs[e.active], ext)
 }
@@ -197,6 +232,10 @@ pub fn Editor.paste(mut e: Editor, text: str) -> bool {
     if !e.has_doc() || e.docs[e.active].locked() { return false }
     e.docs[e.active].buf.insert(text, false)
     e.docs[e.active].refresh()
+    if e.docs[e.active].has_box() {
+        e.docs[e.active].buf.mark_saved()
+        return false
+    }
     true
 }
 
@@ -217,6 +256,7 @@ pub fn Editor.run(mut e: Editor, cmd: Edit, ext: Extent) -> Option<str> {
         .CaretAbove => e.docs[i].buf.add_caret_line(false)
         .CaretBelow => e.docs[i].buf.add_caret_line(true)
         .Undo | .Redo | .Cut | .Comment | .LineUp | .LineDown if locked => {}
+        .Comment | .LineUp | .LineDown | .CaretAbove | .CaretBelow | .NextMatch if e.docs[i].has_box() => {}
         .Undo => { let _ = e.docs[i].buf.undo_step() }
         .Redo => { let _ = e.docs[i].buf.redo_step() }
         .Cut => {
@@ -227,7 +267,7 @@ pub fn Editor.run(mut e: Editor, cmd: Edit, ext: Extent) -> Option<str> {
         .LineUp => e.docs[i].buf.move_lines(false)
         .LineDown => e.docs[i].buf.move_lines(true)
     }
-    reveal(mut e.docs[i], ext)
+    if e.docs[i].has_box() { e.docs[i].buf.mark_saved() } else { reveal(mut e.docs[i], ext) }
     clip
 }
 
@@ -331,6 +371,15 @@ pub fn Editor.take(mut e: Editor, owner: u64, act: marrow_plugin.Act) -> bool {
         }
         "show" => e.show(owner, act, true)
         "refresh" => e.show(owner, act, false)
+        "clear" => {
+            let path = "show:$owner:${act.id}"
+            for k in 0..e.docs.len() {
+                if e.docs[k].path != path { continue }
+                e.docs[k].buf = textbuf.Buffer.from_text("")
+                return true
+            }
+            return false
+        }
         "close" => {
             let path = "show:$owner:${act.id}"
             for k in 0..e.docs.len() {
@@ -368,6 +417,8 @@ priv fn Editor.show(mut e: Editor, owner: u64, act: marrow_plugin.Act, front: bo
     d.read_only = true
     d.page = act.blocks.clone()
     d.goal = act.at.clone()
+    d.follows = act.at == "@end"
+    d.field = act.field.clone()
     d.owner = .Some(owner)
     d.marks.clear()
     d.buf.dirty_from = .Some(0)
@@ -375,7 +426,9 @@ priv fn Editor.show(mut e: Editor, owner: u64, act: marrow_plugin.Act, front: bo
     for k in 0..e.docs.len() {
         if e.docs[k].path == path {
             d.top = e.docs[k].top
-            if d.goal.is_empty() { d.goal = e.docs[k].goal.clone() }
+            // One that follows its end goes back there only when it's shown anew.
+            if d.goal.is_empty() || (d.follows && !front) { d.goal = e.docs[k].goal.clone() }
+            if e.docs[k].field is .Some(_) { d.buf = e.docs[k].buf.clone() }
             e.docs[k] = move d
             if front { e.active = k }
             return

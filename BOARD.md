@@ -22,21 +22,22 @@ How each one works is in [docs/agent-review.md](docs/agent-review.md).
 - [ ] **Counterexample cards.** A failing input found by fuzzing, kept with a button that replays it.
 - [ ] **New access first.** Review starts with what the change can now reach: files, network, other programs.
 - [ ] **Fix it yourself.** Edit a proposal in the review, and the agent is told what you changed.
-- [ ] **Agent panel.** Start and talk to an existing agent, such as Claude Code or Codex, inside Marrow.
 - [ ] **Contract first.** The agent proposes signatures, access and test names. You approve those before it writes code.
 - [ ] **Finish.** A summary, a commit of the accepted pieces, and going back to before any round.
 
 ### After that
 
+- [ ] **Right-click menus** that fit what's under the pointer, and that plugins can add to.
+  - In code: go to definition, find usages, rename, and the actions that fit there.
+  - In the file tree: new, rename, cut, copy, paste, delete, and leave out of coverage or count again.
+  - On tabs, definitions, problems, tests, proposals and projects: what you can do with each.
+- [ ] **Tooltips.** Rest the pointer on a button, a symbol, a tab or a mark in the margin, and a small note says what it does
+  and which key does the same. Plugins can give their buttons one too.
 - [ ] **Tasks across projects.** One task that covers several projects, such as a library and the program that uses it. The
   agent gets a copy of each, and you review them as one change.
 
 ### Everyday editing
 
-- [ ] **Right-click menus** that fit what's under the pointer, and that plugins can add to.
-  - In code: go to definition, find usages, rename, and the actions that fit there.
-  - In the file tree: new, rename, cut, copy, paste, delete, and leave out of coverage or count again.
-  - On tabs, definitions, problems, tests, proposals and projects: what you can do with each.
 - [ ] **Go to definition and find usages**, across files. `blood show --callers` can answer the second.
 - [ ] **Rename across files**, checked by the compiler.
 - [ ] **New, rename, move and delete files**, from the file tree and the File menu.
@@ -70,6 +71,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Agents.** Start Claude Code, Codex or another agent on a task in one project or several, talk with it in a tab beside
+  the code, answer its questions and stop it. One tree shows every agent and its subagents, and who needs you. `done/agents`
 - [x] **Accept and reject.** An agent's changes by block, definition, file or all at once. Each accept is tried on a copy first,
   what you both changed waits for you to choose, and every step can be undone. `done/accept`
 - [x] **Run buttons.** Run, Stop and Build at the top right, and a button beside every test, for one, a file's, or those that

@@ -1,0 +1,428 @@
+/// An agent at work: what it was asked, what it's waiting for, and what its messages mean for the record.
+///
+/// Nothing here reads or writes. Lines for the agent collect in `out`, and `serve` sends them.
+namespace marrow.agents
+
+@derive(Copy, Eq)
+pub enum Phase {
+    /// Its program isn't running. A reply starts it again.
+    Off
+    Starting
+    Idle
+    Working
+}
+
+/// What a request of ours was for.
+enum Asked { Hello, Begin, Again, Say, Set, SignIn }
+
+/// Something the agent waits for you to decide.
+pub struct Wait {
+    /// The agent's name for the request, as it goes back.
+    id: str
+    session: str
+    /// For leave to do something: what, and the choices.
+    step: Option<Item> = .None
+    options: Vec<acp.Choice> = []
+    /// For a question: what it asks, and what you picked so far.
+    text: str = ""
+    fields: Vec<acp.Ask> = []
+    picks: Vec<(str, str)> = []
+}
+
+pub struct Agent {
+    rec: Record
+    phase: Phase = .Off
+    /// Why it isn't running, when that wasn't its own or your doing.
+    trouble: str = ""
+    /// It turned you away until you sign in, in one of these ways.
+    locked: bool = false
+    ways: Vec<acp.Choice> = []
+    waits: Vec<Wait> = []
+    /// What you said that it hasn't been told yet.
+    queue: Vec<str> = []
+    settings: Vec<acp.Setting> = []
+    out: Vec<str> = []
+    /// Requests without an answer yet, and the number for the next one.
+    asked: Map<u64, Asked> = Map.new()
+    next: u64 = 1
+    resumes: bool = false
+    /// It's playing back what's in the record already.
+    replays: bool = false
+    /// You pressed Stop, and it hasn't yet.
+    stopping: bool = false
+    /// When it last had nothing to do, in seconds.
+    rested: i64 = 0
+    dirty: bool = false
+}
+
+pub const CLIENT: acp.Client = acp.Client { name: "marrow", title: "Marrow", version: "0.2.0" }
+
+/// Take up an agent from its record, as it was left.
+fn Agent.from(r: Record) -> Agent {
+    let trouble = if r.trouble.is_empty() && !r.unsent.is_empty() { "Marrow closed before this was sent" } else { r.trouble.clone() }
+    Agent { rec: r.clone(), queue: r.unsent.clone(), trouble, locked: r.locked }
+}
+
+fn Agent.name(a: Agent) -> str { if a.rec.kind.is_empty() { "The agent" } else { a.rec.kind.clone() } }
+
+fn Agent.number(mut a: Agent, move what: Asked) -> u64 {
+    let id = a.next
+    a.next += 1
+    let _ = a.asked.insert(id, move what)
+    id
+}
+
+fn Agent.note(mut a: Agent, text: str) {
+    a.rec.talks[0].items.push(Item { kind: "note", text: text.clone() })
+    a.dirty = true
+}
+
+/// Its program started, so introduce this client. What was said waits in `queue`.
+fn Agent.wake(mut a: Agent, now: i64) {
+    a.phase = .Starting
+    a.trouble = ""
+    a.locked = false
+    a.asked = Map.new()
+    a.waits = []
+    a.stopping = false
+    a.out = []
+    a.rec.talks[0].from = now
+    a.rec.talks[0].state = "running"
+    let id = a.number(.Hello)
+    a.out.push(acp.hello(id, CLIENT))
+}
+
+/// The other folders it may work in.
+fn Agent.folders(a: Agent) -> Vec<str> { a.rec.more.map { m => m.copy.clone() } }
+
+/// What the agent has to know about where it is. It goes with the first message and isn't shown.
+fn Agent.where_it_is(a: Agent) -> str {
+    let out = "[From Marrow, the code editor this task comes from]\nYou're working in a separate copy of the project, at ${a.rec.copy}."
+    for m in a.rec.more { out.push(" The task also covers ${marrow.review.leaf(m.root)}, and your copy of that is at ${m.copy}.") }
+    out.push(" Make your changes there and nowhere else. The person looks through them in Marrow and decides which to keep, so there's no need to commit or push them, or to copy them anywhere.")
+    out
+}
+
+/// Say what's waiting, if the agent can hear it.
+fn Agent.speak(mut a: Agent, now: i64) {
+    if !(a.phase is .Idle) || a.queue.is_empty() || a.rec.talks[0].id.is_empty() { return }
+    let first = !(a.rec.talks[0].items.any { i => i.kind == "you" })
+    let parts: Vec<str> = []
+    for q in std.mem.take(mut a.queue) {
+        a.rec.talks[0].items.push(Item { kind: "you", text: q.clone() })
+        parts.push(q.clone())
+    }
+    if first { parts.push(a.where_it_is()) }
+    a.phase = .Working
+    a.trouble = ""
+    a.rec.talks[0].state = "running"
+    a.rec.talks[0].from = now
+    a.dirty = true
+    let id = a.number(.Say)
+    a.out.push(acp.say(id, a.rec.talks[0].id, parts))
+}
+
+/// Take in a line from the agent. Returns whether what it says should show at once, and not with the next batch.
+fn Agent.hear(mut a: Agent, line: str, now: i64) -> bool {
+    match acp.read(line) {
+        .Answer { id, value } => {
+            let what = a.asked.get(id) ?? return false
+            let _ = a.asked.remove(id)
+            a.answered(what, value, now)
+        }
+        .Refused { id, code, message } => {
+            let what = a.asked.get(id) ?? return false
+            let _ = a.asked.remove(id)
+            a.refused(what, code, message, now)
+        }
+        .Update { session, what } => return a.updated(session, what, now)
+        .Permission { id, session, step, options } => {
+            // The step may have been told of before, with more to it than this says.
+            let k = a.rec.find(session) ?? 0
+            a.rec.talks[k].step(step)
+            let it: Option<Item> = .None
+            for i in a.rec.talks[k].items { if i.kind == "step" && i.id == step.id { it = .Some(i.clone()) } }
+            a.ask(k, Wait { id, session, step: move it, options }, now)
+        }
+        .Question { id, session, text, fields } => {
+            let k = a.rec.find(session) ?? 0
+            a.ask(k, Wait { id, session, text, fields }, now)
+        }
+        .Withdrawn { id } => a.settle(id)
+        .Other { id, method } => a.out.push(acp.cannot(id, method))
+        .Nothing => return false
+    }
+    true
+}
+
+fn Agent.ask(mut a: Agent, k: u64, move w: Wait, now: i64) {
+    let _ = now
+    a.waits.push(move w)
+    a.rec.talks[k].state = "asks"
+    a.dirty = true
+}
+
+/// A request that waited is answered, or no longer matters.
+fn Agent.settle(mut a: Agent, id: str) {
+    let who: str = ""
+    for w in a.waits { if w.id == id { who = w.session.clone() } }
+    a.waits.retain { w => w.id != id }
+    if (a.waits.any { w => w.session == who }) { return }
+    let k = a.rec.find(who) ?? 0
+    if a.rec.talks[k].state == "asks" { a.rec.talks[k].state = "running" }
+}
+
+fn Agent.answered(mut a: Agent, what: Asked, v: std.json.Value, now: i64) {
+    match what {
+        .Hello => {
+            let w = acp.read_welcome(v)
+            a.ways = w.ways.clone()
+            a.resumes = w.resumes
+            let old = a.rec.talks[0].id.clone()
+            if !old.is_empty() && (w.resumes || w.loads) {
+                a.replays = !w.resumes
+                let id = a.number(.Again)
+                a.out.push(acp.again(id, w.resumes, old, a.rec.copy, a.folders()))
+            } else { a.begin() }
+        }
+        .Begin => {
+            a.rec.talks[0].id = acp.text_at(v, "sessionId")
+            a.ready(v, now)
+        }
+        .Again => a.ready(v, now)
+        .Say => a.rest(acp.text_at(v, "stopReason"), now)
+        .Set => {
+            let next = acp.read_settings(v)
+            if !next.is_empty() { a.settings = move next }
+        }
+        .SignIn => {
+            a.locked = false
+            a.trouble = ""
+            a.phase = .Starting
+            a.begin()
+        }
+    }
+}
+
+fn Agent.begin(mut a: Agent) {
+    let id = a.number(.Begin)
+    a.out.push(acp.begin(id, a.rec.copy, a.folders()))
+}
+
+/// The session is there.
+fn Agent.ready(mut a: Agent, v: std.json.Value, now: i64) {
+    a.replays = false
+    a.settings = acp.read_settings(v)
+    a.phase = .Idle
+    a.rested = now
+    a.rec.talks[0].state = "idle"
+    a.dirty = true
+    a.speak(now)
+}
+
+/// Its turn is over.
+fn Agent.rest(mut a: Agent, why: str, now: i64) {
+    a.phase = .Idle
+    a.rested = now
+    a.waits = []
+    a.rec.talks[0].close(if why == "cancelled" { "stopped" } else { "idle" }, now)
+    if why == "cancelled" {
+        a.note("You stopped it")
+        // Its subagents stop with it.
+        for i in 1..a.rec.talks.len() { if a.rec.talks[i].state != "idle" { a.rec.talks[i].close("stopped", now) } }
+    }
+    match why {
+        "max_tokens" => a.note("It ran out of room for its answer. Reply to have it go on.")
+        "max_turn_requests" => a.note("It reached its limit for one turn. Reply to have it go on.")
+        "refusal" => a.note("It declined to go on with this.")
+        _ => {}
+    }
+    a.stopping = false
+    a.dirty = true
+    a.speak(now)
+}
+
+const NEEDS_SIGN_IN: i64 = -32000
+
+fn Agent.refused(mut a: Agent, what: Asked, code: i64, message: str, now: i64) {
+    if what is .Set { return }
+    if what is .Again && code != NEEDS_SIGN_IN {
+        // The agent has forgotten the conversation, so begin a new one.
+        a.replays = false
+        a.rec.talks[0].id = ""
+        a.note("${a.name()} no longer has the old conversation, so it starts again without it.")
+        a.begin()
+        return
+    }
+    a.dirty = true
+    a.trouble = if message.is_empty() { "It couldn't go on, and didn't say why" } else { message.clone() }
+    a.rec.talks[0].close("stopped", now)
+    if code == NEEDS_SIGN_IN || message.contains("login") || message.contains("log in") || message.contains("sign in") {
+        a.locked = true
+        // What you said is still to be answered.
+        if what is .Say {
+            let k = a.rec.talks[0].items.len()
+            while k > 0 && a.rec.talks[0].items[k - 1].kind != "you" { k -= 1 }
+            if k > 0 {
+                a.queue.push(a.rec.talks[0].items[k - 1].text.clone())
+                a.rec.talks[0].items.truncate(k - 1)
+            }
+        }
+    }
+    a.phase = if what is .Say && !a.locked { .Idle } else { .Off }
+    a.rested = now
+}
+
+/// Something happened in a conversation. Returns whether to show it at once.
+fn Agent.updated(mut a: Agent, session: str, what: acp.Update, now: i64) -> bool {
+    if a.replays { return false }
+    let k = a.rec.find(session) ?? {
+        // Before the answer that names it, a session's news is of its settings.
+        if a.rec.talks[0].id.is_empty() { 0 } else { return false }
+    }
+    a.dirty = true
+    match what {
+        .Said { text, id } => {
+            a.rec.talks[k].add("says", id, text)
+            return false
+        }
+        .Thought { text, id } => {
+            a.rec.talks[k].add("thinks", id, text)
+            return false
+        }
+        .Step(s) => a.rec.talks[k].step(s)
+        .Plan(list) => if k == 0 { a.rec.plan = list.map { t => Todo { text: t.text.clone(), status: t.status.clone() } } }
+        .Child(c) => a.child(session, c, now)
+        .Message { id, from, to, text, more } => {
+            // The parent's side of it is already there as a step.
+            if more { a.rec.talks[k].grow(id, text) } else if to == session && from != session {
+                if a.rec.talks[k].task.is_empty() { a.rec.talks[k].task = one_line(text) }
+                a.rec.talks[k].items.push(Item { kind: "told", id: id.clone(), text: cut(text) })
+            }
+        }
+        .Settings(list) => if k == 0 { a.settings = list.clone() }
+        .Mode(m) => if k == 0 { for i in 0..a.settings.len() { if a.settings[i].id.is_empty() { a.settings[i].now = m.clone() } } }
+        .Used { used: _, size: _, cost } => if k == 0 && !cost.is_empty() { a.rec.cost = cost.clone() }
+        .Heard { .. } | .Title(_) | .Other => return false
+    }
+    true
+}
+
+fn Talk.grow(mut t: Talk, id: str, text: str) { for i in 0..t.items.len() { if t.items[i].kind == "told" && t.items[i].id == id { t.items[i].text.push(text) } } }
+
+/// News of a subagent.
+fn Agent.child(mut a: Agent, parent: str, c: acp.Child, now: i64) {
+    let k = a.rec.find(c.id) ?? {
+        a.rec.talks.push(Talk { id: c.id.clone(), parent: parent.clone(), name: "Subagent", from: now })
+        a.rec.talks.len() - 1
+    }
+    if k == 0 { return }
+    if c.title is .Some(t) && !t.is_empty() { a.rec.talks[k].name = one_line(t) }
+    if c.about is .Some(t) && !t.is_empty() { a.rec.talks[k].task = one_line(t) }
+    if c.stops is .Some(yes) { a.rec.talks[k].stops = yes }
+    if c.state is .Some(s) {
+        match s {
+            "running" => {
+                if a.rec.talks[k].state == "idle" || a.rec.talks[k].state == "stopped" { a.rec.talks[k].from = now }
+                if !(a.waits.any { w => w.session == c.id }) { a.rec.talks[k].state = "running" }
+            }
+            "requires_action" => a.rec.talks[k].state = "asks"
+            _ => {
+                a.waits.retain { w => w.session != c.id }
+                a.rec.talks[k].close(if c.ended == "cancelled" || c.ended == "error" { "stopped" } else { "idle" }, now)
+            }
+        }
+    }
+}
+
+/// Its program ended.
+fn Agent.gone(mut a: Agent, words: str, now: i64) {
+    let was = a.phase
+    a.phase = .Off
+    a.waits = []
+    a.asked = Map.new()
+    a.replays = false
+    if was is .Off { return }
+    for i in 0..a.rec.talks.len() { if a.rec.talks[i].state != "idle" { a.rec.talks[i].close("stopped", now) } }
+    a.dirty = true
+    if was is .Idle || a.stopping {
+        if a.stopping { a.note("You stopped it") }
+        a.stopping = false
+        return
+    }
+    let last: str = ""
+    // Programs log to the same place, and their own notes start with a bracket.
+    for l in words.split("\n") { if !l.trim().is_empty() && !l.starts_with("[") && !l.starts_with(" ") { last = l.trim() } }
+    a.trouble = if last.is_empty() { "It ended without saying why" } else { one_line(last) }
+}
+
+/// Stop what it's doing, or one of its subagents. A second press ends the program. Returns whether it should end.
+fn Agent.stop(mut a: Agent, session: str) -> bool {
+    let k = a.rec.find(session) ?? 0
+    if k == 0 && (a.stopping || a.phase is .Starting) {
+        a.stopping = true
+        return true
+    }
+    for w in a.waits { if k == 0 || w.session == session { a.out.push(if w.step is .Some(_) { acp.dismiss(w.id) } else { acp.decline(w.id) }) } }
+    if k == 0 {
+        a.waits = []
+        a.stopping = true
+    } else { a.waits.retain { w => w.session != session } }
+    a.out.push(acp.stop(a.rec.talks[k].id))
+    false
+}
+
+/// Choose one of the options of a permission.
+fn Agent.permit(mut a: Agent, id: str, option: str) {
+    for w in a.waits { if w.id == id { a.out.push(acp.allow(id, option)) } }
+    a.settle(id)
+}
+
+/// Pick an answer to one question of a form. When that's all it asked, it goes off.
+fn Agent.pick(mut a: Agent, id: str, field: str, choice: str) {
+    let done = false
+    for i in 0..a.waits.len() {
+        if a.waits[i].id != id { continue }
+        let many = a.waits[i].fields.any { f => f.name == field && f.kind is .Many }
+        let had = a.waits[i].picks.any { p => p.0 == field && p.1 == choice }
+        a.waits[i].picks.retain { p => p.0 != field || (many && p.1 != choice) }
+        if !had { a.waits[i].picks.push((field.clone(), choice.clone())) }
+        done = !had && !many && a.waits[i].fields.len() == 1
+    }
+    if done { a.reply_form(id) }
+}
+
+fn Agent.reply_form(mut a: Agent, id: str) {
+    for w in a.waits { if w.id == id { a.out.push(acp.fill(id, w.fields, w.picks)) } }
+    a.settle(id)
+}
+
+fn Agent.skip(mut a: Agent, id: str) {
+    a.out.push(acp.decline(id))
+    a.settle(id)
+}
+
+/// A question that takes words, when one waits: its request and the field.
+fn Agent.wants_words(a: Agent) -> Option<(str, str)> {
+    for w in a.waits { for f in w.fields { if f.kind is .Text | .Number && !(w.picks.any { p => p.0 == f.name }) { return .Some((w.id.clone(), f.name.clone())) } } }
+    .None
+}
+
+/// How it stands: the words for a list, and the tone of its dot.
+fn Agent.stand(a: Agent, now: i64) -> (str, str) {
+    let t: view Talk = a.rec.talks[0]
+    if !a.waits.is_empty() { return ("Needs you: ${a.tidy(wait_line(a.waits[0]))}", "warn") }
+    if !a.trouble.is_empty() { return (if a.locked { "Sign in to ${a.name()} first" } else { a.trouble.clone() }, "bad") }
+    match a.phase {
+        .Starting => ("Starting", "call")
+        .Working => ("${if a.stopping { "Stopping" } else { a.tidy(t.doing()) }}  \u{b7}  ${span(now - t.from)}", "call")
+        _ => if t.state == "stopped" { ("Stopped", "faint") } else { (done_in(t), "good") }
+    }
+}
+
+/// What it waits for, in a few words.
+fn wait_line(w: Wait) -> str {
+    if w.step is .Some(s) { return if s.text.is_empty() { "may it go on?" } else { one_line(s.text) } }
+    if !w.text.is_empty() { return one_line(w.text) }
+    if w.fields.is_empty() { "a question" } else { one_line(w.fields[0].title) }
+}

@@ -1,0 +1,166 @@
+/// The box below a page, for writing something as long as it needs to be. Its text is a `textbuf.Buffer`, so the caret,
+/// selections, undo and the clipboard work as they do in code.
+namespace pageview
+
+const BOX_SIZE: f32 = 14.0
+const BOX_LINE: f32 = 21.0
+/// It grows with its text up to this many rows, then it scrolls.
+const BOX_ROWS: u64 = 9
+const BOX_PAD: f32 = 12.0
+
+/// A row of the box: bytes `from` to `to` of a line. `wide` is what it measures, and `guess` what its letters add up to.
+@derive(Copy)
+struct BoxRow { line: u64, from: u64, to: u64, wide: f32, guess: f32 }
+
+/// Where everything in the box goes. Places are from the top left of the tab it's in.
+pub struct Box { w: Widths, rows: Vec<BoxRow>, first: u64, x: f32, y: f32, width: f32, pub height: f32, text_x: f32, text_y: f32, hits: Vec<Hit>, buttons: page.Block }
+
+fn box_face() -> Face { Face { size: BOX_SIZE, bold: false, code: false } }
+
+/// Break the text into rows. A row ends after a space where it can.
+fn box_rows(lines: Vec<str>, room: f32, w: Widths) -> Vec<BoxRow> {
+    let f = box_face()
+    let out: Vec<BoxRow> = []
+    for i in 0..lines.len() {
+        let text: view str = lines[i]
+        let from: u64 = 0
+        let sum: f32 = 0.0
+        // The end of the last whole word, and how wide the row is up to there.
+        let safe: u64 = 0
+        let safe_w: f32 = 0.0
+        let at: u64 = 0
+        while at < text.len() {
+            let c = std.text.decode_char(text, at)
+            let cw = w.letter(c.c, f)
+            if sum + cw > room && at > from && c.c != ' ' {
+                let cut = if safe > from { safe } else { at }
+                let cut_w = if safe > from { safe_w } else { sum }
+                out.push(BoxRow { line: i, from, to: cut, wide: 0.0, guess: cut_w })
+                sum -= cut_w
+                from = cut
+            }
+            sum += cw
+            at += c.len
+            if c.c == ' ' {
+                safe = at
+                safe_w = sum
+            }
+        }
+        out.push(BoxRow { line: i, from, to: text.len(), wide: 0.0, guess: sum })
+    }
+    out
+}
+
+/// The row a place is in. A place where a row breaks belongs to the next one.
+fn row_of(rows: Vec<BoxRow>, p: textbuf.Pos) -> u64 {
+    let at: u64 = 0
+    for i in 0..rows.len() { if rows[i].line == p.line && rows[i].from <= p.col { at = i } }
+    at
+}
+
+/// Lay the box out at the foot of a tab `width` by `height`. The `buttons` go below its text, and `@send` is the run of
+/// the one that sends it.
+pub fn lay_box<M>(buf: textbuf.Buffer, buttons: Vec<page.Span>, width: f32, height: f32, mut v: ui.View<M>) -> Box {
+    let w = Widths.read(mut v)
+    let side: f32 = std.num.max(if width > 620.0 { 32.0 } else { 10.0 }, (width - COLUMN - 24.0) / 2.0)
+    let inner = width - side * 2.0 - BOX_PAD * 2.0
+    let rows = box_rows(buf.lines, inner, w)
+    let shown = if rows.len() > BOX_ROWS { BOX_ROWS } else { rows.len() }
+    let caret = row_of(rows, buf.main().head)
+    let first = if caret + 1 > shown { caret + 1 - shown } else { 0 }
+    let font = box_face().font(BOX_LINE)
+    for i in first..(first + shown) { rows[i].wide = v.measure_text(buf.lines[rows[i].line][rows[i].from..rows[i].to], font) }
+    let tall = BOX_PAD * 2.0 + shown.to_f32() * BOX_LINE + BTN_H + 6.0
+    let y = height - tall - 14.0
+    let row = page.Block { kind: "actions", buttons: buttons.clone() }
+    let wide = buttons_wide(row, w) - 12.0
+    let out = Box { w: move w, rows: move rows, first, x: side, y, width: width - side * 2.0, height: tall + 14.0, text_x: side + BOX_PAD, text_y: y + BOX_PAD, hits: [], buttons: move row }
+    let (places, _) = button_places(out.buttons, inner, out.w)
+    let bx = side + BOX_PAD + inner - wide
+    for i in 0..places.len() { out.hits.push(Hit { x: bx + places[i].0, y: y + tall - BOX_PAD - BTN_H + 4.0, w: places[i].2, h: BTN_H, run: buttons[i].run.clone(), arg: buttons[i].arg.clone() }) }
+    out
+}
+
+/// How far into a row a column is.
+fn Box.across(b: Box, buf: textbuf.Buffer, r: BoxRow, col: u64) -> f32 {
+    if col <= r.from || !(r.guess > 0.0) { return 0.0 }
+    let to = if col > r.to { r.to } else { col }
+    let sum: f32 = 0.0
+    for c in buf.lines[r.line][r.from..to].chars() { sum += b.w.letter(c, box_face()) }
+    sum * r.wide / r.guess
+}
+
+/// The place in a row nearest to `x`, from the row's start.
+fn Box.near(b: Box, buf: textbuf.Buffer, r: BoxRow, x: f32) -> textbuf.Pos {
+    let sum: f32 = 0.0
+    let at = r.from
+    let scale = if r.guess > 0.0 && r.wide > 0.0 { r.wide / r.guess } else { 1.0 }
+    let text: view str = buf.lines[r.line]
+    while at < r.to {
+        let c = std.text.decode_char(text, at)
+        let cw = b.w.letter(c.c, box_face()) * scale
+        // The end of a row that goes on below is the start of the next, so stop before it.
+        if sum + cw / 2.0 > x || (at + c.len == r.to && r.to < text.len()) { break }
+        sum += cw
+        at += c.len
+    }
+    textbuf.Pos { line: r.line, col: at }
+}
+
+/// The place in the text under a point of the tab, or nothing outside the box.
+pub fn Box.place(b: Box, buf: textbuf.Buffer, x: f32, y: f32) -> Option<textbuf.Pos> {
+    if y < b.y || x < b.x || x > b.x + b.width { return .None }
+    let down = (y - b.text_y) / BOX_LINE
+    let i = b.first + (if down > 0.0 { down.to_u64() } else { 0 })
+    if i >= b.rows.len() { i = b.rows.len() - 1 }
+    .Some(b.near(buf, b.rows[i], x - b.text_x))
+}
+
+/// Where the caret goes from a row to the one above it and the one below.
+pub fn Box.beside(b: Box, buf: textbuf.Buffer) -> (textbuf.Pos, textbuf.Pos) {
+    let head = buf.main().head
+    let i = row_of(b.rows, head)
+    let x = b.across(buf, b.rows[i], head.col)
+    let up = if i > 0 { b.near(buf, b.rows[i - 1], x) } else { textbuf.Pos { line: 0, col: 0 } }
+    let down = if i + 1 < b.rows.len() { b.near(buf, b.rows[i + 1], x) } else { buf.end_pos() }
+    (up, down)
+}
+
+/// Paint the box in a node of its own, whose top is `b.y` in the tab.
+pub fn paint_box<M>(b: Box, buf: textbuf.Buffer, hint: str, p: look.Palette, mut v: ui.View<M>) {
+    let base = p.code_bg
+    let y0 = 0.0 - b.y
+    let tall = b.height - 14.0
+    look.round(mut v, b.x, 0.0, b.width, tall, p.faint, 10.0)
+    look.round(mut v, b.x + 1.0, 1.0, b.width - 2.0, tall - 2.0, p.raised, 9.0)
+    let font = box_face().font(BOX_LINE)
+    let c = buf.main()
+    let last = if b.first + BOX_ROWS < b.rows.len() { b.first + BOX_ROWS } else { b.rows.len() }
+    for i in b.first..last {
+        let r = b.rows[i]
+        let y = b.text_y + y0 + (i - b.first).to_f32() * BOX_LINE
+        if !c.is_empty() && c.start().line <= r.line && c.end().line >= r.line {
+            let from = if c.start().line < r.line || c.start().col < r.from { r.from } else { c.start().col }
+            let to = if c.end().line > r.line || c.end().col > r.to { r.to } else { c.end().col }
+            if to > from || (c.end().line > r.line && from <= r.to) {
+                let x = b.across(buf, r, from)
+                let more = if c.end().line > r.line && r.to == buf.lines[r.line].len() { 5.0 } else { 0.0 }
+                look.fill(mut v, b.text_x + x, y, b.across(buf, r, to) - x + more, BOX_LINE, p.select)
+            }
+        }
+        look.put(mut v, buf.lines[r.line][r.from..r.to], b.text_x, y, r.wide + 10.0, BOX_LINE, p.text, font)
+    }
+    if buf.lines.len() == 1 && buf.lines[0].is_empty() { look.put(mut v, hint, b.text_x, b.text_y + y0, b.width - BOX_PAD * 2.0, BOX_LINE, p.faint, font) }
+    let i = row_of(b.rows, c.head)
+    look.fill(mut v, b.text_x + b.across(buf, b.rows[i], c.head.col) - 0.5, b.text_y + y0 + (i - b.first).to_f32() * BOX_LINE + 2.0, 1.5, BOX_LINE - 4.0, p.accent)
+    if b.hits.is_empty() { return }
+    let pen = Pen { p: p.clone(), back: p.raised, quiet: false, height: b.height }
+    paint_buttons(b.buttons, b.hits[0].x, b.hits[0].y + y0, b.width, b.w, mut pen, mut v)
+    let _ = base
+}
+
+/// The top of the box in its tab.
+pub fn Box.top(b: Box) -> f32 { b.y }
+
+/// The button under a point, if there is one.
+pub fn Box.button_at(b: Box, x: f32, y: f32) -> Option<Press> { hit_at(b.hits, x, y) }

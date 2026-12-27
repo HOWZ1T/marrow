@@ -32,8 +32,13 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Git**: changes, diffs, staging, commits, pull and push, with bars beside changed lines.
 - **Markdown.** Three buttons at the top right of a Markdown file switch between editing, editing beside a
   preview that follows as you type, and the preview alone. `Ctrl+Shift+V` shows and hides the preview. Links, tables, task lists and highlighted code work. Pictures show as links for now.
-- **Review an agent's changes.** Say what should change in the **Review** panel, and Marrow makes a copy of the project
-  for an agent to work in. Your files don't change. Start any agent in the copy: **Terminal there** opens one in the right folder.
+- **Agents.** `Ctrl+Shift+A` or **New agent** in the **Agents** panel: write the task, pick Claude Code, Codex or another
+  agent, and the projects it may work in. It works in a copy, in a tab beside your code where you see what it does, reply,
+  answer its questions and stop it. The **Agents** panel shows every agent and its subagents in all open projects, what each is
+  doing and for how long. Press one to read along. The number on a project counts what waits for you there. Setting it
+  up, and adding agents of your own, is in [docs/agents.md](docs/agents.md).
+- **Review an agent's changes.** Your files don't change until you accept. To work with an agent Marrow doesn't run, say what
+  should change in the **Review** panel, and **Terminal there** opens a terminal in the copy it makes.
   **Review** shows what the agent did, by definition, side by side or inline, and who uses what it changed. Mark what
   you've seen, and next time look at only what's new. **Open the copy** opens it as a project of its own, without running its
   tests or Git, since the agent may have changed those.
@@ -47,8 +52,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
   The **Tests** panel can run one again, or only those that failed.
 - **Several projects at once.** Opening a project adds it to the ones that are open. The strip on the left shows
   each with a dot for how its checks stand and a number for how much waits for you there. **+** adds another. Press one, or
-  `Alt+1` to `Alt+9`, to go to it. The others keep their files, terminals, checks and plugins going. The **Agents** panel
-  lists the work of agents in every open project, and a press takes you to it. `Ctrl+Shift+W` closes a project.
+  `Alt+1` to `Alt+9`, to go to it. The others keep their files, terminals, checks, agents and plugins going.
+  `Ctrl+Shift+W` closes a project.
   `marrow A B` opens several folders together.
 - **Test coverage.** `Shift+F5` runs the tests and shows how much of each file and folder they run, in the **Coverage**
   panel. `F5` measures too, after its own test run. Open a file there to see the code no test runs, or press `Shift+F8` to go from one piece to the
@@ -82,6 +87,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 | Ctrl+Shift+T | Run the test at the cursor |
 | Alt+1 to Alt+9 | Go to an open project |
 | Ctrl+Shift+W | Close this project |
+| Ctrl+Shift+A, Ctrl+Alt+A | Start an agent, go to one that needs you |
+| Enter, Shift+Enter | Send what you typed to an agent, start a new line |
 | Shift+F5 | Run the tests and measure coverage |
 | Shift+F8 | Go to the next code no test runs |
 | Ctrl+Shift+K, Ctrl+Shift+D | Commit, show changes to this file |
@@ -112,6 +119,7 @@ committed.
 | `libs/` | Libraries that don't need Marrow, also in [Blood Bank](https://github.com/HOWZ1T/bloodbank). `marrow_plugin` is what plugins are written with |
 | `plugins/markdown/` | The Markdown preview. Built in and run the same way as Git |
 | `plugins/coverage/` | Test coverage: a marked copy of the project, a stand-in for the C compiler, and the panel |
+| `plugins/agents/` | Agents: their conversations, their subagents, and the form that starts one. `libs/acp` speaks their protocol |
 | `plugins/review/` | Proposals: copies for agents to work in, and what changed in them |
 | `plugins/git/` | The Git plugin. It's built into the program, and runs as a process of its own |
 | `examples/todos/` | A sample plugin to copy |

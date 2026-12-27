@@ -1,0 +1,89 @@
+/// The lines to send an agent. Each is a whole JSON object without the line break at its end.
+namespace acp
+
+priv fn q(text: str) -> str { std.json.encode(text) }
+
+priv fn list(all: Vec<str>) -> str {
+    let out: str = "["
+    for i in 0..all.len() {
+        if i > 0 { out.push(",") }
+        out.push(q(all[i]))
+    }
+    out.push("]")
+    out
+}
+
+priv fn request(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${q(method)},\"params\":$params}" }
+
+/// Who's calling, for `hello`.
+pub struct Client { pub name: str, pub title: str, pub version: str }
+
+/// The first message. It says that this client follows subagents and can show a form.
+pub fn hello(id: u64, c: Client) -> str {
+    request(id, "initialize", "{\"protocolVersion\":$VERSION,\"clientCapabilities\":{\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false,\"subagents\":{},\"elicitation\":{\"form\":{}}},\"clientInfo\":{\"name\":${q(c.name)},\"title\":${q(c.title)},\"version\":${q(c.version)}}}")
+}
+
+/// Sign in one of the ways the agent named.
+pub fn sign_in(id: u64, way: str) -> str { request(id, "authenticate", "{\"methodId\":${q(way)}}") }
+
+/// Start a session in a folder, with leave to work in some `more`. All paths are full ones.
+pub fn begin(id: u64, folder: str, more: Vec<str>) -> str { request(id, "session/new", "{\"cwd\":${q(folder)},\"additionalDirectories\":${list(more)},\"mcpServers\":[]}") }
+
+/// Take up a session from before. `resume` is for agents that can do it without playing everything back.
+pub fn again(id: u64, resume: bool, session: str, folder: str, more: Vec<str>) -> str {
+    request(id, if resume { "session/resume" } else { "session/load" }, "{\"sessionId\":${q(session)},\"cwd\":${q(folder)},\"additionalDirectories\":${list(more)},\"mcpServers\":[]}")
+}
+
+/// Say something. Its answer comes when the agent's turn is over.
+pub fn say(id: u64, session: str, parts: Vec<str>) -> str {
+    let all: str = ""
+    for p in parts {
+        if !all.is_empty() { all.push(",") }
+        all.push("{\"type\":\"text\",\"text\":${q(p)}}")
+    }
+    request(id, "session/prompt", "{\"sessionId\":${q(session)},\"prompt\":[$all]}")
+}
+
+/// Stop what a session is doing. It stays open.
+pub fn stop(session: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":${q(session)}}}" }
+
+/// Change a setting to one of its choices.
+pub fn set(id: u64, session: str, s: Setting, to: str) -> str {
+    if s.id.is_empty() { return request(id, "session/set_mode", "{\"sessionId\":${q(session)},\"modeId\":${q(to)}}") }
+    let value: str = if s.flag { "\"type\":\"boolean\",\"value\":$to" } else { "\"value\":${q(to)}" }
+    request(id, "session/set_config_option", "{\"sessionId\":${q(session)},\"configId\":${q(s.id)},$value}")
+}
+
+// ---- answers ----
+
+priv fn answer(id: str, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}" }
+
+/// Pick one of a permission's options.
+pub fn allow(id: str, option: str) -> str { answer(id, "{\"outcome\":{\"outcome\":\"selected\",\"optionId\":${q(option)}}}") }
+
+/// The turn was stopped before anyone chose.
+pub fn dismiss(id: str) -> str { answer(id, "{\"outcome\":{\"outcome\":\"cancelled\"}}") }
+
+/// Answer a form. For several choices, `picks` has the same name more than once.
+pub fn fill(id: str, fields: Vec<Ask>, picks: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for f in fields {
+        let got: Vec<str> = []
+        for p in picks { if p.0 == f.name { got.push(p.1.clone()) } }
+        if got.is_empty() { continue }
+        if !out.is_empty() { out.push(",") }
+        let value: str = match f.kind {
+            .Many => list(got)
+            .Yes => got[0].clone()
+            .Number => if (try std.num.parse_f64(got[0])).is_ok() { got[0].clone() } else { "0" }
+            _ => q(got[0])
+        }
+        out.push("${q(f.name)}:$value")
+    }
+    answer(id, "{\"action\":\"accept\",\"content\":{$out}}")
+}
+
+pub fn decline(id: str) -> str { answer(id, "{\"action\":\"decline\"}") }
+
+/// Turn away a request this client doesn't know.
+pub fn cannot(id: str, method: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":${q("Method not found: $method")}}}" }

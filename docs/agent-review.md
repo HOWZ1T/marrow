@@ -22,7 +22,7 @@ accept it, and your notes are how you talk back.
 - It starts from your files as they are on disk, including work you haven't committed.
 - It has its own Git history, so an agent's Git commands can't touch yours.
 - Files that Git ignores stay out, since they often hold secrets. Marrow lists what it left out.
-- Any agent can work in it, even one started by hand in a terminal. Review doesn't depend on the agent panel.
+- Any agent can work in it, even one started by hand in a terminal. Review doesn't depend on the [agent panel](agents.md).
 - You can open the copy to run and try it.
 - Rejecting everything, or accepting the last piece, offers to delete the copy. It never goes without asking.
 

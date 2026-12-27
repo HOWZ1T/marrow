@@ -70,14 +70,14 @@ test "work on another project goes to that one, and the front stays" {
         a.desk.plugins = [Plugin { name: "x", live: true }]
         let asks: Vec<Ask> = []
         a.take(0, marrow_plugin.Act { verb: "note", text: "for the ledger" }, mut asks)
-        a.take(0, marrow_plugin.Act { verb: "work", id: "w", badge: "2", rows: [marrow_plugin.Row { text: "Refuse totals", detail: "3 changes to review", dot: "warn", run: "go.file", arg: "/u/ledger/main.blood" }] }, mut asks)
+        a.take(0, marrow_plugin.Act { verb: "work", id: "w", rows: [marrow_plugin.Row { text: "Refuse totals", detail: "3 changes to review", dot: "warn", run: "go.file", arg: "/u/ledger/main.blood" }] }, mut asks)
         let _ = a.enter(back)
         a.rebuild()
         assert a.in_front() && a.desk.project.name == "shop-tools"
         assert a.desk.note == ""
-        assert a.tiles()[0].waiting == 2 && a.tiles()[1].waiting == 0
+        assert a.tiles()[0].waiting == 1 && a.tiles()[1].waiting == 0
         let (rows, waiting) = a.all_work()
-        assert waiting == 2
+        assert waiting == 1
         assert rows.map { r => r.text.clone() } == ["ledger", "Refuse totals"]
         // Pressing it goes to its project first.
         go(mut a, "work.open", rows[1].arg)

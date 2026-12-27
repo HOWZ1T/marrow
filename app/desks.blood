@@ -26,6 +26,9 @@ pub struct Desk {
     work: Vec<Work> = []
     /// Lines waiting to go to plugins, with who gets them.
     outbox: Vec<(u64, str)> = []
+    /// What plugins want done with programs they work with, and how many of those run.
+    orders: Vec<Order> = []
+    helpers: u64 = 0
 
     /// The programs here, each with its file, and the one that was chosen to run.
     programs: Vec<(str, str)> = []
@@ -43,8 +46,8 @@ pub struct Desk {
     armed: str = ""
 }
 
-/// What a plugin says is going on, such as an agent's proposal, and how much of it waits for the user.
-pub struct Work { owner: u64, id: str, rows: Vec<marrow_plugin.Row>, waiting: u64 }
+/// What a plugin says is going on, such as agents at work.
+pub struct Work { owner: u64, id: str, rows: Vec<marrow_plugin.Row> }
 
 pub fn Desk.open(id: u64, root: str, name: str) -> Desk needs { std.sys.Fs } {
     Desk { id, project: project.Project { root: root.clone(), name: name.clone(), tree: if root.is_empty() { [] } else { open_tree(root) } }, panels: panels.Panels { list: own_panels() } }
@@ -140,6 +143,7 @@ fn App.ask_close(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     let running: u64 = 0
     for t in a.desk.terms.list { if !t.ended { running += 1 } }
     if running > 0 { why = if running == 1 { "A terminal is still running here. Close the project again to end it." } else { "$running terminals are still running here. Close the project again to end them." } }
+    if a.desk.at_work() > 0 { why = "${agents_here(a.desk.at_work())} still working here. Close the project again to stop ${if a.desk.at_work() == 1 { "it" } else { "them" }}." }
     for d in a.desk.editor.docs { if d.buf.is_dirty() { why = "${d.name} has unsaved changes. Close the project again to discard them." } }
     if !why.is_empty() && a.desk.armed != "shut" {
         a.desk.armed = "shut"
@@ -168,7 +172,7 @@ fn App.desk_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool need
         a.ask_close(mut asks)
         return true
     }
-    if run == "work.open" {
+    if run == "work.open" || run == "work.press" {
         a.open_work(arg, mut asks)
         return true
     }
@@ -206,7 +210,7 @@ pub struct Tile {
 fn tile_of(d: Desk, front: u64, copy: bool) -> Tile {
     let (_, tone) = d.project.health(copy)
     let n: u64 = 0
-    for w in d.work { n += w.waiting }
+    for r in work_of(d) { if r.indent == 0 && (r.dot == "warn" || r.dot == "bad") { n += 1 } }
     Tile { id: d.id, name: d.project.name.clone(), front: d.id == front, tone: tone.clone(), waiting: n }
 }
 
@@ -238,20 +242,48 @@ pub fn letters(name: str) -> str {
     std.text.upper(if out.len() == 2 { out } else if short.is_empty() { "?" } else { short })
 }
 
-fn work_rows(d: Desk, front: u64, mut out: Vec<marrow_plugin.Row>) {
-    let any = false
-    for w in d.work { if !w.rows.is_empty() { any = true } }
-    if !any { return }
-    out.push(marrow_plugin.Row { id: "p${d.id}", text: d.project.name.clone(), detail: if d.id == front { "" } else { "in another project" }, heading: true })
+/// What's going on in a project. Rows that two plugins have under one `id` are one piece of work: the first says what it
+/// is, and the other adds what waits there, once the first is done.
+fn work_of(d: Desk) -> Vec<marrow_plugin.Row> {
+    let out: Vec<marrow_plugin.Row> = []
     for k in 0..d.work.len() {
+        let before = out.len()
         for i in 0..d.work[k].rows.len() {
             let r = d.work[k].rows[i].clone()
             r.run = "work.open"
             r.arg = "${d.id}:$k:$i"
-            r.buttons = []
-            out.push(move r)
+            for b in 0..r.buttons.len() {
+                r.buttons[b].arg = "${d.id}:$k:$i:$b"
+                r.buttons[b].run = "work.press"
+            }
+            let same: Option<u64> = .None
+            if r.indent == 0 && !r.id.is_empty() { for j in 0..before { if out[j].indent == 0 && out[j].id == r.id { same = .Some(j) } } }
+            if same is .Some(j) {
+                if r.dot != "warn" || out[j].dot == "call" { continue }
+                out[j].detail = if out[j].dot == "warn" && !out[j].detail.is_empty() { "${out[j].detail}, ${r.detail}" } else { r.detail.clone() }
+                out[j].dot = "warn"
+                for b in r.buttons { out[j].buttons.push(b.clone()) }
+            } else { out.push(move r) }
         }
     }
+    out
+}
+
+/// How many agents that run in Marrow are at work here. They stop with the project.
+fn Desk.at_work(d: Desk) -> u64 {
+    if d.helpers == 0 { return 0 }
+    let n: u64 = 0
+    for r in work_of(d) { if r.indent == 0 && r.dot == "call" { n += 1 } }
+    n
+}
+
+fn agents_here(n: u64) -> str { if n == 1 { "An agent is" } else { "$n agents are" } }
+
+fn work_rows(d: Desk, front: u64, mut out: Vec<marrow_plugin.Row>) {
+    let rows = work_of(d)
+    if rows.is_empty() { return }
+    out.push(marrow_plugin.Row { id: "p${d.id}", text: d.project.name.clone(), detail: if d.id == front { "" } else { "in another project" }, heading: true })
+    for r in rows { out.push(r.clone()) }
 }
 
 /// The work going on in every project, and how much of it waits.
@@ -266,14 +298,18 @@ fn App.all_work(a: App) -> (Vec<marrow_plugin.Row>, u64) {
     (move out, n)
 }
 
-/// Go to a piece of work, in the project it's in.
+/// Go to a piece of work, in the project it's in, or press one of its buttons.
 fn App.open_work(mut a: App, arg: str, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     let parts = arg.split(":")
-    if parts.len() != 3 { return }
+    if parts.len() < 3 { return }
     a.bring(words.number(parts[0]) ?? return)
     let k = words.number(parts[1]) ?? return
     let i = words.number(parts[2]) ?? return
     if k >= a.desk.work.len() || i >= a.desk.work[k].rows.len() { return }
     let (run, what, owner) = (a.desk.work[k].rows[i].run.clone(), a.desk.work[k].rows[i].arg.clone(), a.desk.work[k].owner)
+    if parts.len() > 3 && words.number(parts[3]) is .Some(b) && b < a.desk.work[k].rows[i].buttons.len() {
+        run = a.desk.work[k].rows[i].buttons[b].run.clone()
+        what = a.desk.work[k].rows[i].buttons[b].arg.clone()
+    }
     if !run.is_empty() { a.act(run, what, .Some(owner), mut asks, Extent {}) }
 }

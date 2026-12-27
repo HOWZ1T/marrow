@@ -22,6 +22,8 @@ pub struct Proposal {
     pub copy: str = ""
     /// What isn't in the copy: files Git ignores, links, and nested repositories.
     pub left: Vec<str> = []
+    /// The proposal this one goes with, when one agent works in several projects.
+    @std.Json(omit_empty: true) pub part_of: str = ""
 }
 
 /// Folders that hold what tools make, never work.
@@ -169,6 +171,13 @@ pub fn create(home: str, root: str, title: str) -> Proposal needs { std.sys.Fs, 
     }
 }
 
+/// Say that a proposal goes with another.
+pub fn go_with(home: str, p: Proposal, main: str) needs { std.sys.Fs } {
+    let q = p.clone()
+    q.part_of = main.clone()
+    let _ = try std.sys.write_text("$home/${p.id}/proposal.json", std.json.encode(q))
+}
+
 fn number_of(name: str) -> u64 {
     let cut = name.find("-") ?? return 0
     std.num.parse_u64(name[0..cut]) ?? 0
@@ -178,7 +187,7 @@ fn number_of(name: str) -> u64 {
 pub fn all(home: str, root: str) -> Vec<Proposal> needs { std.sys.Fs } {
     let out: Vec<Proposal> = []
     for e in std.sys.Fs.list(home) ?? [] {
-        if !(e.kind is .Dir) || e.name.ends_with(".part") { continue }
+        if !(e.kind is .Dir) || e.name.ends_with(".part") || e.name.ends_with(".gone") { continue }
         let text = std.sys.Fs.read_text("$home/${e.name}/proposal.json") ?? continue
         if (try std.json.decode<Proposal>(text)).ok() is .Some(p) && p.root == root && p.id == e.name { out.push(p.clone()) }
     }
@@ -189,7 +198,9 @@ pub fn all(home: str, root: str) -> Vec<Proposal> needs { std.sys.Fs } {
 /// Delete a proposal and everything in it. Links are removed, never followed.
 pub fn forget(home: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if id.is_empty() || id.contains("/") || id.contains("\\") || id.starts_with(".") { return }
-    std.sys.Fs.remove_tree("$home/$id")?
+    // Out of the way in one step first, so that one in use stays whole.
+    std.sys.Fs.rename("$home/$id", "$home/$id.gone")?
+    std.sys.Fs.remove_tree("$home/$id.gone")?
 }
 
 // ---- what changed ----

@@ -25,6 +25,8 @@ pub enum Msg {
     Find(commands.FinderMsg)
     /// Run a command by name. `owner` is the plugin whose panel it came from.
     Act { run: str, arg: str, confirm: str, owner: Option<u64> }
+    /// A press on something in a page that unfolds. The page stays where it is.
+    Fold { run: str, arg: str, owner: Option<u64>, top: f32 }
     Run(Cmd)
     /// The window came to the front.
     Focus
@@ -184,7 +186,8 @@ pub fn App.rebuild(mut a: App) {
                     a.desk.panels.list[k].rows = move rows
                     a.desk.panels.list[k].badge = count_of(waiting)
                     a.desk.panels.list[k].tone = if waiting > 0 { "accent" } else { "" }
-                    a.desk.panels.list[k].empty = "Work that agents do shows up here, from every open project. Start some in Review."
+                    a.desk.panels.list[k].empty = "No agents yet. Press New agent to give one a task. It works in a copy, and you decide what to keep."
+                    a.desk.panels.list[k].buttons = if a.is_copy() { [] } else { [marrow_plugin.Button { label: "New agent", run: "agents.new" }] }
                 }
                 "plugins" => {
                     a.desk.panels.list[k].rows = plugin_rows(a.desk.plugins)
@@ -273,7 +276,7 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
         if a.desk.terms.key(key, mods) is .Some(w) { a.grant(w, mut asks) }
         return
     }
-    a.desk.editor.key(key, mods, ext.edit)
+    if a.desk.editor.key(key, mods, ext.edit) is .Some(.Act { run, arg, confirm: _, owner }) { a.act(run, arg, owner, mut asks, ext) }
 }
 
 /// Scroll whatever a shift is about: the front tab when it has no name, the terminal, or a panel.
@@ -308,6 +311,10 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             close_tab(mut a, i)
         }
         .Act { run, arg, confirm, owner } => press_act(mut a, run, arg, confirm, owner, mut asks)
+        .Fold { run, arg, owner, top } => {
+            a.desk.editor.hold(top)
+            press_act(mut a, run, arg, "", owner, mut asks)
+        }
         .Run(cmd) => do_cmd(mut a, cmd, mut asks, Extent {})
         .Refocus => a.lost = false
         .Focus => {

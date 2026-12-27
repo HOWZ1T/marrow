@@ -1,0 +1,472 @@
+/// The plugin itself: the agents of one project, their programs, and what you press.
+namespace marrow.agents
+
+pub struct State {
+    /// The folder proposals are in, which the review plugin shares, this plugin's own, and the one with the settings.
+    store: str = ""
+    home: str = ""
+    config: str = ""
+    root: str = ""
+    list: Vec<Agent> = []
+    form: Form = Form {}
+    /// What's folded out, by the tab it's in.
+    looks: Map<str, Look> = Map.new()
+    /// The tabs that were opened: the agent, and which of its conversations.
+    tabs: Vec<(str, str)> = []
+    now: i64 = 0
+    /// The same in milliseconds, and when tabs were last sent.
+    ms: i64 = 0
+    drawn: i64 = 0
+    /// Something new isn't shown yet.
+    stale: bool = false
+    ticks: u64 = 0
+    told: str = ""
+    /// Agents at rest whose subagents are folded out in the list.
+    unfolded: Set<str> = Set.new()
+}
+
+pub fn serve() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let port = marrow_plugin.Port.new()
+    let s = State {}
+    while port.next() is .Some(e) {
+        s.ms = std.time.wall_ns() / 1_000_000
+        s.now = s.ms / 1000
+        if e.on == "run" && e.run == "agents.start" { marrow_plugin.send(note("Copying the project...")) }
+        for a in s.hear(e) { marrow_plugin.send(a) }
+    }
+}
+
+fn note(text: str) -> marrow_plugin.Act { marrow_plugin.Act { verb: "note", text: text.clone() } }
+
+/// How long to gather words before showing them, in milliseconds.
+const BEAT: i64 = 120
+
+/// An agent with nothing to do this long, in seconds, lets go of its program. A reply starts it again.
+const REST: i64 = 600
+
+pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    match e.on {
+        "start" => {
+            s.home = e.home.replace("\\", "/")
+            s.config = folder_of(s.home)
+            s.store = "${s.config}/review"
+            s.root = e.root.clone()
+            s.list = load(s.store, s.root).map { r => Agent.from(r) }
+            let out = commands()
+            out.push(marrow_plugin.Act { verb: "tick" })
+            s.show_work(mut out)
+            out
+        }
+        "said" => {
+            let i = s.find(e.id) ?? return []
+            let soon = false
+            for line in e.text.split("\n") { if !line.is_empty() && s.list[i].hear(line, s.now) { soon = true } }
+            let out = s.post(i)
+            s.stale = true
+            if soon || s.ms - s.drawn >= BEAT { s.redraw(e.id, mut out) }
+            if soon { s.show_work(mut out) }
+            if s.list[i].dirty && (s.list[i].phase is .Idle | .Off || !s.list[i].waits.is_empty()) { s.keep(i) }
+            out
+        }
+        "ended" => {
+            let i = s.find(e.id) ?? return []
+            s.list[i].gone(e.text, s.now)
+            s.keep(i)
+            let out: Vec<marrow_plugin.Act> = []
+            s.redraw(e.id, mut out)
+            s.show_work(mut out)
+            out
+        }
+        "tick" => s.tick()
+        "run" => s.obey(e)
+        _ => []
+    }
+}
+
+fn folder_of(path: str) -> str {
+    let cut = path.rfind("/") ?? return ""
+    path[0..cut].clone()
+}
+
+fn commands() -> Vec<marrow_plugin.Act> {
+    [
+        marrow_plugin.Act { verb: "command", id: "agents.new", title: "New agent", keys: "Ctrl+Shift+A", menu: "Agents" }
+        marrow_plugin.Act { verb: "command", id: "agents.list", title: "Show the agents", menu: "Agents" }
+        marrow_plugin.Act { verb: "command", id: "agents.next", title: "Go to an agent that needs you", keys: "Ctrl+Alt+A", menu: "Agents" }
+        // For the review plugin, before it deletes a copy.
+        marrow_plugin.Act { verb: "command", id: "agents.release" }
+    ]
+}
+
+fn State.find(s: State, id: str) -> Option<u64> {
+    for i in 0..s.list.len() { if s.list[i].rec.id == id { return .Some(i) } }
+    .None
+}
+
+/// Send what an agent has to be told.
+fn State.post(mut s: State, i: u64) -> Vec<marrow_plugin.Act> {
+    let id = s.list[i].rec.id.clone()
+    std.mem.take(mut s.list[i].out).map { l => marrow_plugin.Act { verb: "send", id: id.clone(), text: l.clone() } }
+}
+
+fn State.keep(mut s: State, i: u64) needs { std.sys.Fs } {
+    s.list[i].dirty = false
+    s.list[i].rec.unsent = s.list[i].queue.clone()
+    s.list[i].rec.trouble = s.list[i].trouble.clone()
+    s.list[i].rec.locked = s.list[i].locked
+    s.list[i].rec.save(s.store)
+}
+
+fn State.tick(mut s: State) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
+    s.ticks += 1
+    let out: Vec<marrow_plugin.Act> = []
+    let i: u64 = 0
+    while i < s.list.len() {
+        let id = s.list[i].rec.id.clone()
+        if !(std.sys.Fs.exists("${s.store}/$id/proposal.json") ?? true) {
+            // Its proposal was deleted, and it goes too.
+            out.push(marrow_plugin.Act { verb: "stop", id: id.clone() })
+            for t in s.tabs { if t.0 == id { out.push(marrow_plugin.Act { verb: "close", id: tab_of(t.0, t.1) }) } }
+            s.tabs.retain { t => t.0 != id }
+            let _ = try s.list.remove(i)
+            continue
+        }
+        if s.list[i].phase is .Idle && s.now - s.list[i].rested > REST {
+            s.list[i].phase = .Off
+            out.push(marrow_plugin.Act { verb: "stop", id: id.clone() })
+        }
+        if s.list[i].dirty && s.ticks % 5 == 0 { s.keep(i) }
+        // The time it's been at it goes on.
+        if s.stale || s.list[i].phase is .Working | .Starting { s.redraw(id, mut out) }
+        i += 1
+    }
+    s.stale = false
+    s.show_work(mut out)
+    out
+}
+
+// ---- tabs ----
+
+fn tab_of(id: str, talk: str) -> str { if talk.is_empty() { "agent-$id" } else { "agent-$id/$talk" } }
+
+/// Send an agent's tabs again. Ones that were closed stay closed.
+fn State.redraw(mut s: State, id: str, mut out: Vec<marrow_plugin.Act>) {
+    s.drawn = s.ms
+    for t in s.tabs { if t.0 == id && s.tab(t.0, t.1, "refresh") is .Some(a) { out.push(a) } }
+}
+
+fn State.tab(s: State, id: str, talk: str, verb: str) -> Option<marrow_plugin.Act> {
+    let i = s.find(id) ?? return .None
+    let a: view Agent = s.list[i]
+    let k = if talk.is_empty() { 0 } else { a.rec.find(talk) ?? return .None }
+    let name = tab_of(id, talk)
+    let look = if s.looks.get_view(name) is .Some(l) { l.to_owned() } else { Look { open: Set.new() } }
+    .Some(marrow_plugin.Act {
+        verb: verb.clone(), id: name, title: if k == 0 { a.rec.title.clone() } else { a.rec.talks[k].name.clone() }
+        blocks: page_of(a, k, look, s.now), field: if k == 0 { .Some(field_of(a)) } else { .None }, at: "@end"
+    })
+}
+
+fn State.open(mut s: State, id: str, talk: str, mut out: Vec<marrow_plugin.Act>) {
+    if !(s.tabs.any { t => t.0 == id && t.1 == talk }) { s.tabs.push((id.clone(), talk.clone())) }
+    if s.tab(id, talk, "show") is .Some(a) { out.push(a) }
+}
+
+/// Fold something in or out, in the tab in front.
+fn State.fold(mut s: State, path: str, what: str) -> Vec<marrow_plugin.Act> {
+    let out: Vec<marrow_plugin.Act> = []
+    for t in s.tabs {
+        let name = tab_of(t.0, t.1)
+        if !path.ends_with(":$name") { continue }
+        let look = if s.looks.get_view(name) is .Some(l) { l.to_owned() } else { Look { open: Set.new() } }
+        if what.is_empty() { look.room += ROOM } else if look.open.contains(what) { let _ = look.open.remove(what) } else { let _ = look.open.insert(what.clone()) }
+        let _ = s.looks.insert(name, move look)
+        if s.tab(t.0, t.1, "refresh") is .Some(a) { out.push(a) }
+    }
+    out
+}
+
+fn State.show_form(s: State, verb: str) -> marrow_plugin.Act { marrow_plugin.Act { verb: verb.clone(), id: "agent-new", title: "New agent", blocks: form_page(s.form), field: .Some(form_field()) } }
+
+// ---- what you press ----
+
+/// An agent, and which of its conversations. The agent's own has no name.
+fn halves(text: str) -> (str, str) {
+    let k = text.find("/") ?? return (text.clone(), "")
+    (text[0..k].clone(), text[(k + 1)..text.len()].clone())
+}
+
+fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let out: Vec<marrow_plugin.Act> = []
+    if e.run.starts_with("agents.say/") {
+        let i = s.find(e.run[11..e.run.len()]) ?? return []
+        s.reply(i, e.arg, mut out)
+        return out
+    }
+    // Most name an agent first, then what it's about.
+    let parts = e.arg.split("\n")
+    let id = parts[0].clone()
+    let what = if parts.len() > 1 { parts[1].clone() } else { "" }
+    match e.run {
+        "agents.new" => {
+            s.fill_form(e.projects)
+            out.push(s.show_form("show"))
+        }
+        "agents.kind" => {
+            s.form.kind = e.arg.clone()
+            s.form.why = ""
+            out.push(s.show_form("refresh"))
+        }
+        "agents.project" => {
+            for i in 0..s.form.projects.len() { if s.form.projects[i].0 == e.arg { s.form.projects[i].1 = !s.form.projects[i].1 } }
+            s.form.why = ""
+            out.push(s.show_form("refresh"))
+        }
+        "agents.look" => {
+            s.form.kinds = kinds(s.config)
+            out.push(s.show_form("refresh"))
+        }
+        "agents.install" => if s.form.chosen() is .Some(k) && !s.form.kinds[k].install.is_empty() { out.push(marrow_plugin.Act { verb: "run", run: "terminal.run", arg: s.form.kinds[k].install.clone() }) }
+        "agents.start" => s.start(e.arg.trim(), mut out)
+        "agents.list" => out.push(marrow_plugin.Act { verb: "run", run: "panel.reveal", arg: "agents" })
+        "agents.next" => {
+            for a in s.list {
+                if a.waits.is_empty() { continue }
+                let id = a.rec.id.clone()
+                s.open(id, "", mut out)
+                return out
+            }
+            out.push(note("No agent is waiting for you in this project"))
+        }
+        "agents.open" => {
+            let (whose, talk) = halves(e.arg)
+            s.open(whose, talk, mut out)
+        }
+        "agents.release" => {
+            let i = s.find(e.arg) ?? return []
+            s.list[i].gone("", s.now)
+            out.push(marrow_plugin.Act { verb: "stop", id: e.arg.clone() })
+            s.after(i, mut out)
+        }
+        "agents.kids" => {
+            if s.unfolded.contains(e.arg) { let _ = s.unfolded.remove(e.arg) } else { let _ = s.unfolded.insert(e.arg.clone()) }
+            s.show_work(mut out)
+        }
+        "agents.review" => out.push(marrow_plugin.Act { verb: "run", run: "review.go", arg: e.arg.clone() })
+        "agents.fold" => return s.fold(e.path, e.arg)
+        "agents.more" => return s.fold(e.path, "")
+        "agents.stop" => {
+            let (whose, talk) = halves(e.arg)
+            let i = s.find(whose) ?? return []
+            let session = if talk.is_empty() { s.list[i].rec.talks[0].id.clone() } else { talk }
+            if s.list[i].stop(session) {
+                s.list[i].gone("", s.now)
+                out.push(marrow_plugin.Act { verb: "stop", id: whose.clone() })
+                s.keep(i)
+            }
+            s.after(i, mut out)
+        }
+        "agents.permit" | "agents.pick" | "agents.answer" | "agents.skip" => {
+            let i = s.find(id) ?? return []
+            match e.run {
+                "agents.permit" if parts.len() > 2 => s.list[i].permit(what, parts[2])
+                "agents.pick" if parts.len() > 3 => s.list[i].pick(what, parts[2], parts[3])
+                "agents.answer" => s.list[i].reply_form(what)
+                _ => s.list[i].skip(what)
+            }
+            s.after(i, mut out)
+        }
+        "agents.set" => {
+            let i = s.find(id) ?? return []
+            if parts.len() < 3 { return [] }
+            for k in 0..s.list[i].settings.len() {
+                if s.list[i].settings[k].id != what { continue }
+                let one = s.list[i].settings[k].clone()
+                let n = s.list[i].number(.Set)
+                let line = acp.set(n, s.list[i].rec.talks[0].id, one, parts[2])
+                s.list[i].out.push(line)
+                s.list[i].settings[k].now = parts[2].clone()
+            }
+            s.after(i, mut out)
+        }
+        "agents.sign-in" => {
+            let i = s.find(id) ?? return []
+            if !what.is_empty() && !(s.list[i].phase is .Working) {
+                let n = s.list[i].number(.SignIn)
+                s.list[i].out.push(acp.sign_in(n, what))
+                s.list[i].trouble = "Finish signing in in your browser."
+                s.after(i, mut out)
+                return out
+            }
+            for k in kinds(s.config) { if k.name == s.list[i].rec.kind && !k.sign_in.is_empty() { out.push(marrow_plugin.Act { verb: "run", run: "terminal.run", arg: k.sign_in.clone() }) } }
+            if out.is_empty() { out.push(note("Sign in the way ${s.list[i].name()} usually asks you to, then press Try again")) }
+        }
+        "agents.again" => {
+            let i = s.find(id) ?? return []
+            if s.list[i].queue.is_empty() { s.list[i].queue.push("Go on") }
+            s.launch(i, mut out)
+            s.after(i, mut out)
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Send what a press led to, and show it.
+fn State.after(mut s: State, i: u64, mut out: Vec<marrow_plugin.Act>) {
+    for a in s.post(i) { out.push(a.clone()) }
+    let id = s.list[i].rec.id.clone()
+    s.redraw(id, mut out)
+    s.show_work(mut out)
+}
+
+fn State.reply(mut s: State, i: u64, text: str, mut out: Vec<marrow_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
+    let id = s.list[i].rec.id.clone()
+    if s.list[i].wants_words() is .Some((w, f)) { s.list[i].pick(w, f, text.trim()) } else {
+        s.list[i].queue.push(text.trim())
+        if s.list[i].phase is .Off { s.launch(i, mut out) } else {
+            let now = s.now
+            s.list[i].speak(now)
+        }
+    }
+    out.push(marrow_plugin.Act { verb: "clear", id: tab_of(id, "") })
+    s.after(i, mut out)
+    // Your own words are at the end, so go there.
+    s.open(id, "", mut out)
+}
+
+/// Start an agent's program.
+fn State.launch(mut s: State, i: u64, mut out: Vec<marrow_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
+    for k in kinds(s.config) {
+        if k.name != s.list[i].rec.kind { continue }
+        if k.found.is_empty() { break }
+        let run = k.run.clone()
+        run[0] = k.found.clone()
+        out.push(marrow_plugin.Act { verb: "program", id: s.list[i].rec.id.clone(), args: move run, path: s.list[i].rec.copy.clone() })
+        let now = s.now
+        s.list[i].wake(now)
+        return
+    }
+    s.list[i].trouble = "${s.list[i].name()} isn't installed any more. New agent says how to get it."
+}
+
+fn State.fill_form(mut s: State, projects: Vec<str>) needs { std.sys.Fs, std.sys.Env } {
+    s.form.kinds = kinds(s.config)
+    s.form.why = ""
+    if s.form.chosen() is .None {
+        let last = std.sys.Fs.read_text("${s.home}/last") ?? ""
+        s.form.kind = s.form.kinds[0].name.clone()
+        // The last one used, or else the first that's installed.
+        for k in 0..s.form.kinds.len() { if !s.form.kinds[s.form.kinds.len() - 1 - k].found.is_empty() { s.form.kind = s.form.kinds[s.form.kinds.len() - 1 - k].name.clone() } }
+        for k in s.form.kinds { if k.name == last.trim() { s.form.kind = k.name.clone() } }
+    }
+    let list: Vec<(str, bool)> = [(s.root.clone(), true)]
+    for p in projects { if p != s.root { list.push((p.clone(), s.form.projects.any { o => o.0 == p && o.1 })) } }
+    s.form.projects = move list
+}
+
+/// Make the copies and set an agent to work.
+fn State.start(mut s: State, task: str, mut out: Vec<marrow_plugin.Act>) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    s.form.kinds = kinds(s.config)
+    let k = s.form.chosen() ?? 0
+    let roots: Vec<str> = []
+    for p in s.form.projects { if p.1 { roots.push(p.0.clone()) } }
+    s.form.why = if s.form.kinds[k].found.is_empty() { "${s.form.kinds[k].name} isn't installed yet" } else if roots.is_empty() { "Pick at least one project" } else { "" }
+    let made: Vec<marrow.review.Proposal> = []
+    let title = title_of(task)
+    if s.form.why.is_empty() {
+        for r in roots {
+            match try marrow.review.create(s.store, r, title) {
+                .Ok(p) => made.push(p.clone())
+                .Err(why) => {
+                    s.form.why = "Can't copy ${marrow.review.leaf(r)}: ${why.path} ${why.kind}"
+                    break
+                }
+            }
+        }
+    }
+    if !s.form.why.is_empty() {
+        for p in made { let _ = try marrow.review.forget(s.store, p.id) }
+        out.push(note(""))
+        out.push(s.show_form("refresh"))
+        return
+    }
+    // It's kept with the project this window's plugin is for, or else with the first.
+    let main: u64 = 0
+    for i in 0..made.len() { if made[i].root == s.root { main = i } }
+    let p: view marrow.review.Proposal = made[main]
+    let rec = Record { id: p.id.clone(), title: title.clone(), kind: s.form.kinds[k].name.clone(), root: p.root.clone(), copy: p.copy.clone(), talks: [Talk { name: s.form.kinds[k].name.clone(), from: s.now, state: "running" }] }
+    for i in 0..made.len() { if i != main {
+        marrow.review.go_with(s.store, made[i], p.id)
+        rec.more.push(Place { root: made[i].root.clone(), id: made[i].id.clone(), copy: made[i].copy.clone() })
+    } }
+    let id = rec.id.clone()
+    s.list.insert(0, Agent { rec: move rec, queue: [task.clone()] }) catch { _ => return }
+    if (try std.sys.Fs.make_dir_all(s.home)).is_ok() { let _ = try std.sys.write_text("${s.home}/last", s.form.kind) }
+    s.launch(0, mut out)
+    s.keep(0)
+    out.push(marrow_plugin.Act { verb: "clear", id: "agent-new" })
+    out.push(marrow_plugin.Act { verb: "close", id: "agent-new" })
+    for a in s.post(0) { out.push(a.clone()) }
+    s.open(id, "", mut out)
+    s.show_work(mut out)
+    out.push(marrow_plugin.Act { verb: "run", run: "panel.reveal", arg: "agents" })
+    out.push(note(""))
+}
+
+// ---- the list of agents ----
+
+/// How many finished subagents to list for one agent.
+const FEW: u64 = 8
+
+/// Bring the list of agents up to date, when what it says has changed.
+fn State.show_work(mut s: State, mut out: Vec<marrow_plugin.Act>) {
+    let rows: Vec<marrow_plugin.Row> = []
+    for a in s.list {
+        let (word, dot) = a.stand(s.now)
+        let row = marrow_plugin.Row { id: a.rec.id.clone(), text: a.rec.title.clone(), detail: word, dot, run: "agents.open", arg: a.rec.id.clone() }
+        if a.phase is .Working | .Starting { row.buttons.push(marrow_plugin.Button { label: if a.stopping { "End it now" } else { "Stop" }, run: "agents.stop", arg: a.rec.id.clone() }) }
+        rows.push(move row)
+        let hidden: u64 = 0
+        let done: u64 = 0
+        for t in a.rec.talks { if t.state == "idle" || t.state == "stopped" { done += 1 } }
+        if done == a.rec.talks.len() && done > 1 {
+            // Nothing goes on, so what its subagents did takes one row until you ask.
+            let open = s.unfolded.contains(a.rec.id)
+            rows.push(marrow_plugin.Row { id: "${a.rec.id}/", text: if done == 2 { "1 subagent" } else { "${done - 1} subagents" }, tone: "muted", indent: 1, open: .Some(open), run: "agents.kids", arg: a.rec.id.clone() })
+            if !open { continue }
+        }
+        // The first talk is the agent's own.
+        let skip = if done > FEW + 1 && done < a.rec.talks.len() { done - FEW } else { 0 }
+        kids_of(a, a.rec.talks[0].id, 1, s.now, skip, mut hidden, mut rows)
+    }
+    let act = marrow_plugin.Act { verb: "work", id: "agents", rows: move rows }
+    let line = act.encode()
+    if line == s.told { return }
+    s.told = move line
+    out.push(move act)
+}
+
+/// The subagents that `parent` started, each with its own below it. The oldest `skip` finished ones are left out.
+fn kids_of(a: Agent, parent: str, depth: u64, now: i64, skip: u64, mut hidden: u64, mut out: Vec<marrow_plugin.Row>) {
+    if depth > 6 { return }
+    for i in 1..a.rec.talks.len() {
+        let t: view Talk = a.rec.talks[i]
+        if t.parent != parent { continue }
+        let over = t.state == "idle" || t.state == "stopped"
+        if over && hidden < skip && !(a.rec.talks.any { o => o.parent == t.id && o.state == "running" }) {
+            hidden += 1
+            continue
+        }
+        let (word, dot) = match t.state {
+            "running" => ("${a.tidy(t.doing())}  \u{b7}  ${span(now - t.from)}", "call")
+            "asks" => ("Needs you", "warn")
+            "stopped" => ("Stopped", "faint")
+            _ => (done_in(t), "faint")
+        }
+        let row = marrow_plugin.Row { id: "${a.rec.id}/${t.id}", text: t.name.clone(), detail: move word, dot: dot.clone(), indent: depth, run: "agents.open", arg: "${a.rec.id}/${t.id}" }
+        if t.stops && t.state == "running" { row.buttons.push(marrow_plugin.Button { label: "Stop", run: "agents.stop", arg: "${a.rec.id}/${t.id}" }) }
+        out.push(move row)
+        kids_of(a, t.id, depth + 1, now, skip, mut hidden, mut out)
+    }
+}

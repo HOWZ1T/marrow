@@ -1,0 +1,185 @@
+namespace marrow.agents
+
+priv fn fresh() -> Agent {
+    let a = Agent { rec: Record { id: "1-x", title: "X", kind: "Pretend", root: "/p", copy: "/c/p", talks: [Talk { name: "Pretend" }] }, queue: ["Do it"] }
+    a.wake(10)
+    a
+}
+
+/// Everything it was sent, as methods or answers.
+priv fn sent(mut a: Agent) -> Vec<str> {
+    std.mem.take(mut a.out).map { l =>
+        let v = (try std.json.Value.parse(l)).ok() ?? std.json.Value.Null
+        let m = acp.text_at(v, "method")
+        if m.is_empty() { l.clone() } else { m }
+    }
+}
+
+priv fn started() -> Agent {
+    let a = fresh()
+    let _ = a.hear("{\"id\":1,\"result\":{\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}", 10)
+    let _ = a.hear("{\"id\":2,\"result\":{\"sessionId\":\"s\"}}", 11)
+    a
+}
+
+priv fn news(session: str, update: str) -> str { "{\"method\":\"session/update\",\"params\":{\"sessionId\":\"$session\",\"update\":{$update}}}" }
+
+test "an agent starts, is told the task once, and rests when its turn is over" {
+    let a = fresh()
+    assert sent(mut a) == ["initialize"]
+    let _ = a.hear("{\"id\":1,\"result\":{}}", 10)
+    assert sent(mut a) == ["session/new"] && a.phase is .Starting
+    let _ = a.hear("{\"id\":2,\"result\":{\"sessionId\":\"s\"}}", 11)
+    assert a.out.len() == 1 && a.out[0].contains("Do it") && a.out[0].contains("/c/p")
+    assert sent(mut a) == ["session/prompt"] && a.phase is .Working
+    assert a.rec.talks[0].items.len() == 1 && a.rec.talks[0].items[0].text == "Do it"
+    a.queue.push("And this")
+    a.speak(12)
+    assert a.out.is_empty()
+    let _ = a.hear("{\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}", 20)
+    assert sent(mut a) == ["session/prompt"] && a.phase is .Working && a.queue.is_empty()
+    let _ = a.hear("{\"id\":4,\"result\":{\"stopReason\":\"end_turn\"}}", 25)
+    assert a.phase is .Idle && a.stand(30).1 == "good" && a.stand(30).0 == "Done in 5s"
+}
+
+test "words gather into one message, and steps change in place" {
+    let a = started()
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"agent_message_chunk\",\"messageId\":\"m\",\"content\":{\"type\":\"text\",\"text\":\"Hel\"}"), 12)
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"agent_message_chunk\",\"messageId\":\"m\",\"content\":{\"type\":\"text\",\"text\":\"lo\"}"), 12)
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t\",\"title\":\"Edit /c/p/a.blood\",\"kind\":\"edit\",\"status\":\"in_progress\""), 13)
+    let n = a.rec.talks[0].items.len()
+    assert a.rec.talks[0].items[n - 2].text == "Hello" && a.stand(15).0.starts_with("Edit a.blood")
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"t\",\"status\":\"completed\""), 14)
+    assert a.rec.talks[0].items.len() == n && a.rec.talks[0].items[n - 1].status == "completed" && a.rec.talks[0].items[n - 1].text == "Edit /c/p/a.blood"
+}
+
+test "a subagent has its own conversation and task, and can be stopped alone" {
+    let a = started()
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"subagent_update\",\"sessionId\":\"c\",\"title\":\"Tests\",\"description\":\"Look at the tests\",\"state\":{\"state\":\"running\"},\"capabilities\":{\"cancel\":{}}"), 12)
+    let _ = a.hear(news("c", "\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t\",\"title\":\"Search\",\"status\":\"in_progress\""), 13)
+    assert a.rec.talks.len() == 2 && a.rec.talks[1].name == "Tests" && a.rec.talks[1].task == "Look at the tests" && a.rec.talks[1].items.len() == 1
+    let _ = sent(mut a)
+    assert !a.stop("c")
+    assert a.out.len() == 1 && a.out[0].contains("\"c\"") && !a.stopping
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"subagent_update\",\"sessionId\":\"c\",\"state\":{\"state\":\"idle\",\"stopReason\":\"cancelled\"}"), 14)
+    assert a.rec.talks[1].state == "stopped" && a.rec.talks[1].name == "Tests" && a.phase is .Working
+    // One nobody announced isn't taken for the agent itself.
+    let _ = a.hear(news("z", "\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"q\",\"title\":\"?\""), 13)
+    assert !(a.rec.talks[0].items.any { i => i.id == "q" })
+}
+
+test "leave to do something waits for you, and stopping turns it down" {
+    let a = started()
+    let ask = "{\"id\":\"p1\",\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"s\",\"toolCall\":{\"toolCallId\":\"t\",\"title\":\"blood test\"},\"options\":[{\"optionId\":\"y\",\"name\":\"Allow\",\"kind\":\"allow_once\"}]}}"
+    let _ = a.hear(ask, 12)
+    assert a.stand(13) == ("Needs you: blood test", "warn")
+    let _ = sent(mut a)
+    a.permit("\"p1\"", "y")
+    assert a.out.len() == 1 && a.out[0].contains("\"selected\"") && a.waits.is_empty() && a.rec.talks[0].state == "running"
+    let _ = a.hear(ask, 14)
+    let _ = sent(mut a)
+    let id = a.rec.talks[0].id.clone()
+    assert !a.stop(id)
+    assert a.out.len() == 2 && a.out[0].contains("cancelled") && a.out[1].contains("session/cancel") && a.stopping
+    // Pressed again, the program itself has to go.
+    assert a.stop(id)
+}
+
+test "a question with one choice is answered by picking, and a longer one by saying so" {
+    let a = started()
+    let _ = a.hear("{\"id\":5,\"method\":\"elicitation/create\",\"params\":{\"mode\":\"form\",\"sessionId\":\"s\",\"message\":\"Which?\",\"requestedSchema\":{\"properties\":{\"a\":{\"type\":\"string\",\"enum\":[\"x\",\"y\"]}}}}}", 12)
+    let _ = sent(mut a)
+    a.pick("5", "a", "y")
+    assert a.out.len() == 1 && a.out[0].contains("\"a\":\"y\"") && a.waits.is_empty()
+    let _ = sent(mut a)
+    let _ = a.hear("{\"id\":6,\"method\":\"elicitation/create\",\"params\":{\"mode\":\"form\",\"sessionId\":\"s\",\"message\":\"Which?\",\"requestedSchema\":{\"properties\":{\"a\":{\"type\":\"string\",\"enum\":[\"x\",\"y\"]},\"b\":{\"type\":\"string\"}}}}}", 12)
+    a.pick("6", "a", "y")
+    a.pick("6", "a", "x")
+    assert a.out.is_empty() && a.waits[0].picks.len() == 1
+    assert a.wants_words() == .Some(("6", "b"))
+    a.pick("6", "b", "Because")
+    a.reply_form("6")
+    assert a.out[0].contains("\"b\":\"Because\"")
+}
+
+test "one that needs you to sign in keeps what you said" {
+    let a = started()
+    let _ = a.hear("{\"id\":3,\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}", 12)
+    assert a.locked && a.phase is .Off && a.queue == ["Do it"] && a.stand(13).1 == "bad"
+    a.wake(20)
+    let _ = a.hear("{\"id\":4,\"result\":{\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}", 20)
+    assert sent(mut a) == ["initialize", "session/resume"]
+    let _ = a.hear("{\"id\":5,\"result\":{}}", 21)
+    assert a.out.len() == 1 && a.out[0].contains("Do it") && a.phase is .Working
+}
+
+test "what wasn't sent is still there next time" {
+    provide { std.sys.MemFs } {
+        let _ = try std.sys.Fs.make_dir_all("/s/1-x")
+        let _ = try std.sys.write_text("/s/1-x/proposal.json", std.json.encode(marrow.review.Proposal { id: "1-x", root: "/p", copy: "/c/p" }))
+        let s = State { store: "/s", root: "/p" }
+        let a = started()
+        let _ = a.hear("{\"id\":3,\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}", 12)
+        s.list.push(move a)
+        s.keep(0)
+        let again = load("/s", "/p").map { r => Agent.from(r) }
+        assert again.len() == 1 && again[0].queue == ["Do it"] && again[0].locked && again[0].stand(20).1 == "bad"
+        // Another project's agents aren't listed here.
+        assert load("/s", "/q").is_empty()
+    }
+}
+
+test "a program that dies says why, and one at rest just goes" {
+    let a = started()
+    a.gone("[log] fine\nCannot find module x\n    at y\n", 20)
+    assert a.phase is .Off && a.trouble == "Cannot find module x" && a.rec.talks[0].state == "stopped"
+    let b = started()
+    let _ = b.hear("{\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}", 20)
+    b.gone("", 30)
+    assert b.trouble.is_empty() && b.stand(31).1 == "good"
+}
+
+test "a forgotten conversation starts anew" {
+    let a = Agent { rec: Record { id: "1-x", kind: "Pretend", copy: "/c/p", talks: [Talk { id: "old", items: [Item { kind: "you", text: "Before" }] }] }, queue: ["More"] }
+    a.wake(10)
+    let _ = a.hear("{\"id\":1,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}", 10)
+    assert a.replays && !a.hear(news("old", "\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"again\"}"), 10)
+    let _ = a.hear("{\"id\":2,\"error\":{\"code\":-32602,\"message\":\"No such session\"}}", 10)
+    assert sent(mut a) == ["initialize", "session/load", "session/new"]
+    let _ = a.hear("{\"id\":3,\"result\":{\"sessionId\":\"new\"}}", 10)
+    assert a.rec.talks[0].id == "new" && a.phase is .Working && a.rec.talks[0].items.len() == 3
+}
+
+test "the page of any conversation can be drawn, with everything folded out" {
+    let a = started()
+    for l in [
+        news("s", "\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Hm\"}")
+        news("s", "\"sessionUpdate\":\"plan\",\"entries\":[{\"content\":\"One\",\"status\":\"in_progress\",\"priority\":\"high\"}]")
+        news("s", "\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t\",\"title\":\"Edit `a`\",\"kind\":\"edit\",\"status\":\"completed\",\"content\":[{\"type\":\"diff\",\"path\":\"/c/p/a.blood\",\"oldText\":\"a\\nb\",\"newText\":\"a\\nc\"}]")
+    ] { let _ = a.hear(l, 12) }
+    let look = Look { open: Set.new() }
+    for i in 0..9u64 { let _ = look.open.insert("0.$i") }
+    let all = page_of(a, 0, look, 20)
+    assert all.any { b => b.kind == "diff" && b.lang == "blood" && b.lines.len() == 3 }
+    assert all.any { b => b.kind == "step" && page.plain(b.spans).contains("+1") }
+    assert all.any { b => page.plain(b.spans).starts_with("Plan, 0 of 1 done: One") }
+}
+
+test "a name for a task fits in a tab" {
+    assert title_of("Fix the parser. It loses comments.") == "Fix the parser"
+    assert title_of("# Fix `it`\n\nmore") == "Fix it"
+    let long = title_of("Refuse entries that don't balance, and ask me what should happen to them")
+    assert long == "Refuse entries that don't balance, and ask\u{2026}"
+    assert title_of("").is_empty()
+}
+
+test "a program is found along the PATH, the way each system does it" {
+    provide { std.sys.MemFs } {
+        let _ = try std.sys.Fs.make_dir_all("/bin")
+        let _ = try std.sys.write_text("/bin/acp", "")
+        let _ = try std.sys.write_text("/bin/win.cmd", "")
+        assert where_is("acp", "/usr:/bin", false) == "/bin/acp"
+        assert where_is("win", "/usr;/bin", true) == "/bin/win.cmd" && where_is("win.cmd", "/bin", true) == "/bin/win.cmd"
+        assert where_is("win", "/bin", false).is_empty() && where_is("/bin/acp", "", false) == "/bin/acp"
+    }
+}

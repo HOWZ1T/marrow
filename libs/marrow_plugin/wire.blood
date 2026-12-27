@@ -18,7 +18,9 @@ pub const VERSION: u64 = 1
 /// | `tick` | about every two seconds, after `tick` was asked for | |
 /// | `active` | another file came to the front | `path` |
 /// | `tested` | a test run finished | `arg` is `asked` when the user started it, and empty after a save |
-/// | `run` | a command, a button or a field was used | `run`, `arg`, the file, place and selected `text`, and files that are `unsaved` |
+/// | `run` | a command, a button or a field was used | `run`, `arg`, the file, place and selected `text`, files that are `unsaved`, and the open `projects` |
+/// | `said` | a program started with `program` wrote whole lines | `id`, and the lines in `text` |
+/// | `ended` | that program is gone, or couldn't start | `id`, and its last words in `text` |
 @derive(std.Json)
 pub struct Event {
     pub on: str
@@ -35,6 +37,10 @@ pub struct Event {
     @std.Json(omit_empty: true) pub arg: str = ""
     /// Open files with work that isn't on disk yet.
     @std.Json(omit_empty: true) pub unsaved: Vec<str> = []
+    /// The program it's about.
+    @std.Json(omit_empty: true) pub id: str = ""
+    /// The folder of every project that's open in the window.
+    @std.Json(omit_empty: true) pub projects: Vec<str> = []
 }
 
 /// A small text button. It runs a command: the plugin's own, or one of the IDE's.
@@ -64,7 +70,7 @@ pub struct Row {
     /// A dot before the text, in this tone.
     @std.Json(omit_empty: true) pub dot: str = ""
     /// A symbol before the text: `struct`, `enum`, `type`, `trait`, `impl`, `service`, `layer`, `const`,
-    /// `fn`, `test`, `check`, `cross`, `folder`, `plus`, `sliders`, `back`, `pencil`, `split` or `eye`.
+    /// `fn`, `test`, `check`, `cross`, `folder`, `plus`, `sliders`, `back`, `pencil`, `split`, `eye`, `play`, `stop`, `prompt`, `search`, `globe`, `dots`, `branch` or `ask`.
     @std.Json(omit_empty: true) pub icon: str = ""
     /// The color of the symbol or the mark, or of the text when there's neither. See `Act.tone`.
     @std.Json(omit_empty: true) pub tone: str = ""
@@ -78,11 +84,16 @@ pub struct Row {
     @std.Json(omit_empty: true) pub buttons: Vec<Button> = []
 }
 
-/// A text field at the top of a panel. Enter sends what's typed as `arg`.
+/// A text field: one line at the top of a panel, or a box below a tab's page, for as many lines as it takes. Enter sends
+/// what's typed as `arg`, and Shift+Enter starts a new line. `clear` empties it.
 @derive(std.Json)
 pub struct Field {
     pub hint: str
     pub run: str
+    /// The name of a box's button, such as `Send`.
+    @std.Json(omit_empty: true) pub label: str = ""
+    /// More buttons beside it.
+    @std.Json(omit_empty: true) pub buttons: Vec<Button> = []
 }
 
 /// A mark beside lines of a file, or on a file's name in the tree when `line` is 0.
@@ -112,21 +123,24 @@ pub struct Mark {
 /// | `panel` | adds or replaces a panel | `id`, `title`, `slot`, `rows`, `buttons`, `field`, `badge`, `tone`, `text` when it's empty |
 /// | `remove` | takes one of this plugin's panels away | `id` |
 /// | `command` | adds a command to the palette | `id`, `title`, `keys`, `menu` |
-/// | `work` | lists what's going on, such as agents at work, for every project's **Agents** panel | `id`, `rows`, and in `badge` how many wait for the user |
+/// | `work` | lists what's going on, such as agents at work, for every project's **Agents** panel. A row at the edge with a `warn` or `bad` dot waits for the user, and one with a `call` dot is at work. Rows from two plugins with the same `id` are one piece of work | `id`, `rows` |
 /// | `status` | sets an item in the status bar | `id`, `text`, `tone`, `run` |
 /// | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
 /// | `paths` | replaces this plugin's marks on file names | `marks` |
 /// | `open` | opens a file | `path`, `line`, `col` |
-/// | `show` | opens a read-only tab | `id`, `title`, `text`, `lang`, and `at`: the `id` of a block to scroll to |
+/// | `show` | opens a read-only tab | `id`, `title`, `text`, `lang`, `field` for a box to type in below a page, and `at`: the `id` of a block to scroll to, or `@end` to stay at the end as it grows |
 /// | `view` | shows a page in an open file's own tab, in place of its code. Without `blocks`, the code comes back | `path`, `blocks` |
 /// | `tools` | puts buttons at the right end of the tab bar while a file is in front | `path`, or the `id` of a `show`, and `buttons` |
 /// | `refresh` | the same, but only for a tab that's still open, and leaves the front tab alone | |
 /// | `close` | closes a tab that `show` opened | `id` |
 /// | `edit` | changes an open file, as one undo step | `path`, `line`, `col`, `end_line`, `end_col`, `text` |
-/// | `clear` | empties a panel's field | `id` |
+/// | `clear` | empties the field of a panel or a tab | `id` |
 /// | `reload` | reads files from disk again, after the plugin changed them | `arg`: `check` runs the checks and tests too |
 /// | `note` | shows a line in the status bar | `text` |
 /// | `run` | runs one of the IDE's commands | `run`, `arg` |
+/// | `program` | starts a program that works with the plugin. It ends with the plugin | `id`, the program and its arguments in `args`, and the folder it runs in, in `path` |
+/// | `send` | writes a line to it | `id`, `text` |
+/// | `stop` | ends it | `id` |
 /// | `watch` | asks for `changed` events | |
 /// | `tick` | asks for `tick` events, to look for changes nobody announces | |
 ///
@@ -152,6 +166,7 @@ pub struct Act {
     @std.Json(omit_empty: true) pub keys: str = ""
     @std.Json(omit_empty: true) pub run: str = ""
     @std.Json(omit_empty: true) pub arg: str = ""
+    @std.Json(omit_empty: true) pub args: Vec<str> = []
     @std.Json(omit_empty: true) pub path: str = ""
     pub line: u64 = 0
     pub col: u64 = 0
