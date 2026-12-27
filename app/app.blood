@@ -18,6 +18,10 @@ pub struct Doc {
     defs: Vec<Def> = []
     /// Shown by a plugin. It isn't a file and can't be changed.
     read_only: bool = false
+    /// Formatted text, in place of code. Then `top` is in points.
+    page: Vec<marrow.plugin.Block> = []
+    /// The plugin that shows it.
+    owner: Option<u64> = .None
     /// The file as last read or written, to notice when something else changes it.
     disk: str = ""
     /// How many lines there were when marks were last placed.
@@ -59,6 +63,9 @@ pub struct Extent {
     cols: u64 = 80
     /// Rows in the list of definitions.
     defs: u64 = 10
+    /// How far a page can scroll, and how much of it shows, in points.
+    end: f32 = 0.0
+    tall: f32 = 0.0
 }
 
 @derive(Copy, Eq)
@@ -83,6 +90,8 @@ pub enum Msg {
     Wheel { dx: f32, dy: f32 }
     /// In rows.
     ListWheel { panel: str, dy: f32 }
+    /// Scroll a page to a place, in points. An empty panel means the page in the front tab.
+    PageTo { panel: str, top: f32 }
     Resize { split: Split, to: f32 }
     Tab(u64)
     CloseAt(u64)
@@ -107,6 +116,8 @@ pub struct App {
     tree: Vec<Entry>
     docs: Vec<Doc> = []
     active: u64 = 0
+    /// The file plugins last heard was in front.
+    front_path: str = ""
 
     light: bool = false
     /// `system`, `light`, `dark` or a theme's name.
@@ -217,6 +228,8 @@ pub fn App.has_doc(a: App) -> bool { a.active < a.docs.len() }
 pub enum Ask {
     WriteClip(str)
     ReadClip
+    /// Open a web page in the browser.
+    Url(str)
     Check
     Quit
     Theme
@@ -322,6 +335,11 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             }
         }
         "go.file" => { let _ = a.open_file(arg) }
+        "clip.copy" => {
+            asks.push(.WriteClip(arg.clone()))
+            a.note = "Copied"
+        }
+        "app.browse" => asks.push(.Url(arg.clone()))
         "go.line" => if a.has_doc() {
             let line = less_one(number(arg) ?? 1)
             center(mut a.docs[a.active], Pos { line, col: 0 })
@@ -386,6 +404,21 @@ pub fn App.greeting(a: App, i: u64) -> str {
     e.encode()
 }
 
+/// Tell plugins when another file comes to the front.
+pub fn App.tell_front(mut a: App) -> bool {
+    let path: str = if a.has_doc() { a.docs[a.active].path.clone() } else { "" }
+    if path == a.front_path { return false }
+    a.front_path = path.clone()
+    if a.on_page() { a.search = .None }
+    if !a.has_doc() || a.docs[a.active].read_only { return false }
+    a.tell_all("active", path)
+    if a.docs[a.active].buf.is_dirty() { a.docs[a.active].told = 0 }
+    true
+}
+
+/// Whether the front tab is a page.
+pub fn App.on_page(a: App) -> bool { a.has_doc() && !a.docs[a.active].page.is_empty() }
+
 /// Tell the plugins that asked about an edit, once typing pauses. Returns whether there was one.
 pub fn App.tell_edits(mut a: App) -> bool {
     if !a.has_doc() || a.docs[a.active].read_only || a.docs[a.active].told == a.docs[a.active].buf.rev { return false }
@@ -407,6 +440,10 @@ pub fn App.tell_edits(mut a: App) -> bool {
 pub fn App.take(mut a: App, i: u64, act: marrow.plugin.Act, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     match act.verb {
         "panel" => a.put_panel(i, act)
+        "remove" => {
+            a.panels.retain { p => !(p.owner == .Some(i) && p.id == act.id) }
+            a.wire()
+        }
         "command" => {
             let c = Command { id: act.id.clone(), label: act.title.clone(), keys: act.keys.clone(), owner: .Some(i) }
             let at: Option<u64> = .None
@@ -431,7 +468,8 @@ pub fn App.take(mut a: App, i: u64, act: marrow.plugin.Act, mut asks: Vec<Ask>) 
             for m in act.marks { a.paths.push(Tag { owner: .Some(i), mark: m.clone() }) }
         }
         "open" => go_to(mut a, slashes(act.path), less_one(act.line), less_one(act.col))
-        "show" => show_text(mut a, "show:$i:${act.id}", act)
+        "show" => show_text(mut a, i, act, true)
+        "refresh" => show_text(mut a, i, act, false)
         "edit" => {
             for k in 0..a.docs.len() {
                 if a.docs[k].read_only || a.docs[k].path != slashes(act.path) { continue }
@@ -446,7 +484,11 @@ pub fn App.take(mut a: App, i: u64, act: marrow.plugin.Act, mut asks: Vec<Ask>) 
         "reload" => a.reload_files()
         "note" => a.note = act.text.clone()
         "run" => a.act(act.run, act.arg, .Some(i), mut asks, Extent {})
-        "watch" => a.plugins[i].watches = true
+        "watch" => {
+            a.plugins[i].watches = true
+            // Work that isn't saved yet can't be read from disk, so tell it now.
+            for k in 0..a.docs.len() { if a.docs[k].buf.is_dirty() { a.docs[k].told = 0 } }
+        }
         _ => {}
     }
     a.rebuild()
@@ -461,6 +503,9 @@ fn App.put_panel(mut a: App, i: u64, act: marrow.plugin.Act) {
     let renamed = a.panels[k].title != act.title
     a.panels[k].title = act.title.clone()
     a.panels[k].rows = act.rows.clone()
+    a.panels[k].page = act.blocks.clone()
+    // A page needs more room than a list does.
+    if at is .None && !act.blocks.is_empty() && a.right_w < PAGE_W { a.right_w = PAGE_W }
     a.panels[k].buttons = act.buttons.clone()
     a.panels[k].field = act.field.clone()
     a.panels[k].badge = act.badge.clone()
@@ -469,21 +514,28 @@ fn App.put_panel(mut a: App, i: u64, act: marrow.plugin.Act) {
     if renamed { a.wire() }
 }
 
-fn show_text(mut a: App, path: str, act: marrow.plugin.Act) {
+const PAGE_W: f32 = 460.0
+
+fn show_text(mut a: App, i: u64, act: marrow.plugin.Act, front: bool) {
+    let path = "show:$i:${act.id}"
     let d = Doc.open(path, act.text)
     d.name = act.title.clone()
     d.lang = act.lang.clone()
     d.read_only = true
+    d.page = act.blocks.clone()
+    d.owner = .Some(i)
     d.marks.clear()
     d.buf.dirty_from = .Some(0)
     d.refresh()
     for k in 0..a.docs.len() {
         if a.docs[k].path == path {
+            d.top = a.docs[k].top
             a.docs[k] = move d
-            a.active = k
+            if front { a.active = k }
             return
         }
     }
+    if !front { return }
     a.docs.push(move d)
     a.active = a.docs.len() - 1
 }
@@ -1078,7 +1130,7 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
         }
         .NextTab => if a.docs.len() > 0 { a.active = (a.active + 1) % a.docs.len() }
         .PrevTab => if a.docs.len() > 0 { a.active = (a.active + a.docs.len() - 1) % a.docs.len() }
-        .Search => if a.has_doc() {
+        .Search => if a.on_page() { a.note = "Find works in code, not in a preview" } else if a.has_doc() {
             a.typing = ""
             let query: str = ""
             let c = a.docs[a.active].buf.main()
@@ -1253,6 +1305,10 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
     if a.search is .Some(_) && search_key(mut a, key, mods) { return }
     if !a.has_doc() { return }
     let i = a.active
+    if a.on_page() {
+        page_key(mut a.docs[i], key, mods, ext)
+        return
+    }
     if motion(key, mods, ext.rows) is .Some(m) {
         a.docs[i].buf.go(m, mods.shift)
     } else if key is .Escape {
@@ -1269,6 +1325,22 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
         }
     }
     reveal(mut a.docs[i], ext)
+}
+
+/// Keys scroll a page, since there's nothing in it to edit.
+fn page_key(mut d: Doc, key: ui.KeyIn, mods: ui.Mods, ext: Extent) {
+    let screen = ext.tall - 40.0
+    let to = match key {
+        .Up => d.top - 40.0
+        .Down => d.top + 40.0
+        .PageUp => d.top - screen
+        .PageDown => d.top + screen
+        .Space => if mods.shift { d.top - screen } else { d.top + screen }
+        .Home => 0.0
+        .End => ext.end
+        _ => return
+    }
+    d.top = clamp_f(to, 0.0, ext.end)
 }
 
 fn App.place_at(a: App, line: u64, cell: u64) -> Pos {
@@ -1309,6 +1381,10 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             let i = a.active
             a.docs[i].top = clamp_f(a.docs[i].top + dy, 0.0, less_one(a.docs[i].buf.lines.len()).to_f32())
             a.docs[i].left = clamp_f(a.docs[i].left + dx, 0.0, 400.0)
+        }
+        .PageTo { panel, top } => {
+            if panel.is_empty() && a.on_page() { a.docs[a.active].top = top }
+            for i in 0..a.panels.len() { if a.panels[i].id == panel { a.panels[i].top = top } }
         }
         .ListWheel { panel, dy } => {
             for i in 0..a.panels.len() {

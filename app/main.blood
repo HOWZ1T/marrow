@@ -64,7 +64,7 @@ fn seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000
 fn plan_plugins(mut a: App) needs { std.sys.Fs, std.sys.Process } {
     let me = std.sys.Process.self_path() ?? ""
     let list: Vec<Plugin> = []
-    if !me.is_empty() { list.push(Plugin { name: "git", run: [move me, "--plugin", "git"] }) }
+    if !me.is_empty() { for n in ["git", "markdown"] { list.push(Plugin { name: n.clone(), run: [me.clone(), "--plugin", n.clone()] }) } }
     let (found, themes) = find_plugins(a.config)
     list.append_move(move found)
     for i in 0..list.len() { if a.settings.off.contains(list[i].name) { list[i].on = false } }
@@ -219,6 +219,7 @@ fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { st
                 if why.is_empty() { switch_to(mut a, mut c, std.path.join(place, name), if kind is .Library { "lib.blood" } else if kind is .Workspace { "workspace.blood" } else { "main.blood" }) }
                 else { a.complain(why) }
             }
+            .Url(url) => ui.desktop.open_url(url) catch { _ => a.note = "Can't open $url" }
             .Quit => quit = true
         }
     }
@@ -234,6 +235,7 @@ fn turn(mut a: App, mut c: Crew, host: u64) -> bool needs { std.sys.Fs, std.sys.
         advance(mut a, mut c, report)
         changed = true
     }
+    let _ = a.tell_front()
     let _ = a.tell_edits()
     let asks: Vec<Ask> = []
     if c.pump(mut a, mut asks) { changed = true }
@@ -364,9 +366,10 @@ fn start(o: Options, config: str) -> bool needs { std.sys.Fs, std.sys.FsSys, std
 pub fn main() -> u8 {
     provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio, std.sys.Clock.Live, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.WindowHost } {
         let args = std.os.args()
-        if args.len() > 1 && args[0] == "--plugin" && args[1] == "git" {
-            // The IDE runs itself as its Git plugin, so there's one program to build and install.
-            marrow.git.serve()
+        if args.len() > 1 && args[0] == "--plugin" {
+            // The IDE runs itself as the plugins it ships with, so there's one program to install.
+            if args[1] == "git" { marrow.git.serve() }
+            if args[1] == "markdown" { marrow.markdown.serve() }
             return 0
         }
         let o = Options.read(args)

@@ -22,6 +22,8 @@ pub struct Panel {
     owner: Option<u64> = .None
     slot: Slot
     rows: Vec<marrow.plugin.Row> = []
+    /// Formatted text, in place of rows. Then `top` is in points.
+    page: Vec<marrow.plugin.Block> = []
     buttons: Vec<marrow.plugin.Button> = []
     field: Option<marrow.plugin.Field> = .None
     /// Said when there are no rows.
@@ -42,6 +44,7 @@ fn fold_key(panel: str, row: str) -> str { "$panel/$row" }
 
 /// Work out which rows show. A folded heading hides everything up to the next heading.
 pub fn Panel.lay(mut p: Panel, folded: Set<str>) {
+    if !p.page.is_empty() { return }
     p.shown.clear()
     let hidden = false
     for i in 0..p.rows.len() {

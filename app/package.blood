@@ -8,6 +8,7 @@ Package {
     ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
     deps: [
         Dep { name: "marrow.git", source: .Path { path: "../plugins/git" }, caps: [.Fs, .Process, .Stdio] }
+        Dep { name: "marrow.markdown", source: .Path { path: "../plugins/markdown" }, caps: [.Fs, .Stdio] }
         Dep { name: "marrow.plugin", source: .Path { path: "../plugin" } }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }

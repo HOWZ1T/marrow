@@ -113,6 +113,7 @@ for line in sys.stdin:
 |---|---|---|
 | `start` | first, once | `root`, `home` (the plugin's folder), `version`, `path` of the open file |
 | `opened`, `saved`, `closed` | to a file | `path` |
+| `active` | another file came to the front | `path` |
 | `focus` | the window came back to the front | |
 | `changed` | the open file was edited, once typing pauses, if the plugin sent `watch` | `path`, `text` |
 | `run` | someone used a command, row, button or field | `run`, `arg`, and the open file's `path`, `line`, `col` and selected `text` |
@@ -128,6 +129,8 @@ for line in sys.stdin:
 | `paths` | replaces this plugin's colors on file names | `marks` |
 | `open` | opens a file | `path`, `line`, `col` |
 | `show` | opens a read-only tab | `id`, `title`, `text`, `lang` |
+| `refresh` | the same as `show`, but only for a tab that's still open, and leaves the front tab alone | |
+| `remove` | takes one of this plugin's panels away | `id` |
 | `edit` | changes an open file, as one undo step | `path`, `line`, `col`, `end_line`, `end_col`, `text` |
 | `clear` | empties a panel's field | `id` |
 | `reload` | rereads files from disk | |
@@ -153,6 +156,33 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
   `kind` or `call`.
 
 `plugin/wire.blood` is the full definition.
+
+## Pages
+
+`panel`, `show` and `refresh` also take `blocks`: formatted text in place of rows or code. The Markdown
+preview is made this way, and so can any page of your own.
+
+| `kind` | Shows | Fields |
+|---|---|---|
+| `text` | a paragraph | `spans`, `indent` |
+| `heading` | a heading | `spans`, `level` from 1 to 6, `id` for links to it |
+| `item` | a list item | `spans`, `indent`, `mark`: `-`, a number such as `1.`, `[ ]` or `[x]` |
+| `code` | highlighted code, with a button that copies it | `text`, `lang`, `indent` |
+| `table` | a table | `rows` of `cells` of `spans`, the first being its header, and `align`: `l`, `c` or `r` for each column |
+| `rule` | a line across | |
+
+Every block can also have a `quote`: how many quotes it's inside. A span is `text` with `bold`, `italic`,
+`code` or `strike`. With `run` and `arg` it's a link that runs a command:
+
+```json
+{"do": "panel", "id": "hello", "title": "Hello", "slot": "right", "blocks": [
+  {"kind": "heading", "level": 1, "spans": [{"text": "Hello"}]},
+  {"kind": "text", "spans": [{"text": "See the "}, {"text": "website", "run": "app.browse", "arg": "https://example.com"}]}
+]}
+```
+
+`app.browse` opens a web page, `go.file` opens a file, `clip.copy` copies `arg`, and `page.go` scrolls to
+the heading with that `id`.
 
 ## Commands
 

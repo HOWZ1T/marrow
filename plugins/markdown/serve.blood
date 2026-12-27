@@ -1,0 +1,108 @@
+/// The add-on's side of the conversation: which file is showing, and where.
+namespace marrow.markdown
+
+struct State {
+    root: str = ""
+    /// The Markdown file in front, or the last one that was.
+    path: str = ""
+    /// Whether the preview beside the code is up.
+    side: bool = false
+    /// Files shown in a tab.
+    tabs: Vec<str> = []
+    /// Files with changes that aren't saved.
+    drafts: Map<str, str> = Map.new()
+}
+
+pub fn serve() needs { std.sys.Fs, std.sys.Stdio } {
+    let port = marrow.plugin.Port.new()
+    let s = State {}
+    while port.next() is .Some(e) { for a in s.hear(e) { marrow.plugin.send(a) } }
+}
+
+/// What to do about something that happened in the IDE.
+fn State.hear(mut s: State, e: marrow.plugin.Event) -> Vec<marrow.plugin.Act> needs { std.sys.Fs } {
+    match e.on {
+        "start" => {
+            s.root = e.root.clone()
+            if is_markdown(e.path) { s.path = e.path.clone() }
+            [
+                marrow.plugin.Act { verb: "command", id: "markdown.preview", title: "Show or hide the Markdown preview", keys: "Ctrl+Shift+V" }
+                marrow.plugin.Act { verb: "command", id: "markdown.tab", title: "Open the Markdown preview in a tab" }
+                marrow.plugin.Act { verb: "watch" }
+            ]
+        }
+        "opened" | "active" => {
+            if !is_markdown(e.path) || e.path == s.path { return [] }
+            s.path = e.path.clone()
+            if s.side { [s.panel()] } else { [] }
+        }
+        "changed" => {
+            if !is_markdown(e.path) { return [] }
+            let _ = s.drafts.insert(e.path.clone(), e.text.clone())
+            s.fresh(e.path)
+        }
+        "saved" | "closed" => {
+            let _ = s.drafts.remove(e.path)
+            if is_markdown(e.path) { s.fresh(e.path) } else { [] }
+        }
+        "run" => s.run(e)
+        _ => []
+    }
+}
+
+priv fn State.run(mut s: State, e: marrow.plugin.Event) -> Vec<marrow.plugin.Act> needs { std.sys.Fs } {
+    if e.run == "markdown.open" {
+        s.path = e.arg.clone()
+        return [s.open_tab(e.arg)]
+    }
+    if is_markdown(e.path) { s.path = e.path.clone() }
+    if e.run == "markdown.preview" && s.side {
+        s.side = false
+        return [marrow.plugin.Act { verb: "remove", id: "markdown" }]
+    }
+    if s.path.is_empty() { return [marrow.plugin.Act { verb: "note", text: "Open a Markdown file first" }] }
+    if e.run == "markdown.tab" { return [s.open_tab(s.path.clone())] }
+    s.side = true
+    [s.panel(), marrow.plugin.Act { verb: "run", run: "show.markdown" }]
+}
+
+/// Draw again wherever `path` is showing.
+priv fn State.fresh(s: State, path: str) -> Vec<marrow.plugin.Act> needs { std.sys.Fs } {
+    let out: Vec<marrow.plugin.Act> = []
+    if s.side && path == s.path { out.push(s.panel()) }
+    if s.tabs.contains(path) {
+        let act = s.tab(path)
+        act.verb = "refresh"
+        out.push(move act)
+    }
+    out
+}
+
+priv fn State.blocks(s: State, path: str) -> Vec<marrow.plugin.Block> needs { std.sys.Fs } {
+    let text = if s.drafts.get_view(path) is .Some(t) { t.to_owned() } else {
+        std.sys.Fs.read_text(path) ?? return [marrow.plugin.Block { kind: "text", spans: [marrow.plugin.Span { text: "Can't read ${leaf(path)}" }] }]
+    }
+    let out = render(text, std.path.parent(path) ?? "", s.root)
+    if out.is_empty() { [marrow.plugin.Block { kind: "text", spans: [marrow.plugin.Span { text: "${leaf(path)} is empty" }] }] } else { out }
+}
+
+priv fn State.panel(s: State) -> marrow.plugin.Act needs { std.sys.Fs } {
+    marrow.plugin.Act {
+        verb: "panel", id: "markdown", title: "Preview", slot: "right", badge: leaf(s.path), blocks: s.blocks(s.path)
+        buttons: [marrow.plugin.Button { label: "Open in a tab", run: "markdown.tab" }, marrow.plugin.Button { label: "Close", run: "markdown.preview" }]
+    }
+}
+
+priv fn State.tab(s: State, path: str) -> marrow.plugin.Act needs { std.sys.Fs } {
+    marrow.plugin.Act { verb: "show", id: path.clone(), title: "${leaf(path)} preview", blocks: s.blocks(path) }
+}
+
+priv fn State.open_tab(mut s: State, path: str) -> marrow.plugin.Act needs { std.sys.Fs } {
+    if !s.tabs.contains(path) { s.tabs.push(path.clone()) }
+    s.tab(path)
+}
+
+priv fn leaf(path: str) -> str {
+    let cut = path.rfind("/") ?? return path.clone()
+    path[(cut + 1)..path.len()].clone()
+}

@@ -151,6 +151,7 @@ test "a plugin's panel takes presses and typing like any other" {
         let r = Rig.open("fn a() {}")
         r.held.app.plugins = [Plugin { name: "x", run: ["x"], live: true }]
         let asks: Vec<Ask> = []
+        let asks: Vec<Ask> = []
         r.held.app.take(0, marrow.plugin.Act { verb: "panel", id: "todo", title: "To do", slot: "right", field: .Some(marrow.plugin.Field { hint: "Add", run: "todo.add" })
             rows: [marrow.plugin.Row { text: "One", run: "todo.open", arg: "1", buttons: [marrow.plugin.Button { label: "Done", run: "todo.done", arg: "1", confirm: "Sure?" }] }] }, mut asks)
         r.scene.invalidate()
@@ -194,5 +195,70 @@ test "the start screen hears the keyboard, and Remove doesn't open the project" 
         assert r.held.app.home is .None
         r.send(.Commit { text: "x" })
         assert r.held.app.docs.is_empty()
+    }
+}
+
+fn word(text: str, run: str, arg: str) -> marrow.plugin.Span { marrow.plugin.Span { text: text.clone(), run: run.clone(), arg: arg.clone() } }
+
+test "a page follows its links, copies code and scrolls no further than its end" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("fn main() {}")
+        let blocks: Vec<marrow.plugin.Block> = [
+            marrow.plugin.Block { kind: "text", spans: [word("down", "page.go", "end")] }
+            marrow.plugin.Block { kind: "code", text: "let a = 1", lang: "blood" }
+        ]
+        for i in 0..60u64 { blocks.push(marrow.plugin.Block { kind: "item", mark: "-", spans: [word("line $i", "", "")] }) }
+        blocks.push(marrow.plugin.Block { kind: "heading", level: 2, id: "end", spans: [word("End", "", "")] })
+        r.held.app.plugins.push(Plugin { name: "x", run: [] })
+        let asks: Vec<Ask> = []
+        r.held.app.take(0, marrow.plugin.Act { verb: "show", id: "p", title: "Page", blocks: move blocks }, mut asks)
+        r.frame()
+        assert r.held.app.on_page()
+        let code = code_id()
+        let at = r.scene.rect_of(code) ?? return assert false
+        let start = r.held.app.docs[r.held.app.active].top
+        assert start == 0.0
+        r.click(code, page_left(at.w) + 8.0, page_top(at.w) + 12.0)
+        let after = r.held.app.docs[r.held.app.active].top
+        assert after > 200.0
+        // The end is as far as it goes.
+        r.send(.Key { key: .End })
+        assert r.held.app.docs[r.held.app.active].top >= after
+    }
+}
+
+test "words wrap at spaces and long ones break" {
+    let faces: Vec<f32> = []
+    for _i in 0..256u64 { faces.push(0.5) }
+    let w = Widths { faces: move faces, mono: 0.5 }
+    let got = flow([word("aaaa bbbb cc", "", "")], 10.0, false, 46.0, w)
+    assert got.lines == 2
+    assert got.pieces[0].text == "aaaa bbbb"
+    assert got.pieces[1].text == "cc"
+    let long = flow([word("aaaaaaaaaaaaaaa", "", "")], 10.0, false, 50.0, w)
+    assert long.lines == 2
+    assert flow([word("a\nb", "", "")], 10.0, false, 50.0, w).lines == 2
+    // A word that changes style halfway stays in one piece on its line.
+    let mixed = flow([word("aaaa bb", "", ""), marrow.plugin.Span { text: "bb", bold: true }], 10.0, false, 42.0, w)
+    assert mixed.lines == 2
+    assert mixed.pieces[1].text == "bb" && mixed.pieces[1].line == 1
+}
+
+test "counting lines agrees with laying them out" {
+    let faces: Vec<f32> = []
+    for i in 0..256u64 { faces.push(0.3 + (i % 7).to_f32() * 0.07) }
+    let w = Widths { faces: move faces, mono: 0.6 }
+    let some: Vec<marrow.plugin.Span> = [
+        word("The quick brown fox jumps over the lazy dog, twice.", "", "")
+        marrow.plugin.Span { text: "bold", bold: true }
+        marrow.plugin.Span { text: ", code_that_is_long(and, on)", code: true }
+        word("  two  spaces\nand a break ", "", "")
+        word("anunbreakablewordthatislongerthanmostofthewidthshere", "", "")
+        word("end", "", "")
+    ]
+    for i in 3..60u64 {
+        let width = i.to_f32() * 11.0
+        assert lines_of(some, 14.5, false, width, w) == flow(some, 14.5, false, width, w).lines
+        for p in flow(some, 14.5, false, width, w).pieces { assert p.x + p.w <= width + 0.01 }
     }
 }

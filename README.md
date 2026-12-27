@@ -14,6 +14,7 @@ You need Blood 0.0.25 on your `PATH`, and a C compiler for it to link with:
 Then, in this folder:
 
 ```sh
+blood pkg fetch                         # the first time, and after an update that needs a new package
 blood build marrow.main -o marrow.exe    # leave off .exe outside Windows
 ```
 
@@ -29,8 +30,10 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Checks on save.** `blood check` runs in the background, then `blood test`. Errors show beside the
   line, and each test gets a green or orange mark.
 - **Git**: changes, diffs, staging, commits, pull and push, with bars beside changed lines.
-- **Plugins.** Panels, commands, keys, colors and layout are all open to change. Git is a plugin
-  itself. See [PLUGINS.md](PLUGINS.md).
+- **Markdown.** `Ctrl+Shift+V` shows the open Markdown file as a page beside the code, and it follows as
+  you type. Links, tables, task lists and highlighted code work. Pictures show as links for now.
+- **Plugins.** Panels, commands, keys, colors and layout are all open to change. Git and the Markdown
+  preview are plugins themselves. See [PLUGINS.md](PLUGINS.md).
 
 ## Keys
 
@@ -39,6 +42,7 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 | Ctrl+P, Ctrl+Shift+P, Ctrl+Shift+O | Go to a file, a command, a definition in this file |
 | Ctrl+S, F5 | Save and check, check now |
 | F8 | Go to the next problem |
+| Ctrl+Shift+V | Show or hide the Markdown preview |
 | Ctrl+Shift+K, Ctrl+Shift+D | Commit, show changes to this file |
 | Ctrl+D, Ctrl+Alt+Up or Down, Alt+click | Add a cursor |
 | Ctrl+F, then Enter, F3 or Shift+F3 | Find, next, previous |
@@ -62,6 +66,7 @@ committed.
 |---|---|
 | `app/` | The IDE. `app.blood` is its state and commands, `view.blood` draws it, `home.blood` is the start screen, `crew.blood` runs plugins |
 | `plugin/` | The small library that plugins are written with |
+| `plugins/markdown/` | The Markdown preview. Built in and run the same way as Git |
 | `plugins/git/` | The Git plugin. It's built into the program, and runs as a process of its own |
 | `examples/todos/` | A sample plugin to copy |
 | `pkg/` | Blood's window library as source. [Why it's here](pkg/README.md) |

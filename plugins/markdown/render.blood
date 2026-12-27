@@ -1,0 +1,253 @@
+/// Markdown in, blocks out.
+namespace marrow.markdown
+
+/// Where a list is: how many deep, and the mark its next paragraph should carry.
+priv struct Place {
+    lists: u64 = 0
+    quotes: u64 = 0
+    mark: str = ""
+    /// Whether the next paragraph is the first of its item.
+    fresh: bool = false
+}
+
+/// The style in force while reading a line.
+priv struct Style {
+    bold: u64 = 0
+    italic: u64 = 0
+    strike: u64 = 0
+    run: str = ""
+    arg: str = ""
+}
+
+/// Turn Markdown into blocks. `folder` is the file's own, and `root` the project's, for links.
+pub fn render(text: str, folder: str, root: str) -> Vec<marrow.plugin.Block> {
+    let out: Vec<marrow.plugin.Block> = []
+    let body = text.clone()
+    // Settings at the top, between two lines of dashes, aren't Markdown.
+    if text.starts_with("---\n") {
+        let n = text.find_from("\n---\n", 3) ?? 0
+        if n > 0 {
+            out.push(marrow.plugin.Block { kind: "code", lang: "yaml", text: text[4..n].clone() })
+            body = text[(n + 5)..text.len()].clone()
+        }
+    }
+    let at = Place {}
+    let used: Vec<str> = []
+    md.parse_events(body, .Gfm) { batch, mut lines =>
+        for i in 0..batch.events.len() {
+            // Anything but a paragraph leaves its list item's mark on a line of its own.
+            let plain = !(batch.events[i] is .Para { .. }) && !(batch.events[i] is .Item { .. })
+            if plain && at.fresh {
+                out.push(item(mut at, []))
+            }
+            match batch.events[i] {
+                .Quote { count } => at.quotes += count
+                .EndQuote { count } => at.quotes -= count
+                .Item { kind, position, task } => {
+                    if position is .First { .. } { at.lists += 1 }
+                    at.fresh = true
+                    at.mark = match task {
+                        .Checked => "[x]"
+                        .Unchecked => "[ ]"
+                        .None => match kind { .Bullet => "-", .Ordered { start } => "$start." }
+                    }
+                }
+                .EndItem => {}
+                .EndList { kind: _, count } => at.lists -= count
+                .Heading { level, text } => {
+                    let spans = read_line(text.slice(batch.text), mut lines, folder, root)
+                    let id = slug(plain_text(spans), mut used)
+                    out.push(marrow.plugin.Block { kind: "heading", level, id, quote: at.quotes, spans: move spans })
+                }
+                .Para { text, parent: _ } => {
+                    let spans = read_line(text.slice(batch.text), mut lines, folder, root)
+                    if at.fresh { out.push(item(mut at, spans)) }
+                    else if !spans.is_empty() { out.push(marrow.plugin.Block { kind: "text", indent: at.lists, quote: at.quotes, spans: move spans }) }
+                }
+                .Rule => out.push(marrow.plugin.Block { kind: "rule", quote: at.quotes })
+                .Code { info, text } => {
+                    let said = std.text.from_utf8_lossy(info.slice(batch.text)).trim()
+                    let lang: str = if said.is_empty() { "" } else { said.split(" ")[0].clone() }
+                    let code = std.text.from_utf8_lossy(text.slice(batch.text))
+                    out.push(marrow.plugin.Block { kind: "code", lang, text: no_last_break(code), indent: at.lists, quote: at.quotes })
+                }
+                .Raw { text } => {
+                    let said = without_tags(std.text.from_utf8_lossy(text.slice(batch.text))).trim()
+                    if !said.is_empty() { out.push(marrow.plugin.Block { kind: "text", indent: at.lists, quote: at.quotes, spans: [marrow.plugin.Span { text: said.replace("\n", " ") }] }) }
+                }
+                .Table { text, layout } => {
+                    let table = text.slice(batch.text)
+                    let rows: Vec<marrow.plugin.Cells> = []
+                    let head = marrow.plugin.Cells {}
+                    let align: str = ""
+                    for c in batch.columns[layout.start..layout.end] {
+                        align.push(match c.align { .Right => "r", .Center => "c", _ => "l" })
+                        head.cells.push(marrow.plugin.Cell { spans: read_cell(c.cell.slice(table), mut lines, folder, root) })
+                    }
+                    let wide = head.cells.len()
+                    rows.push(move head)
+                    for line in split_rows(table[layout.body..table.len()]) {
+                        let cuts: Vec<md.Span> = []
+                        md.split_table_row(line, mut cuts)
+                        let row = marrow.plugin.Cells {}
+                        for k in 0..wide { row.cells.push(marrow.plugin.Cell { spans: if k < cuts.len() { read_cell(cuts[k].slice(line), mut lines, folder, root) } else { [] } }) }
+                        rows.push(move row)
+                    }
+                    out.push(marrow.plugin.Block { kind: "table", quote: at.quotes, rows: move rows, align })
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn item(mut at: Place, spans: Vec<marrow.plugin.Span>) -> marrow.plugin.Block {
+    at.fresh = false
+    marrow.plugin.Block { kind: "item", mark: at.mark.clone(), indent: if at.lists > 0 { at.lists - 1 } else { 0 }, quote: at.quotes, spans: spans.clone() }
+}
+
+priv fn no_last_break(s: str) -> str { if s.ends_with("\n") { s[0..s.len() - 1].clone() } else { s.clone() } }
+
+priv fn split_rows(body: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let from: u64 = 0
+    for i in 0..body.len() {
+        if body[i] != '\n' { continue }
+        if i > from { out.push(body[from..i].to_vec()) }
+        from = i + 1
+    }
+    if from < body.len() { out.push(body[from..body.len()].to_vec()) }
+    out
+}
+
+/// What's left of HTML without its tags and comments.
+pub fn without_tags(html: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while at < html.len() {
+        let open = html.find_from("<", at) ?? html.len()
+        out.push(html[at..open])
+        if open == html.len() { break }
+        let shut = if html[open..html.len()].starts_with("<!--") { (html.find_from("-->", open) ?? html.len()) + 2 } else { html.find_from(">", open) ?? html.len() }
+        at = shut + 1
+    }
+    out
+}
+
+priv fn read_line(text: [u8], mut lines: md.Inlines, folder: str, root: str) -> Vec<marrow.plugin.Span> {
+    let out: Vec<marrow.plugin.Span> = []
+    let now = Style {}
+    lines.parse(text) { e => take(e, mut now, mut out, folder, root) }
+    out
+}
+
+priv fn read_cell(text: [u8], mut lines: md.Inlines, folder: str, root: str) -> Vec<marrow.plugin.Span> {
+    let out: Vec<marrow.plugin.Span> = []
+    let now = Style {}
+    lines.parse_cell(text) { e => take(e, mut now, mut out, folder, root) }
+    out
+}
+
+priv fn take(e: md.Inline, mut now: Style, mut out: Vec<marrow.plugin.Span>, folder: str, root: str) {
+    match e {
+        .Text { text } => add(mut out, now, std.text.from_utf8_lossy(text), false)
+        .Code { text } => add(mut out, now, std.text.from_utf8_lossy(text), true)
+        .Html { text } => if std.text.lower(std.text.from_utf8_lossy(text)).starts_with("<br") { add(mut out, now, "\n", false) }
+        .Break { kind } => add(mut out, now, if kind is .Hard { "\n" } else { " " }, false)
+        .Open { tag } => match tag { .Strong => now.bold += 1, .Em => now.italic += 1, .Del => now.strike += 1 }
+        .Close { tag } => match tag { .Strong => now.bold -= 1, .Em => now.italic -= 1, .Del => now.strike -= 1 }
+        .Autolink { kind, text, safe } => {
+            let said = std.text.from_utf8_lossy(text)
+            let url = match kind { .Email => "mailto:$said", .Www => "http://$said", _ => said.clone() }
+            if safe { link(mut now, url, folder, root) }
+            add(mut out, now, said, false)
+            now.run = ""
+            now.arg = ""
+        }
+        .Link { dest, title: _, safe } => if safe { link(mut now, std.text.from_utf8_lossy(dest), folder, root) }
+        .Image { dest, title: _, safe } => {
+            // The IDE can't show pictures yet, so its description links to the file.
+            if safe && now.run.is_empty() { link(mut now, std.text.from_utf8_lossy(dest), folder, root) }
+            add(mut out, now, "Image: ", false)
+        }
+        .EndLink | .EndImage => {
+            now.run = ""
+            now.arg = ""
+        }
+    }
+}
+
+priv fn add(mut out: Vec<marrow.plugin.Span>, now: Style, text: str, code: bool) {
+    if text.is_empty() { return }
+    out.push(marrow.plugin.Span { text: text.clone(), bold: now.bold > 0, italic: now.italic > 0, strike: now.strike > 0, code, run: now.run.clone(), arg: now.arg.clone() })
+}
+
+/// Work out what pressing a link does: a heading, a web page, another Markdown file or any file.
+priv fn link(mut now: Style, dest: str, folder: str, root: str) {
+    let low = std.text.lower(dest)
+    if dest.is_empty() { return }
+    if dest.starts_with("#") {
+        now.run = "page.go"
+        now.arg = dest[1..dest.len()].clone()
+    } else if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:") {
+        now.run = "app.browse"
+        now.arg = dest.clone()
+    } else if !low.contains(":") {
+        let end = dest.find("#") ?? dest.len()
+        let path = unescape(dest[0..end])
+        let full = std.path.normalize(if path.starts_with("/") { "$root$path" } else { std.path.join(folder, path) })
+        now.run = if is_markdown(full) { "markdown.open" } else { "go.file" }
+        now.arg = move full
+    }
+}
+
+/// `%20` and the like, as the characters they stand for.
+priv fn unescape(s: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() && hex(s.byte(i + 1)) is .Some(a) && hex(s.byte(i + 2)) is .Some(b) {
+            out.push(a * 16 + b)
+            i += 3
+            continue
+        }
+        out.push(s.byte(i))
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn hex(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { return .Some(c - '0') }
+    if c >= 'a' && c <= 'f' { return .Some(c - 'a' + 10) }
+    if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None }
+}
+
+pub fn is_markdown(path: str) -> bool {
+    let low = std.text.lower(path)
+    low.ends_with(".md") || low.ends_with(".markdown") || low.ends_with(".mdx")
+}
+
+priv fn plain_text(spans: Vec<marrow.plugin.Span>) -> str {
+    let out: str = ""
+    for s in spans { out.push(s.text) }
+    out
+}
+
+/// A heading's name in links, made the way GitHub does.
+priv fn slug(title: str, mut used: Vec<str>) -> str {
+    let out: str = ""
+    for c in std.text.lower(title).chars() {
+        let ascii = c < 128
+        let k = if ascii { c.to_u8() } else { 0 }
+        if !ascii || std.text.is_ascii_alnum(k) || k == '_' || k == '-' { std.text.push_char(mut out, c) } else if k == ' ' { out.push("-") }
+    }
+    let name = out.clone()
+    let n: u64 = 0
+    while used.contains(name) {
+        n += 1
+        name = "$out-$n"
+    }
+    used.push(name.clone())
+    name
+}

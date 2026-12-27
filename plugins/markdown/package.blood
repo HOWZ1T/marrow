@@ -1,0 +1,10 @@
+/// `marrow.markdown`: the Markdown add-on. It turns Markdown into a page the IDE can show.
+Package {
+    name: "marrow.markdown"
+    version: "0.1.0"
+    caps: [.Fs, .Stdio]
+    deps: [
+        Dep { name: "marrow.plugin", source: .Path { path: "../../plugin" } }
+        Dep { name: "md", source: .Blood }
+    ]
+}

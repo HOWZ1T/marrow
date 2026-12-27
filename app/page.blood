@@ -1,0 +1,509 @@
+/// Pages: formatted text that a plugin fills, in a tab or in a panel. Like the code view, a page is
+/// one node that paints only what's in sight.
+namespace marrow
+
+const BODY: f32 = 14.5
+/// Lines sit further apart than their letters are tall.
+const LEAD: f32 = 1.6
+/// Text wider than this is hard to read.
+const COLUMN: f32 = 760.0
+const STEP: f32 = 24.0
+
+/// How wide each letter is, for text 1 point tall, in the faces a page uses.
+struct Widths { faces: Vec<f32>, mono: f32 }
+
+const PROBE: f32 = 20.0
+
+fn Widths.read(mut v: ui.View<Msg>) -> Widths {
+    let out = Widths { faces: [], mono: v.measure_text("MMMMMMMMMM", mono(PROBE)) / 10.0 / PROBE }
+    for f in [ui.FACE_REGULAR, ui.FACE_SEMIBOLD] {
+        for c in 0..128u64 {
+            let w = if c < 32 { 0.0 } else { v.measure_text(std.text.from_utf8_lossy([c.to_u8()]), ui.Font.sized(PROBE, f)) / PROBE }
+            out.faces.push(w)
+        }
+    }
+    out
+}
+
+/// The style a stretch of text is measured and painted in.
+@derive(Copy)
+struct Face { size: f32, bold: bool, code: bool }
+
+fn Face.of(s: marrow.plugin.Span, size: f32, bold: bool) -> Face { Face { size: if s.code { size - 1.0 } else { size }, bold: bold || s.bold, code: s.code } }
+
+fn Face.font(f: Face, line: f32) -> ui.Font {
+    let base = if f.code { mono(f.size) } else if f.bold { strong(f.size) } else { face(f.size) }
+    ui.Font { line_height: line, trim_line_height: false, ..base }
+}
+
+fn Widths.letter(w: Widths, c: u32, f: Face) -> f32 {
+    f.size * (if f.code { w.mono } else if c < 128 { w.faces[c.to_u64() + (if f.bold { 128 } else { 0 })] } else if c >= 0x2e80 { 1.0 } else { 0.58 })
+}
+
+fn Widths.of(w: Widths, text: str, f: Face) -> f32 {
+    let sum: f32 = 0.0
+    for c in text.chars() { sum += w.letter(c, f) }
+    sum
+}
+
+/// A stretch of one style on one line.
+struct Piece { line: u64, x: f32, w: f32, span: u64, text: str }
+
+struct Flow { pieces: Vec<Piece>, lines: u64 = 1 }
+
+/// Break text into lines no wider than `width`.
+fn flow(spans: Vec<marrow.plugin.Span>, size: f32, bold: bool, width: f32, w: Widths) -> Flow {
+    let out = Flow { pieces: [] }
+    let x: f32 = 0.0
+    // Words can run across styles, as in "**bold**,", so a word is a list of parts.
+    let word: Vec<Piece> = []
+    let long: f32 = 0.0
+    let gap: f32 = 0.0
+    for i in 0..spans.len() {
+        let f = Face.of(spans[i], size, bold)
+        let space = w.of(" ", f)
+        let from: u64 = 0
+        let text: view str = spans[i].text
+        for k in 0..(text.len() + 1) {
+            let end = k == text.len()
+            let c: u8 = if end { 0 } else { text.byte(k) }
+            if !end && c != ' ' && c != '\n' { continue }
+            if k > from {
+                let part = text[from..k].clone()
+                let pw = w.of(part, f)
+                long += pw
+                word.push(Piece { line: 0, x: 0.0, w: pw, span: i, text: move part })
+            }
+            from = k + 1
+            if end { continue }
+            set_word(mut out, mut word, mut x, long, gap, width, w, spans, size, bold)
+            long = 0.0
+            if c == '\n' {
+                out.lines += 1
+                x = 0.0
+                gap = 0.0
+            } else { gap = if x > 0.0 { space } else { 0.0 } }
+        }
+    }
+    set_word(mut out, mut word, mut x, long, gap, width, w, spans, size, bold)
+    out
+}
+
+/// Put a finished word on this line, or on the next when it doesn't fit.
+fn set_word(mut out: Flow, mut word: Vec<Piece>, mut x: f32, long: f32, gap: f32, width: f32, w: Widths, spans: Vec<marrow.plugin.Span>, size: f32, bold: bool) {
+    if word.is_empty() { return }
+    let lead = gap
+    if x > 0.0 && x + gap + long > width {
+        out.lines += 1
+        x = 0.0
+        lead = 0.0
+    }
+    for p in word {
+        // Join it to the stretch before, so that a line is a few long pieces and not many words.
+        let n = out.pieces.len()
+        if n > 0 && out.pieces[n - 1].line == out.lines - 1 && out.pieces[n - 1].span == p.span && x + lead + p.w <= width {
+            if lead > 0.0 { out.pieces[n - 1].text.push(" ") }
+            out.pieces[n - 1].text.push(p.text)
+            out.pieces[n - 1].w += lead + p.w
+            x += lead + p.w
+            lead = 0.0
+            continue
+        }
+        x += lead
+        lead = 0.0
+        if p.w <= width {
+            if x > 0.0 && x + p.w > width {
+                out.lines += 1
+                x = 0.0
+            }
+            out.pieces.push(Piece { line: out.lines - 1, x, w: p.w, span: p.span, text: p.text.clone() })
+            x += p.w
+            continue
+        }
+        // One word wider than the page, such as a long address, breaks where it must.
+        let f = Face.of(spans[p.span], size, bold)
+        let part: str = ""
+        let pw: f32 = 0.0
+        for c in p.text.chars() {
+            let one: str = ""
+            std.text.push_char(mut one, c)
+            let cw = w.of(one, f)
+            if x + pw + cw > width && !part.is_empty() {
+                out.pieces.push(Piece { line: out.lines - 1, x, w: pw, span: p.span, text: move part })
+                out.lines += 1
+                x = 0.0
+                part = ""
+                pw = 0.0
+            }
+            part.push(one)
+            pw += cw
+        }
+        out.pieces.push(Piece { line: out.lines - 1, x, w: pw, span: p.span, text: move part })
+        x += pw
+    }
+    word.clear()
+}
+
+/// How many lines `flow` makes, without making them. A page asks this of all its text for every frame.
+fn lines_of(spans: Vec<marrow.plugin.Span>, size: f32, bold: bool, width: f32, w: Widths) -> u64 {
+    let lines: u64 = 1
+    let x: f32 = 0.0
+    let long: f32 = 0.0
+    let gap: f32 = 0.0
+    let any = false
+    for s in spans {
+        let f = Face.of(s, size, bold)
+        let space = w.of(" ", f)
+        for c in s.text.chars() {
+            if c != 32 && c != 10 {
+                long += w.letter(c, f)
+                any = true
+                continue
+            }
+            if any {
+                // Words that have to be broken are rare, and only `flow` knows how.
+                if long > width { return flow(spans, size, bold, width, w).lines }
+                if x > 0.0 && x + gap + long > width {
+                    lines += 1
+                    x = long
+                } else { x += gap + long }
+                any = false
+                long = 0.0
+            }
+            if c == 10 {
+                lines += 1
+                x = 0.0
+                gap = 0.0
+            } else { gap = if x > 0.0 { space } else { 0.0 } }
+        }
+    }
+    if long > width { return flow(spans, size, bold, width, w).lines }
+    if any && x > 0.0 && x + gap + long > width { lines + 1 } else { lines }
+}
+
+fn heading_size(level: u64) -> f32 {
+    match level { 1 => 26.0, 2 => 20.5, 3 => 17.0, 4 => 15.5, _ => 14.5 }
+}
+
+/// Where a block's own text starts.
+fn inset(b: marrow.plugin.Block) -> f32 {
+    b.quote.to_f32() * 18.0 + b.indent.to_f32() * STEP + (if b.kind == "item" { STEP } else { 0.0 })
+}
+
+const CODE: f32 = 13.0
+const CODE_LINE: f32 = 19.0
+const CELL_PAD: f32 = 10.0
+
+/// Room above and below a block's text.
+fn margins(b: marrow.plugin.Block, first: bool, last_item: bool) -> (f32, f32) {
+    match b.kind {
+        "heading" => (if first { 0.0 } else if b.level < 3 { 20.0 } else { 12.0 }, if b.level < 3 { 18.0 } else { 6.0 })
+        "item" => (0.0, if last_item { 12.0 } else { 4.0 })
+        "code" => (2.0, 16.0)
+        "table" => (2.0, 18.0)
+        "rule" => (12.0, 24.0)
+        _ => (0.0, 12.0)
+    }
+}
+
+/// How wide each column of a table is. Columns share what there is by how much they want.
+fn columns(b: marrow.plugin.Block, width: f32, w: Widths) -> Vec<f32> {
+    let want: Vec<f32> = []
+    let least: Vec<f32> = []
+    for r in 0..b.rows.len() {
+        for c in 0..b.rows[r].cells.len() {
+            let long: f32 = 0.0
+            let word: f32 = 0.0
+            for s in b.rows[r].cells[c].spans {
+                let f = Face.of(s, BODY - 0.5, r == 0)
+                long += w.of(s.text, f)
+                let run: f32 = 0.0
+                for ch in s.text.chars() {
+                    run = if ch == 32 { 0.0 } else { run + w.letter(ch, f) }
+                    word = std.num.max(word, run)
+                }
+            }
+            if c >= want.len() {
+                want.push(0.0)
+                least.push(0.0)
+            }
+            want[c] = std.num.max(want[c], long + CELL_PAD * 2.0 + 1.0)
+            least[c] = std.num.max(least[c], std.num.max(std.num.min(word, 140.0), std.num.min(long, 130.0)) + CELL_PAD * 2.0 + 1.0)
+        }
+    }
+    let all: f32 = 0.0
+    let floor: f32 = 0.0
+    for i in 0..want.len() {
+        all += want[i]
+        floor += least[i]
+    }
+    if all <= width { return want }
+    // Every column keeps room for its longest word if it can, and shares the rest.
+    if floor >= width {
+        for i in 0..least.len() { least[i] = least[i] * width / floor }
+        return least
+    }
+    let spare = (width - floor) / (all - floor)
+    for i in 0..want.len() { least[i] += (want[i] - least[i]) * spare }
+    least
+}
+
+fn code_lines(text: str, width: f32, w: Widths) -> (Vec<str>, u64) {
+    let room = (width - 28.0) / (w.mono * CODE)
+    (split_lines(text), if room > 8.0 { room.to_u64() } else { 8 })
+}
+
+/// How tall a block is without its margins.
+fn height_of(b: marrow.plugin.Block, width: f32, w: Widths) -> f32 {
+    let room = width - inset(b)
+    match b.kind {
+        "rule" => 1.0
+        "code" => {
+            let (lines, cols) = code_lines(b.text, room, w)
+            let n: u64 = 0
+            for l in lines { n += if l.is_empty() { 1 } else { (cell_of(l, l.len()) + cols - 1) / cols } }
+            n.to_f32() * CODE_LINE + 22.0
+        }
+        "table" => {
+            let cols = columns(b, room, w)
+            let sum: f32 = 0.0
+            for r in 0..b.rows.len() { sum += row_lines(b, r, cols, w).to_f32() * 22.0 + 12.0 }
+            sum
+        }
+        "heading" => {
+            let size = heading_size(b.level)
+            lines_of(b.spans, size, true, room, w).to_f32() * std.f32.round(size * 1.35)
+        }
+        _ => lines_of(b.spans, BODY, false, room, w).to_f32() * std.f32.round(BODY * LEAD)
+    }
+}
+
+fn row_lines(b: marrow.plugin.Block, r: u64, cols: Vec<f32>, w: Widths) -> u64 {
+    let most: u64 = 1
+    for c in 0..b.rows[r].cells.len() {
+        let n = lines_of(b.rows[r].cells[c].spans, BODY - 0.5, r == 0, cols[c] - CELL_PAD * 2.0, w)
+        if n > most { most = n }
+    }
+    most
+}
+
+/// Room beside the text. The column sits in the middle once it's as wide as it gets.
+fn page_left(width: f32) -> f32 {
+    let side: f32 = if width > 620.0 { 44.0 } else { 18.0 }
+    std.num.max(side, (width - COLUMN) / 2.0)
+}
+
+fn page_top(width: f32) -> f32 { if width > 620.0 { 32.0 } else { 14.0 } }
+
+/// Something on the page that can be pressed.
+struct Hit { x: f32, y: f32, w: f32, h: f32, run: str, arg: str, to: Option<f32> = .None }
+
+/// Where everything on a page goes. `ui` skips a node's content when it looks for who hears an
+/// input, so this has to be known before the node opens.
+struct Laid { w: Widths, tops: Vec<f32>, talls: Vec<f32>, width: f32, height: f32, top: f32, full: f32, end: f32, hits: Vec<Hit> }
+
+/// Paints, or with `quiet` only notes what can be pressed.
+struct Pen { p: Palette, back: ui.Color, quiet: bool, hits: Vec<Hit> = [] }
+
+fn Pen.fill(k: Pen, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, c: ui.Color) { if !k.quiet { fill(mut v, x, y, w, h, c) } }
+
+fn Pen.round(k: Pen, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, c: ui.Color, r: f32) { if !k.quiet { round(mut v, x, y, w, h, c, r) } }
+
+fn Pen.put(k: Pen, mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, c: ui.Color, f: ui.Font) { if !k.quiet { put(mut v, text, x, y, w, h, c, f) } }
+
+fn lay_page(page: Vec<marrow.plugin.Block>, at: f32, p: Palette, width: f32, height: f32, mut v: ui.View<Msg>) -> Laid {
+    let w = Widths.read(mut v)
+    let room = width - page_left(width) * 2.0
+    let tops: Vec<f32> = []
+    let talls: Vec<f32> = []
+    let y = page_top(width)
+    for i in 0..page.len() {
+        let (over, under) = margins(page[i], i == 0, i + 1 == page.len() || page[i + 1].kind != "item")
+        let tall = height_of(page[i], room, w)
+        tops.push(y + over)
+        talls.push(tall)
+        y += over + tall + under
+    }
+    let full = y + 40.0
+    let end = std.num.max(full - height, 0.0)
+    let out = Laid { w: move w, tops: move tops, talls: move talls, width, height, top: clamp_f(at, 0.0, end), full, end, hits: [] }
+    let pen = Pen { p: p.clone(), back: p.code_bg, quiet: true }
+    walk_page(page, out, mut pen, mut v)
+    for h in 0..pen.hits.len() {
+        if pen.hits[h].run != "page.go" { continue }
+        for i in 0..page.len() { if !page[i].id.is_empty() && page[i].id == pen.hits[h].arg { pen.hits[h].to = .Some(clamp_f(out.tops[i] - 14.0, 0.0, end)) } }
+    }
+    out.hits = move pen.hits
+    out
+}
+
+fn paint_page(page: Vec<marrow.plugin.Block>, l: Laid, p: Palette, mut v: ui.View<Msg>) {
+    let pen = Pen { p: p.clone(), back: p.code_bg, quiet: false }
+    walk_page(page, l, mut pen, mut v)
+    paint_thumb(l.full.to_u64(), l.top, 1.0, l.width, l.height, p, mut v)
+}
+
+/// Go over the blocks in sight.
+fn walk_page(page: Vec<marrow.plugin.Block>, l: Laid, mut pen: Pen, mut v: ui.View<Msg>) {
+    let x0 = page_left(l.width)
+    let room = l.width - x0 * 2.0
+    for i in 0..page.len() {
+        let y = l.tops[i] - l.top
+        if y > l.height || y + l.talls[i] + 20.0 < 0.0 { continue }
+        let b: view marrow.plugin.Block = page[i]
+        // The bar beside a quote runs on through the gap to the next block of the same quote.
+        for q in 0..b.quote {
+            let far = if i + 1 < page.len() && page[i + 1].quote > q { l.tops[i + 1] - l.tops[i] } else { l.talls[i] + 3.0 }
+            pen.round(mut v, x0 + q.to_f32() * 18.0, y - 3.0, 3.0, far + 3.0, pen.p.line, 1.5)
+        }
+        let x = x0 + inset(b)
+        paint_block(b, x, y, room - inset(b), l.talls[i], l.w, mut pen, mut v)
+    }
+}
+
+fn paint_block(b: marrow.plugin.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths, mut pen: Pen, mut v: ui.View<Msg>) {
+    let p = pen.p.clone()
+    match b.kind {
+        "rule" => pen.fill(mut v, x, y, room, 1.0, p.line)
+        "heading" => {
+            let size = heading_size(b.level)
+            let line = std.f32.round(size * 1.35)
+            paint_flow(flow(b.spans, size, true, room, w), b.spans, size, true, line, p.text, x, y, mut pen, mut v)
+            if b.level < 3 { pen.fill(mut v, x, y + tall + 7.0, room, 1.0, p.line) }
+        }
+        "code" => paint_code_block(b, x, y, room, tall, w, mut pen, mut v)
+        "table" => paint_table(b, x, y, room, w, mut pen, mut v)
+        _ => {
+            let line = std.f32.round(BODY * LEAD)
+            if b.kind == "item" { paint_mark(b.mark, x, y, line, w, pen, mut v) }
+            paint_flow(flow(b.spans, BODY, false, room, w), b.spans, BODY, false, line, if b.quote > 0 || b.mark == "[x]" { p.muted } else { p.text }, x, y, mut pen, mut v)
+        }
+    }
+}
+
+fn paint_mark(mark: str, x: f32, y: f32, line: f32, w: Widths, pen: Pen, mut v: ui.View<Msg>) {
+    let p = pen.p.clone()
+    if mark == "-" {
+        pen.round(mut v, x - 15.0, y + line / 2.0 - 2.0, 5.0, 5.0, p.muted, 2.5)
+    } else if mark == "[ ]" || mark == "[x]" {
+        let on = mark == "[x]"
+        pen.round(mut v, x - 22.0, y + line / 2.0 - 7.0, 14.0, 14.0, if on { p.accent } else { p.faint }, 3.5)
+        if on { pen.put(mut v, "✓", x - 19.5, y, 14.0, line, p.code_bg, ui.Font { line_height: line, trim_line_height: false, ..strong(10.5) }) }
+        else { pen.round(mut v, x - 20.7, y + line / 2.0 - 5.7, 11.4, 11.4, p.code_bg, 2.6) }
+    } else {
+        let f = Face { size: BODY, bold: false, code: false }
+        let long = w.of(mark, f)
+        pen.put(mut v, mark, x - 7.0 - long, y, long + 8.0, line, p.muted, f.font(line))
+    }
+}
+
+fn paint_flow(got: Flow, spans: Vec<marrow.plugin.Span>, size: f32, bold: bool, line: f32, color: ui.Color, x0: f32, y0: f32, mut pen: Pen, mut v: ui.View<Msg>) {
+    let p = pen.p.clone()
+    // Letters fit together a little closer than their widths say, so each piece starts where the one
+    // before it really ends.
+    let shift: f32 = 0.0
+    let last: u64 = 0
+    for q in got.pieces {
+        if q.line != last {
+            shift = 0.0
+            last = q.line
+        }
+        let s: view marrow.plugin.Span = spans[q.span]
+        let f = Face.of(s, size, bold)
+        let font = f.font(line)
+        let wide = v.measure_text(q.text, font)
+        if !(wide > 0.0) { wide = q.w }
+        let x = x0 + q.x + shift
+        let y = y0 + q.line.to_f32() * line
+        let linked = !s.run.is_empty()
+        let ink = if linked { p.accent } else if s.italic && !s.bold { p.kind } else { color }
+        if s.code { pen.round(mut v, x - 2.0, y + line / 2.0 - size * 0.7, wide + 4.0, size * 1.4, ui.Color.over_srgb(pen.back, p.text, 0.075), 4.0) }
+        pen.put(mut v, q.text, x, y, wide + 6.0, line, ink, font)
+        if linked {
+            pen.fill(mut v, x, y + line / 2.0 + size * 0.56, wide, 1.0, p.accent)
+            pen.hits.push(Hit { x, y, w: wide, h: line, run: s.run.clone(), arg: s.arg.clone() })
+        }
+        if s.strike { pen.fill(mut v, x, y + line / 2.0 + 1.0, wide, 1.0, ink) }
+        shift += wide - q.w
+    }
+}
+
+fn paint_code_block(b: marrow.plugin.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths, mut pen: Pen, mut v: ui.View<Msg>) {
+    let p = pen.p.clone()
+    pen.round(mut v, x, y, room, tall, p.line, 7.0)
+    pen.round(mut v, x + 1.0, y + 1.0, room - 2.0, tall - 2.0, ui.Color.over_srgb(pen.back, p.text, 0.035), 6.0)
+    let (lines, cols) = code_lines(b.text, room, w)
+    let cw = w.mono * CODE
+    let font = ui.Font { line_height: CODE_LINE, trim_line_height: false, ..mono(CODE) }
+    let lexer = syntax.start(b.lang)
+    let spans: Vec<syntax.Span> = []
+    let ly = y + 11.0
+    for l in lines {
+        if pen.quiet { break }
+        spans.clear()
+        syntax.lex_line(mut lexer, l, mut spans)
+        for s in spans {
+            if s.tone is .Space { continue }
+            // A long line carries on below, broken at the edge.
+            let from = s.start
+            while from < s.end {
+                let cell = cell_of(l, from)
+                let edge = (cell / cols + 1) * cols
+                let to = col_of(l, edge)
+                if to > s.end || to <= from { to = s.end }
+                pen.put(mut v, l[from..to], x + 14.0 + (cell % cols).to_f32() * cw, ly + (cell / cols).to_f32() * CODE_LINE, (to - from).to_f32() * cw + 8.0, CODE_LINE, p.tone(s.tone), font)
+                from = to
+            }
+        }
+        ly += CODE_LINE * (if l.is_empty() { 1.0 } else { ((cell_of(l, l.len()) + cols - 1) / cols).to_f32() })
+    }
+    let label = face(12.0)
+    let lw = v.measure_text("Copy", label)
+    let bx = x + room - lw - 18.0
+    pen.round(mut v, bx, y + 7.0, lw + 12.0, 22.0, p.raised, 5.0)
+    pen.put(mut v, "Copy", bx + 6.0, y + 7.0, lw + 6.0, 22.0, p.muted, ui.Font { line_height: 22.0, trim_line_height: false, ..label })
+    pen.hits.push(Hit { x: bx, y: y + 7.0, w: lw + 12.0, h: 22.0, run: "clip.copy", arg: b.text.clone() })
+}
+
+fn paint_table(b: marrow.plugin.Block, x: f32, y: f32, room: f32, w: Widths, mut pen: Pen, mut v: ui.View<Msg>) {
+    let p = pen.p.clone()
+    let cols = columns(b, room, w)
+    let wide: f32 = 0.0
+    for c in cols { wide += c }
+    let ry = y
+    for r in 0..b.rows.len() {
+        let tall = row_lines(b, r, cols, w).to_f32() * 22.0 + 12.0
+        let cx = x
+        for c in 0..b.rows[r].cells.len() {
+            let spans: view Vec<marrow.plugin.Span> = b.rows[r].cells[c].spans
+            let got = flow(spans, BODY - 0.5, r == 0, cols[c] - CELL_PAD * 2.0, w)
+            // Push each line over by the room left on it.
+            let side: u8 = if c < b.align.len() { b.align.byte(c) } else { 'l' }
+            if side != 'l' {
+                let used: Vec<f32> = Vec.filled(got.lines, 0.0)
+                for q in got.pieces { used[q.line] = q.x + q.w }
+                for i in 0..got.pieces.len() {
+                    let free = cols[c] - CELL_PAD * 2.0 - used[got.pieces[i].line]
+                    got.pieces[i].x += if side == 'r' { free } else { free / 2.0 }
+                }
+            }
+            paint_flow(got, spans, BODY - 0.5, r == 0, 22.0, p.text, cx + CELL_PAD, ry + 6.0, mut pen, mut v)
+            cx += cols[c]
+        }
+        ry += tall
+        pen.fill(mut v, x, ry - 1.0, wide, 1.0, if r == 0 { p.faint } else { p.line })
+    }
+}
+
+/// What a press at a place on the page does.
+fn hit_at(hits: Vec<Hit>, x: f32, y: f32, panel: str, owner: Option<u64>) -> Option<Msg> {
+    for h in hits {
+        if x < h.x || x > h.x + h.w || y < h.y || y > h.y + h.h { continue }
+        if h.run == "page.go" {
+            let to = h.to ?? return .None
+            return .Some(Msg.PageTo { panel: panel.clone(), top: to })
+        }
+        return .Some(Msg.Act { run: h.run.clone(), arg: h.arg.clone(), confirm: "", owner })
+    }
+    .None
+}

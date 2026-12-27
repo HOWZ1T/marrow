@@ -6,6 +6,8 @@
 /// what it means.
 namespace marrow
 
+/// A tab's room beside its name: the space around it and the cross.
+const TAB_PAD: f32 = 48.0
 const TAB_H: f32 = 36.0
 const STATUS_H: f32 = 26.0
 const HEAD_H: f32 = 30.0
@@ -177,7 +179,7 @@ fn draw_slot(a: App, p: Palette, key: str, panels: Vec<u64>, width: f32, height:
             draw_field(p, a.panels[k], f, a.typing == a.panels[k].id, width, mut v)
             list_h -= FIELD_H
         }
-        draw_rows(a, p, k, width, list_h, mut v)
+        if a.panels[k].page.is_empty() { draw_rows(a, p, k, width, list_h, mut v) } else { draw_page_panel(a.panels[k], p, width, list_h, mut v) }
     }
 }
 
@@ -282,16 +284,26 @@ fn draw_tabs(a: App, p: Palette, width: f32, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
     let on = v.style(ui.Style { bg: .Some(p.code_bg), clip_children: true })
     let off = v.style(ui.Style { hover_bg: .Some(p.hover), clip_children: true })
-    let name_on = ink(mut v, p.text, face(13.0))
-    let name_off = ink(mut v, p.muted, face(13.0))
     let shut = v.style(ui.Style { hover_bg: .Some(p.line), radius: 4.0 })
+    let clip = v.style(ui.Style { clip_children: true })
+    // Tabs are as wide as their names until they no longer fit. Then the long ones give way.
+    let wides: Vec<f32> = []
+    let all: f32 = 0.0
+    for d in a.docs {
+        let w = std.f32.ceil(v.measure_text(d.name, face(13.0))) + 1.0
+        wides.push(w)
+        all += w + TAB_PAD
+    }
+    let most = if all > width { std.num.max(width / a.docs.len().to_f32() - TAB_PAD, 24.0) } else { width }
     v.row("tabs", ui.Box { style: bar, ..ui.Box.fixed(width, TAB_H) }) { mut v =>
         for i in 0..a.docs.len() {
             let live = i == a.active
             let dirty = a.docs[i].buf.is_dirty()
             v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: TAB_H }, align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: if live { on } else { off } }) { mut v =>
                 v.on_click(.Tab(i))
-                v.text("n", a.docs[i].name, if live { name_on } else { name_off })
+                v.stack("n", ui.Box { style: clip, ..ui.Box.fixed(at_most(wides[i], most), 20.0) }) { mut v =>
+                    put(mut v, a.docs[i].name, 0.0, 0.0, wides[i] + 8.0, 20.0, if live { p.text } else { p.muted }, ui.Font { line_height: 20.0, trim_line_height: false, ..face(13.0) })
+                }
                 v.stack("x", ui.Box { style: shut, ..ui.Box.fixed(18.0, 18.0) }) { mut v =>
                     v.on_click(.CloseAt(i))
                     if dirty { round(mut v, 5.5, 5.5, 7.0, 7.0, p.accent, 3.5) } else {
@@ -322,6 +334,10 @@ fn draw_code(a: App, p: Palette, width: f32, height: f32, defs: u64, mut v: ui.V
     let ext = Extent { rows: (height / t.line).to_u64(), cols: if room > 10.0 { room.to_u64() } else { 10 }, defs }
     let top = if a.has_doc() { a.docs[a.active].top } else { 0.0 }
     let left = if a.has_doc() { a.docs[a.active].left } else { 0.0 }
+    if a.on_page() {
+        draw_page_tab(a, p, width, height, ext, mut v)
+        return
+    }
     let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
     v.stack("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
         if a.has_doc() {
@@ -342,6 +358,41 @@ fn draw_code(a: App, p: Palette, width: f32, height: f32, defs: u64, mut v: ui.V
             .Move => if a.selecting { .Send(Msg.DragTo { line, cell, ext }) } else { .Pass }
             .Up { button: _ } | .Cancel => .Send(Msg.Release)
             .Wheel { dx, dy, precise: _ } => .Send(Msg.Wheel { dx: dx / cw, dy: dy / t.line })
+            _ => .Pass
+        }
+    })
+}
+
+/// The page in the front tab. It takes the code view's place, and the keyboard with it.
+fn draw_page_tab(a: App, p: Palette, width: f32, height: f32, base_ext: Extent, mut v: ui.View<Msg>) {
+    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
+    let d: view Doc = a.docs[a.active]
+    let l = lay_page(d.page, d.top, p, width, height, mut v)
+    v.stack("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v => paint_page(d.page, l, p, mut v) }
+    let ext = Extent { tall: height, end: l.end, ..base_ext }
+    let owner = d.owner
+    v.on_input({ move e =>
+        match e.kind {
+            .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods, ext })
+            .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
+            .Down { button, clicks: _ } => if button is .Left && hit_at(l.hits, e.x, e.y, "", owner) is .Some(m) { .Send(move m) } else { .Take }
+            .Wheel { dx: _, dy, precise: _ } => .Send(Msg.PageTo { panel: "", top: clamp_f(l.top + dy, 0.0, l.end) })
+            _ => .Pass
+        }
+    })
+}
+
+/// A page in a panel.
+fn draw_page_panel(panel: Panel, p: Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
+    let l = lay_page(panel.page, panel.top, p, width, height, mut v)
+    v.stack(panel.id, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v => paint_page(panel.page, l, p, mut v) }
+    let id = panel.id.clone()
+    let owner = panel.owner
+    v.on_input({ move e =>
+        match e.kind {
+            .Down { button, clicks: _ } => if button is .Left && hit_at(l.hits, e.x, e.y, id, owner) is .Some(m) { .Send(move m) } else { .Pass }
+            .Wheel { dx: _, dy, precise: _ } => .Send(Msg.PageTo { panel: id.clone(), top: clamp_f(l.top + dy, 0.0, l.end) })
             _ => .Pass
         }
     })
@@ -552,7 +603,7 @@ fn draw_status(a: App, q: Palette, width: f32, mut v: ui.View<Msg>) {
         }
         if !a.note.is_empty() { v.text("note", a.note, alert) }
         v.space()
-        if a.has_doc() {
+        if a.has_doc() && !a.on_page() {
             let c = a.docs[a.active].buf.main()
             let n = a.docs[a.active].buf.carets.len()
             if n > 1 { v.text("many", "$n cursors", soft) }

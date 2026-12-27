@@ -15,6 +15,7 @@ pub const VERSION: u64 = 1
 /// | `opened`, `saved`, `closed` | to a file | `path` |
 /// | `focus` | the window came to the front | |
 /// | `changed` | the open file was edited, after `watch` | `path`, `text` |
+/// | `active` | another file came to the front | `path` |
 /// | `run` | a command, a button or a field was used | `run`, `arg`, and the file, place and selected `text` |
 @derive(std.Json)
 pub struct Event {
@@ -88,23 +89,73 @@ pub struct Mark {
     @std.Json(omit_empty: true) pub text: str = ""
 }
 
+/// A stretch of text in one style. With `run`, a press runs that command.
+@derive(std.Json)
+pub struct Span {
+    /// A line break in it starts a new line.
+    pub text: str
+    pub bold: bool = false
+    pub italic: bool = false
+    pub code: bool = false
+    pub strike: bool = false
+    @std.Json(omit_empty: true) pub run: str = ""
+    @std.Json(omit_empty: true) pub arg: str = ""
+}
+
+@derive(std.Json)
+pub struct Cell { pub spans: Vec<Span> = [] }
+
+@derive(std.Json)
+pub struct Cells { pub cells: Vec<Cell> = [] }
+
+/// A piece of a page, one under the other.
+///
+/// | `kind` | Shows | Fields |
+/// |---|---|---|
+/// | `text` | a paragraph | `spans`, `indent` |
+/// | `heading` | a heading | `spans`, `level` from 1 to 6, `id` for links to it |
+/// | `item` | a list item | `spans`, `indent`, `mark`: `-`, a number such as `1.`, `[ ]` or `[x]` |
+/// | `code` | code, with a button that copies it | `text`, `lang`, `indent` |
+/// | `table` | a table | `rows`, the first being its header, and `align`: `l`, `c` or `r` for each column |
+/// | `rule` | a line across | |
+@derive(std.Json)
+pub struct Block {
+    pub kind: str
+    @std.Json(omit_empty: true) pub id: str = ""
+    @std.Json(omit_empty: true) pub spans: Vec<Span> = []
+    pub level: u64 = 0
+    /// How far in, in steps.
+    pub indent: u64 = 0
+    /// How many quotes it's inside.
+    pub quote: u64 = 0
+    @std.Json(omit_empty: true) pub mark: str = ""
+    @std.Json(omit_empty: true) pub text: str = ""
+    @std.Json(omit_empty: true) pub lang: str = ""
+    @std.Json(omit_empty: true) pub rows: Vec<Cells> = []
+    @std.Json(omit_empty: true) pub align: str = ""
+}
+
 /// Something a plugin asks of the IDE.
 ///
 /// | `do` | Does | Fields |
 /// |---|---|---|
 /// | `panel` | adds or replaces a panel | `id`, `title`, `slot`, `rows`, `buttons`, `field`, `badge`, `tone`, `text` when it's empty |
+/// | `remove` | takes one of this plugin's panels away | `id` |
 /// | `command` | adds a command to the palette | `id`, `title`, `keys` |
 /// | `status` | sets an item in the status bar | `id`, `text`, `tone`, `run` |
 /// | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
 /// | `paths` | replaces this plugin's marks on file names | `marks` |
 /// | `open` | opens a file | `path`, `line`, `col` |
 /// | `show` | opens a read-only tab | `id`, `title`, `text`, `lang` |
+/// | `refresh` | the same, but only for a tab that's still open, and leaves the front tab alone | |
 /// | `edit` | changes an open file, as one undo step | `path`, `line`, `col`, `end_line`, `end_col`, `text` |
 /// | `clear` | empties a panel's field | `id` |
 /// | `reload` | rereads the tree and the open files from disk | |
 /// | `note` | shows a line in the status bar | `text` |
 /// | `run` | runs one of the IDE's commands | `run`, `arg` |
 /// | `watch` | asks for `changed` events | |
+///
+/// `panel` and `show` both take `blocks` too, for a page of formatted text in place of rows or code.
 ///
 /// `slot` is `left`, `left-bottom`, `right` or `bottom`, and the user's settings can overrule it.
 /// A tone is `text`, `muted`, `faint`, `accent`, `good`, `bad`, `warn`, `keyword`, `string`,
@@ -131,6 +182,7 @@ pub struct Act {
     pub end_line: u64 = 0
     pub end_col: u64 = 0
     @std.Json(omit_empty: true) pub marks: Vec<Mark> = []
+    @std.Json(omit_empty: true) pub blocks: Vec<Block> = []
 }
 
 pub fn Act.encode(a: Act) -> str { std.json.encode(a) }

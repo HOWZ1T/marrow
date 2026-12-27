@@ -1,0 +1,51 @@
+namespace marrow.markdown
+
+priv fn on(what: str, path: str, text: str) -> marrow.plugin.Event { marrow.plugin.Event { on: what.clone(), path: path.clone(), text: text.clone(), root: "/p" } }
+
+priv fn press(run: str, path: str) -> marrow.plugin.Event { marrow.plugin.Event { on: "run", run: run.clone(), path: path.clone() } }
+
+test "the preview follows typing and the file in front" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        assert s.hear(on("start", "", "")).len() == 3
+        let _ = s.hear(on("changed", "/p/a.md", "# One"))
+        let shown = s.hear(press("markdown.preview", "/p/a.md"))
+        assert shown[0].verb == "panel"
+        assert shown[0].badge == "a.md"
+        assert shown[0].blocks[0].kind == "heading"
+        let next = s.hear(on("changed", "/p/a.md", "Two"))
+        assert next.len() == 1
+        assert next[0].blocks[0].kind == "text"
+        // Other files leave it alone.
+        assert s.hear(on("active", "/p/b.blood", "")).is_empty()
+        assert s.hear(on("changed", "/p/c.md", "Three")).is_empty()
+        assert s.hear(on("active", "/p/c.md", ""))[0].badge == "c.md"
+    }
+}
+
+test "the same command puts it away" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        let _ = s.hear(on("changed", "/p/a.md", "x"))
+        let _ = s.hear(press("markdown.preview", "/p/a.md"))
+        assert s.hear(press("markdown.preview", "/p/a.md"))[0].verb == "remove"
+        assert s.hear(on("changed", "/p/a.md", "y")).is_empty()
+    }
+}
+
+test "a preview in a tab keeps up without coming to the front" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        let _ = s.hear(on("changed", "/p/a.md", "x"))
+        assert s.hear(press("markdown.tab", "/p/a.md"))[0].verb == "show"
+        let next = s.hear(on("changed", "/p/a.md", "y"))
+        assert next.len() == 1 && next[0].verb == "refresh" && next[0].id == "/p/a.md"
+    }
+}
+
+test "with no Markdown file it says so" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        assert s.hear(press("markdown.preview", "/p/a.blood"))[0].verb == "note"
+    }
+}
