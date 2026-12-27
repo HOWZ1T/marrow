@@ -1,0 +1,26 @@
+namespace marrow.markdown
+
+priv fn goes(text: str) -> str {
+    for s in render(text, "/p/docs", "/p")[0].spans { if !s.run.is_empty() { return "${s.run} ${s.arg}" } }
+    ""
+}
+
+test "where links go" {
+    assert goes("[x](https://a.b/c)") == "app.browse https://a.b/c"
+    assert goes("[x](#my-part)") == "page.go my-part"
+    assert goes("[x](../README.md#top)") == "markdown.open /p/README.md"
+    assert goes("[x](/app/main.blood)") == "go.file /p/app/main.blood"
+    assert goes("[x](a%20b.txt)") == "go.file /p/docs/a b.txt"
+    assert goes("https://a.b") == "app.browse https://a.b"
+}
+
+test "links that could run something aren't links" {
+    assert goes("[x](javascript:alert)") == ""
+    assert goes("[x](file:///etc/passwd)") == ""
+}
+
+test "links on Windows keep the drive" {
+    let got = render("[x](../a.md) [y](/b.txt)", "C:/p/docs", "C:/p")[0].spans.clone()
+    assert got.any { s => s.arg == "C:/p/a.md" }
+    assert got.any { s => s.arg == "C:/p/b.txt" }
+}

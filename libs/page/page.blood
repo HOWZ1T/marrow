@@ -1,0 +1,80 @@
+/// Formatted text as data: paragraphs, headings, lists, code and tables.
+///
+/// A page is a `Vec<page.Block>`. Something that makes text (a Markdown reader, a plugin, a report) builds one,
+/// and something that shows text paints it. Neither has to know the other, and since every type here turns into
+/// JSON, they can be separate programs.
+namespace page
+
+/// A stretch of text in one style. With `run`, it's a link: `run` says what a press does, and `arg` to
+/// what. Both are up to whoever shows the page.
+@derive(std.Json)
+pub struct Span {
+    /// A line break in it starts a new line.
+    pub text: str
+    pub bold: bool = false
+    pub italic: bool = false
+    pub code: bool = false
+    pub strike: bool = false
+    @std.Json(omit_empty: true) pub run: str = ""
+    @std.Json(omit_empty: true) pub arg: str = ""
+}
+
+@derive(std.Json)
+pub struct Cell { pub spans: Vec<Span> = [] }
+
+@derive(std.Json)
+pub struct Cells { pub cells: Vec<Cell> = [] }
+
+/// A piece of a page, one under the other.
+///
+/// | `kind` | Shows | Fields |
+/// |---|---|---|
+/// | `text` | a paragraph | `spans`, `indent` |
+/// | `heading` | a heading | `spans`, `level` from 1 to 6, `id` for links to it |
+/// | `item` | a list item | `spans`, `indent`, `mark`: `-`, a number such as `1.`, `[ ]` or `[x]` |
+/// | `code` | code, with a button that copies it | `text`, `lang`, `indent` |
+/// | `table` | a table | `rows`, the first being its header, and `align`: `l`, `c` or `r` for each column |
+/// | `rule` | a line across | |
+@derive(std.Json)
+pub struct Block {
+    pub kind: str
+    @std.Json(omit_empty: true) pub id: str = ""
+    @std.Json(omit_empty: true) pub spans: Vec<Span> = []
+    pub level: u64 = 0
+    /// How far in, in steps.
+    pub indent: u64 = 0
+    /// How many quotes it's inside.
+    pub quote: u64 = 0
+    @std.Json(omit_empty: true) pub mark: str = ""
+    @std.Json(omit_empty: true) pub text: str = ""
+    @std.Json(omit_empty: true) pub lang: str = ""
+    @std.Json(omit_empty: true) pub rows: Vec<Cells> = []
+    @std.Json(omit_empty: true) pub align: str = ""
+}
+
+/// A page's words without their styles.
+pub fn plain(spans: Vec<Span>) -> str {
+    let out: str = ""
+    for s in spans { out.push(s.text) }
+    out
+}
+
+/// Change every link on the page, table cells included. `f` gets the old `run` and `arg` and returns the new
+/// ones. An empty `run` makes it plain text.
+pub fn relink(mut blocks: Vec<Block>, f: |str, str| -> (str, str)) {
+    for i in 0..blocks.len() {
+        relink_spans(mut blocks[i].spans, f)
+        for r in 0..blocks[i].rows.len() {
+            for c in 0..blocks[i].rows[r].cells.len() { relink_spans(mut blocks[i].rows[r].cells[c].spans, f) }
+        }
+    }
+}
+
+priv fn relink_spans(mut spans: Vec<Span>, f: |str, str| -> (str, str)) {
+    for i in 0..spans.len() {
+        if spans[i].run.is_empty() { continue }
+        let (run, arg) = f(spans[i].run, spans[i].arg)
+        spans[i].arg = if run.is_empty() { "" } else { move arg }
+        spans[i].run = move run
+    }
+}

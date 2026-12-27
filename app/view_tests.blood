@@ -61,7 +61,7 @@ test "clicking a definition jumps to it" {
         let r = Rig.open("fn a() {}\n\nfn b() {}")
         r.click(row("files", 1), 30.0, 10.0)
         r.click(row("definitions", 2), 30.0, 10.0)
-        assert r.held.app.docs[0].buf.main().head == Pos { line: 2, col: 0 }
+        assert r.held.app.docs[0].buf.main().head == textbuf.Pos { line: 2, col: 0 }
     }
 }
 
@@ -73,7 +73,7 @@ test "a click lands on the character under it and a drag selects" {
         let cw = r.scene.draft.measure_text("MMMMMMMMMM", mono(14.0)) / 10.0
         let x0 = at.x + 3.0 * cw + 34.0
         r.send(.Down { x: x0 + 6.0 * cw, y: at.y + 10.0 })
-        assert r.held.app.docs[0].buf.main().head == Pos { line: 0, col: 6 }
+        assert r.held.app.docs[0].buf.main().head == textbuf.Pos { line: 0, col: 6 }
         r.send(.Move { x: x0 + 11.0 * cw, y: at.y + 10.0 })
         r.send(.Up { x: x0 + 11.0 * cw, y: at.y + 10.0 })
         assert r.held.app.docs[0].buf.copy_text() == "world"
@@ -152,23 +152,23 @@ test "a plugin's panel takes presses and typing like any other" {
         r.held.app.plugins = [Plugin { name: "x", run: ["x"], live: true }]
         let asks: Vec<Ask> = []
         let asks: Vec<Ask> = []
-        r.held.app.take(0, marrow.plugin.Act { verb: "panel", id: "todo", title: "To do", slot: "right", field: .Some(marrow.plugin.Field { hint: "Add", run: "todo.add" })
-            rows: [marrow.plugin.Row { text: "One", run: "todo.open", arg: "1", buttons: [marrow.plugin.Button { label: "Done", run: "todo.done", arg: "1", confirm: "Sure?" }] }] }, mut asks)
+        r.held.app.take(0, marrow_plugin.Act { verb: "panel", id: "todo", title: "To do", slot: "right", field: .Some(marrow_plugin.Field { hint: "Add", run: "todo.add" })
+            rows: [marrow_plugin.Row { text: "One", run: "todo.open", arg: "1", buttons: [marrow_plugin.Button { label: "Done", run: "todo.done", arg: "1", confirm: "Sure?" }] }] }, mut asks)
         r.scene.invalidate()
         r.frame()
         let slot = ui.key("root").child("body").child("right")
         r.click(slot.child("field").child("box"), 40.0, 10.0)
         r.send(.Commit { text: "milk" })
         r.send(.Key { key: .Enter })
-        let sent = marrow.plugin.Event.decode(r.held.app.outbox[0].1)?
+        let sent = marrow_plugin.Event.decode(r.held.app.outbox[0].1)?
         assert sent.run == "todo.add" && sent.arg == "milk"
 
         r.click(slot.child("todo").index(0), 40.0, 10.0)
-        assert marrow.plugin.Event.decode(r.held.app.outbox[1].1)?.run == "todo.open"
+        assert marrow_plugin.Event.decode(r.held.app.outbox[1].1)?.run == "todo.open"
         r.click(slot.child("todo").index(0).index(0), 8.0, 8.0)
         assert r.held.app.outbox.len() == 2 && r.held.app.note == "Sure?"
         r.click(slot.child("todo").index(0).index(0), 8.0, 8.0)
-        assert marrow.plugin.Event.decode(r.held.app.outbox[2].1)?.run == "todo.done"
+        assert marrow_plugin.Event.decode(r.held.app.outbox[2].1)?.run == "todo.done"
     }
 }
 
@@ -198,20 +198,20 @@ test "the start screen hears the keyboard, and Remove doesn't open the project" 
     }
 }
 
-fn word(text: str, run: str, arg: str) -> marrow.plugin.Span { marrow.plugin.Span { text: text.clone(), run: run.clone(), arg: arg.clone() } }
+fn word(text: str, run: str, arg: str) -> page.Span { page.Span { text: text.clone(), run: run.clone(), arg: arg.clone() } }
 
 test "a page follows its links, copies code and scrolls no further than its end" {
     provide { std.sys.MemFs } {
         let r = Rig.open("fn main() {}")
-        let blocks: Vec<marrow.plugin.Block> = [
-            marrow.plugin.Block { kind: "text", spans: [word("down", "page.go", "end")] }
-            marrow.plugin.Block { kind: "code", text: "let a = 1", lang: "blood" }
+        let blocks: Vec<page.Block> = [
+            page.Block { kind: "text", spans: [word("down", "page.go", "end")] }
+            page.Block { kind: "code", text: "let a = 1", lang: "blood" }
         ]
-        for i in 0..60u64 { blocks.push(marrow.plugin.Block { kind: "item", mark: "-", spans: [word("line $i", "", "")] }) }
-        blocks.push(marrow.plugin.Block { kind: "heading", level: 2, id: "end", spans: [word("End", "", "")] })
+        for i in 0..60u64 { blocks.push(page.Block { kind: "item", mark: "-", spans: [word("line $i", "", "")] }) }
+        blocks.push(page.Block { kind: "heading", level: 2, id: "end", spans: [word("End", "", "")] })
         r.held.app.plugins.push(Plugin { name: "x", run: [] })
         let asks: Vec<Ask> = []
-        r.held.app.take(0, marrow.plugin.Act { verb: "show", id: "p", title: "Page", blocks: move blocks }, mut asks)
+        r.held.app.take(0, marrow_plugin.Act { verb: "show", id: "p", title: "Page", blocks: move blocks }, mut asks)
         r.frame()
         assert r.held.app.on_page()
         let code = code_id()
@@ -239,7 +239,7 @@ test "words wrap at spaces and long ones break" {
     assert long.lines == 2
     assert flow([word("a\nb", "", "")], 10.0, false, 50.0, w).lines == 2
     // A word that changes style halfway stays in one piece on its line.
-    let mixed = flow([word("aaaa bb", "", ""), marrow.plugin.Span { text: "bb", bold: true }], 10.0, false, 42.0, w)
+    let mixed = flow([word("aaaa bb", "", ""), page.Span { text: "bb", bold: true }], 10.0, false, 42.0, w)
     assert mixed.lines == 2
     assert mixed.pieces[1].text == "bb" && mixed.pieces[1].line == 1
 }
@@ -248,10 +248,10 @@ test "counting lines agrees with laying them out" {
     let faces: Vec<f32> = []
     for i in 0..256u64 { faces.push(0.3 + (i % 7).to_f32() * 0.07) }
     let w = Widths { faces: move faces, mono: 0.6 }
-    let some: Vec<marrow.plugin.Span> = [
+    let some: Vec<page.Span> = [
         word("The quick brown fox jumps over the lazy dog, twice.", "", "")
-        marrow.plugin.Span { text: "bold", bold: true }
-        marrow.plugin.Span { text: ", code_that_is_long(and, on)", code: true }
+        page.Span { text: "bold", bold: true }
+        page.Span { text: ", code_that_is_long(and, on)", code: true }
         word("  two  spaces\nand a break ", "", "")
         word("anunbreakablewordthatislongerthanmostofthewidthshere", "", "")
         word("end", "", "")

@@ -1,0 +1,6 @@
+/// `outline`: the definitions in a Blood file, read from its text.
+Package {
+    name: "outline"
+    version: "0.1.0"
+    caps: []
+}

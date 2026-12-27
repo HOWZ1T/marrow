@@ -1,13 +1,13 @@
-namespace marrow.markdown
+namespace page.md
 
-priv fn page(text: str) -> Vec<marrow.plugin.Block> { render(text, "/p/docs", "/p") }
+priv fn made(text: str) -> Vec<page.Block> { render(text) }
 
 /// A page in short: one line for each block.
 priv fn brief(text: str) -> str {
     let out: str = ""
-    for b in page(text) {
+    for b in made(text) {
         if !out.is_empty() { out.push("\n") }
-        let said = if b.kind == "code" { b.text.clone() } else { plain_text(b.spans) }
+        let said = if b.kind == "code" { b.text.clone() } else { page.plain(b.spans) }
         out.push("${b.kind}${b.level}/${b.indent}/${b.quote}/${b.mark} $said")
     }
     out
@@ -32,7 +32,7 @@ test "a second paragraph sits under its item" {
 test "quotes" { assert brief("> said\n> > again\n\nend") == "text0/0/1/ said\ntext0/0/2/ again\ntext0/0/0/ end" }
 
 test "code keeps its language and its breaks" {
-    let got = page("```blood title\nlet a = 1\n\nlet b = 2\n```\n")
+    let got = made("```blood title\nlet a = 1\n\nlet b = 2\n```\n")
     assert got.len() == 1
     assert got[0].lang == "blood"
     assert got[0].text == "let a = 1\n\nlet b = 2"
@@ -41,18 +41,18 @@ test "code keeps its language and its breaks" {
 test "settings at the top show as code" { assert brief("---\ntitle: x\n---\n# Hi\n") == "code0/0/0/ title: x\nheading1/0/0/ Hi" }
 
 test "tables" {
-    let got = page("| a | b |\n|---|--:|\n| 1 | `2` |\n| 3 |\n")
+    let got = made("| a | b |\n|---|--:|\n| 1 | `2` |\n| 3 |\n")
     assert got.len() == 1
     assert got[0].kind == "table"
     assert got[0].rows.len() == 3
     assert got[0].align == "lr"
-    assert plain_text(got[0].rows[1].cells[1].spans) == "2"
+    assert page.plain(got[0].rows[1].cells[1].spans) == "2"
     assert got[0].rows[1].cells[1].spans[0].code
     assert got[0].rows[2].cells.len() == 2
 }
 
 test "styles" {
-    let s = page("a **b** *c* ~~d~~ `e`")[0].spans.clone()
+    let s = made("a **b** *c* ~~d~~ `e`")[0].spans.clone()
     assert s.any { x => x.text == "b" && x.bold }
     assert s.any { x => x.text == "c" && x.italic }
     assert s.any { x => x.text == "d" && x.strike }
@@ -60,17 +60,15 @@ test "styles" {
 }
 
 priv fn goes(text: str) -> str {
-    for s in page(text)[0].spans { if !s.run.is_empty() { return "${s.run} ${s.arg}" } }
+    for s in made(text)[0].spans { if !s.run.is_empty() { return "${s.run} ${s.arg}" } }
     ""
 }
 
-test "where links go" {
-    assert goes("[x](https://a.b/c)") == "app.browse https://a.b/c"
-    assert goes("[x](#my-part)") == "page.go my-part"
-    assert goes("[x](../README.md#top)") == "markdown.open /p/README.md"
-    assert goes("[x](/app/main.blood)") == "go.file /p/app/main.blood"
-    assert goes("[x](a%20b.txt)") == "go.file /p/docs/a b.txt"
-    assert goes("https://a.b") == "app.browse https://a.b"
+test "links keep their address" {
+    assert goes("[x](https://a.b/c)") == "link https://a.b/c"
+    assert goes("[x](#my-part)") == "link #my-part"
+    assert goes("[x](../README.md#top)") == "link ../README.md#top"
+    assert goes("https://a.b") == "link https://a.b"
 }
 
 test "links that could run something aren't links" {
@@ -79,7 +77,7 @@ test "links that could run something aren't links" {
 }
 
 test "headings are named the way GitHub names them" {
-    let got = page("# What's new?\n# What's new?\n## `a_b` c-d\n")
+    let got = made("# What's new?\n# What's new?\n## `a_b` c-d\n")
     assert got[0].id == "whats-new"
     assert got[1].id == "whats-new-1"
     assert got[2].id == "a_b-c-d"
@@ -91,8 +89,9 @@ test "HTML leaves only its words" {
     assert without_tags("a <b") == "a "
 }
 
-test "links on Windows keep the drive" {
-    let got = render("[x](../a.md) [y](/b.txt)", "C:/p/docs", "C:/p")[0].spans.clone()
-    assert got.any { s => s.arg == "C:/p/a.md" }
-    assert got.any { s => s.arg == "C:/p/b.txt" }
+test "the README's example works" {
+    let p = page.md.render("# Hi\n\nGo [here](https://example.com).")
+    page.relink(mut p, { _run, address => ("open", address.clone()) })
+    assert p[0].id == "hi"
+    assert p[1].spans[1].run == "open"
 }

@@ -152,7 +152,7 @@ fn project_row(a: App, h: Home, p: Palette, i: u64, mut v: ui.View<Msg>) {
             v.text("p", a.short_path(folder_of(r.path)), soft)
         }
         if gone { v.text("g", "Not found", bad) } else { v.text("t", ago(r.opened, h.now), soft) }
-        draw_button(p, marrow.plugin.Button { label: "Remove", run: "project.forget", arg: r.path.clone() }, .None, 0, mut v)
+        draw_button(p, marrow_plugin.Button { label: "Remove", run: "project.forget", arg: r.path.clone() }, .None, 0, mut v)
     }
 }
 

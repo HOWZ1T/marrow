@@ -21,11 +21,11 @@ pub struct Panel {
     /// The plugin it belongs to. The IDE's own have none.
     owner: Option<u64> = .None
     slot: Slot
-    rows: Vec<marrow.plugin.Row> = []
+    rows: Vec<marrow_plugin.Row> = []
     /// Formatted text, in place of rows. Then `top` is in points.
-    page: Vec<marrow.plugin.Block> = []
-    buttons: Vec<marrow.plugin.Button> = []
-    field: Option<marrow.plugin.Field> = .None
+    page: Vec<page.Block> = []
+    buttons: Vec<marrow_plugin.Button> = []
+    field: Option<marrow_plugin.Field> = .None
     /// Said when there are no rows.
     empty: str = ""
     badge: str = ""
@@ -72,9 +72,9 @@ pub fn Panel.follow(mut p: Panel, rows: u64) {
 
 // ---- the panels that come with the IDE ----
 
-const GROUPS: [DefKind; 10] = [.Struct, .Enum, .Type, .Trait, .Impl, .Service, .Layer, .Const, .Fn, .Test]
+const GROUPS: [outline.DefKind; 10] = [.Struct, .Enum, .Type, .Trait, .Impl, .Service, .Layer, .Const, .Fn, .Test]
 
-fn group_name(k: DefKind) -> str {
+fn group_name(k: outline.DefKind) -> str {
     match k {
         .Struct => "Structs"
         .Enum => "Enums"
@@ -89,20 +89,20 @@ fn group_name(k: DefKind) -> str {
     }
 }
 
-fn def_id(d: Def) -> str { "${d.line}:${d.name}" }
+fn def_id(d: outline.Def) -> str { "${d.line}:${d.name}" }
 
 /// The open file's definitions, grouped by what they are and in file order within a group.
-pub fn defs_rows(defs: Vec<Def>, tests: Vec<TestRow>) -> Vec<marrow.plugin.Row> {
-    let out: Vec<marrow.plugin.Row> = []
+pub fn defs_rows(defs: Vec<outline.Def>, tests: Vec<TestRow>) -> Vec<marrow_plugin.Row> {
+    let out: Vec<marrow_plugin.Row> = []
     for k in GROUPS {
         let count: u64 = 0
         for d in defs { if d.kind == k { count += 1 } }
         if count == 0 { continue }
-        out.push(marrow.plugin.Row { id: group_name(k), text: group_name(k), detail: "$count", heading: true })
+        out.push(marrow_plugin.Row { id: group_name(k), text: group_name(k), detail: "$count", heading: true })
         for d in defs {
             if d.kind != k { continue }
             let (icon, tone) = icon_of(k, verdict_of(tests, d))
-            out.push(marrow.plugin.Row {
+            out.push(marrow_plugin.Row {
                 id: def_id(d), text: d.name.clone(), icon: move icon, tone: move tone, indent: 1
                 run: "go.line", arg: "${d.line + 1}"
             })
@@ -112,7 +112,7 @@ pub fn defs_rows(defs: Vec<Def>, tests: Vec<TestRow>) -> Vec<marrow.plugin.Row> 
 }
 
 /// The verdict on the test titled `d`, when the last run had it.
-pub fn verdict_of(tests: Vec<TestRow>, d: Def) -> Option<Verdict> {
+pub fn verdict_of(tests: Vec<TestRow>, d: outline.Def) -> Option<Verdict> {
     if !(d.kind is .Test) { return .None }
     for t in tests { if t.name.len() == d.space.len() + d.name.len() + 1 && t.name.ends_with(d.name) && t.name.starts_with(d.space) { return .Some(t.verdict) } }
     .None
@@ -121,16 +121,16 @@ pub fn verdict_of(tests: Vec<TestRow>, d: Def) -> Option<Verdict> {
 /// Marks a plugin, or the IDE itself, has put on a file.
 pub struct Tag {
     owner: Option<u64>
-    mark: marrow.plugin.Mark
+    mark: marrow_plugin.Mark
 }
 
-fn tree_rows(tree: Vec<Entry>, paths: Vec<Tag>, problems: Vec<Problem>) -> Vec<marrow.plugin.Row> {
-    let out: Vec<marrow.plugin.Row> = Vec.with_capacity(tree.len())
+fn tree_rows(tree: Vec<Entry>, paths: Vec<Tag>, problems: Vec<Problem>) -> Vec<marrow_plugin.Row> {
+    let out: Vec<marrow_plugin.Row> = Vec.with_capacity(tree.len())
     for e in tree {
         let tone: str = if e.dir || e.name.ends_with(".blood") { "" } else { "muted" }
         for t in paths { if e.path == t.mark.path { tone = t.mark.tone.clone() } }
         if !e.dir { for q in problems { if q.is_in(e.path) { tone = "bad" } } }
-        out.push(marrow.plugin.Row {
+        out.push(marrow_plugin.Row {
             id: e.path.clone(), text: e.name.clone(), indent: e.depth, tone: move tone
             open: if e.dir { .Some(e.open) } else { .None }
             run: if e.dir { "files.toggle" } else { "go.file" }, arg: e.path.clone()
@@ -141,10 +141,10 @@ fn tree_rows(tree: Vec<Entry>, paths: Vec<Tag>, problems: Vec<Problem>) -> Vec<m
 
 fn place_of(q: Problem) -> str { if q.file.is_empty() { "" } else { "${q.file}:${q.line + 1}" } }
 
-fn problem_rows(problems: Vec<Problem>) -> Vec<marrow.plugin.Row> {
-    let out: Vec<marrow.plugin.Row> = []
+fn problem_rows(problems: Vec<Problem>) -> Vec<marrow_plugin.Row> {
+    let out: Vec<marrow_plugin.Row> = []
     for q in problems {
-        out.push(marrow.plugin.Row {
+        out.push(marrow_plugin.Row {
             text: q.message.clone(), dot: "bad"
             detail: if q.code.is_empty() { place_of(q) } else { "${q.code}  ${place_of(q)}" }
             run: "go.place", arg: "${q.file}:${q.line + 1}:${q.col + 1}"
@@ -153,26 +153,26 @@ fn problem_rows(problems: Vec<Problem>) -> Vec<marrow.plugin.Row> {
     out
 }
 
-fn test_rows(tests: Vec<TestRow>) -> Vec<marrow.plugin.Row> {
-    let out: Vec<marrow.plugin.Row> = []
+fn test_rows(tests: Vec<TestRow>) -> Vec<marrow_plugin.Row> {
+    let out: Vec<marrow_plugin.Row> = []
     for t in tests {
         let detail: str = match t.verdict { .Pass => "Passed", .Fail => "Failed", .Refused => "Didn't compile" }
         if t.why is .Some(q) { detail = "${q.message}  ${place_of(q)}" }
-        out.push(marrow.plugin.Row { text: t.name.clone(), detail: move detail, dot: if t.verdict is .Pass { "good" } else { "bad" }, run: "go.test", arg: t.name.clone() })
+        out.push(marrow_plugin.Row { text: t.name.clone(), detail: move detail, dot: if t.verdict is .Pass { "good" } else { "bad" }, run: "go.test", arg: t.name.clone() })
     }
     out
 }
 
-fn plugin_rows(plugins: Vec<Plugin>) -> Vec<marrow.plugin.Row> {
-    let out: Vec<marrow.plugin.Row> = []
+fn plugin_rows(plugins: Vec<Plugin>) -> Vec<marrow_plugin.Row> {
+    let out: Vec<marrow_plugin.Row> = []
     for p in plugins {
         let detail: str = if p.run.is_empty() { "Theme" } else if p.live { "Running" } else if !p.why.is_empty() { "Stopped: ${p.why}" } else { "Off" }
-        let buttons: Vec<marrow.plugin.Button> = []
+        let buttons: Vec<marrow_plugin.Button> = []
         if !p.run.is_empty() {
-            buttons.push(marrow.plugin.Button { label: if p.live { "Restart" } else { "Start" }, run: "plugins.start", arg: p.name.clone() })
-            if p.live { buttons.push(marrow.plugin.Button { label: "Stop", run: "plugins.stop", arg: p.name.clone() }) }
+            buttons.push(marrow_plugin.Button { label: if p.live { "Restart" } else { "Start" }, run: "plugins.start", arg: p.name.clone() })
+            if p.live { buttons.push(marrow_plugin.Button { label: "Stop", run: "plugins.stop", arg: p.name.clone() }) }
         }
-        out.push(marrow.plugin.Row { text: p.name.clone(), detail: move detail, dot: if p.live || p.run.is_empty() { "good" } else if !p.why.is_empty() { "bad" } else { "faint" }, buttons: move buttons })
+        out.push(marrow_plugin.Row { text: p.name.clone(), detail: move detail, dot: if p.live || p.run.is_empty() { "good" } else if !p.why.is_empty() { "bad" } else { "faint" }, buttons: move buttons })
     }
     out
 }

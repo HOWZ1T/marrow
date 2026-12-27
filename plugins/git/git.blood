@@ -69,8 +69,8 @@ pub fn read_status(text: str) -> Status {
 
 /// The changed lines in `git diff -U0`: bars beside lines that are new, different, or where some
 /// were taken out.
-pub fn read_hunks(diff: str) -> Vec<marrow.plugin.Mark> {
-    let out: Vec<marrow.plugin.Mark> = []
+pub fn read_hunks(diff: str) -> Vec<marrow_plugin.Mark> {
+    let out: Vec<marrow_plugin.Mark> = []
     for line in diff.split("\n") {
         if !line.starts_with("@@ -") { continue }
         let plus = line.find(" +") ?? continue
@@ -78,9 +78,9 @@ pub fn read_hunks(diff: str) -> Vec<marrow.plugin.Mark> {
         let (_, gone) = span_of(line[4..plus].clone())
         let (at, added) = span_of(line[(plus + 2)..end].clone())
         if added == 0 {
-            out.push(marrow.plugin.Mark { line: if at > 0 { at } else { 1 }, tone: "bad" })
+            out.push(marrow_plugin.Mark { line: if at > 0 { at } else { 1 }, tone: "bad" })
         } else {
-            out.push(marrow.plugin.Mark { line: at, end: at + added - 1, tone: if gone == 0 { "good" } else { "accent" } })
+            out.push(marrow_plugin.Mark { line: at, end: at + added - 1, tone: if gone == 0 { "good" } else { "accent" } })
         }
     }
     out

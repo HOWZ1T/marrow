@@ -183,7 +183,7 @@ fn Crew.pump(mut c: Crew, mut a: App, mut asks: Vec<Ask>) -> bool needs { std.sy
         let alive = send_some(mut c.workers[i].child, mut c.workers[i].outbox)
         let ended = read_some(mut c.workers[i].child, mut c.workers[i].inbox)
         for line in take_lines(mut c.workers[i].inbox) {
-            if (try marrow.plugin.Act.decode(line)).ok() is .Some(act) {
+            if (try marrow_plugin.Act.decode(line)).ok() is .Some(act) {
                 a.take(who, act, mut asks)
                 changed = true
             }
@@ -209,7 +209,7 @@ fn last_words(mut child: std.sys.IoChild) -> str {
         if n == 0 { break }
     }
     let out: str = "it exited"
-    for line in split_lines(std.text.from_utf8_lossy(err.view_of())) { if !line.trim().is_empty() && !line.starts_with(" ") { out = line.trim() } }
+    for line in textbuf.split_lines(std.text.from_utf8_lossy(err.view_of())) { if !line.trim().is_empty() && !line.starts_with(" ") { out = line.trim() } }
     out
 }
 

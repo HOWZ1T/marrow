@@ -103,7 +103,7 @@ fn draw_icon(mut v: ui.View<Msg>, key: str, name: str, color: ui.Color) {
 }
 
 /// The symbol and the tone for a definition. A test shows how its last run went.
-fn icon_of(k: DefKind, verdict: Option<Verdict>) -> (str, str) {
+fn icon_of(k: outline.DefKind, verdict: Option<Verdict>) -> (str, str) {
     match k {
         .Struct => ("struct", "kind")
         .Enum => ("enum", "kind")

@@ -1,0 +1,6 @@
+/// `page`: formatted text as data, ready to send as JSON.
+Package {
+    name: "page"
+    version: "0.1.0"
+    caps: []
+}

@@ -42,7 +42,7 @@ test "dragging the bar scrolls and selects nothing" {
         r.send(.Up { x: at.x + 50.0, y: at.y + 100.0 })
         assert r.held.app.grab is .None
         assert r.held.app.docs[0].buf.main().is_empty()
-        assert r.held.app.docs[0].buf.main().head == Pos { line: 0, col: 0 }
+        assert r.held.app.docs[0].buf.main().head == textbuf.Pos { line: 0, col: 0 }
     }
 }
 

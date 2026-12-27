@@ -145,7 +145,7 @@ fn create(place: str, name: str, kind: ProjectKind, git: bool) -> str needs { st
         .Err(_) => return "Can't run blood. Install it, or add it to your PATH."
         .Ok(o) => if o.status != (std.sys.Exit.Code { code: 0 }) {
             let said = o.stderr.trim()
-            return if said.is_empty() { "blood new didn't work" } else { split_lines(said)[0].clone() }
+            return if said.is_empty() { "blood new didn't work" } else { textbuf.split_lines(said)[0].clone() }
         }
     }
     if git {

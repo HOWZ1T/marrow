@@ -11,12 +11,17 @@ pub struct Entry {
 
 const SKIP: [str; 5] = [".git", ".blood", "target", "node_modules", ".DS_Store"]
 
+priv fn skipped(name: str) -> bool {
+    for s in SKIP { if s == name { return true } }
+    false
+}
+
 /// The entries of one folder: folders first, then files, each by name.
 fn read_dir(path: str, depth: u64) -> Vec<Entry> needs { std.sys.Fs } {
     let out: Vec<Entry> = []
     let found = std.sys.Fs.list(path) ?? []
     for e in found {
-        if has(SKIP, e.name) { continue }
+        if skipped(e.name) { continue }
         let full = std.path.join(path, e.name)
         let dir = e.kind is .Dir
         out.push(Entry { path: move full, name: e.name.clone(), dir, depth })
@@ -150,13 +155,13 @@ pub fn read_check(json: str) -> Vec<Problem> {
 
 fn unreadable(text: str) -> Problem {
     let line = text.trim()
-    Problem { message: if line.is_empty() { "blood gave no answer" } else { split_lines(line)[0].clone() } }
+    Problem { message: if line.is_empty() { "blood gave no answer" } else { textbuf.split_lines(line)[0].clone() } }
 }
 
 /// `[check] rejected type_mismatch: expected .. (app.f) at app.blood:2:17 (expr 0)` and a source
 /// excerpt become a code, a message and a place.
 pub fn read_diagnostic(text: str) -> Problem {
-    let lines = split_lines(text)
+    let lines = textbuf.split_lines(text)
     let head = lines[0].clone()
     for i in 1..lines.len() {
         // The excerpt's ` --> file:line:col` is the one spelling that every stage shares.
@@ -231,7 +236,7 @@ pub fn read_tests(json: str) -> (Vec<TestRow>, Vec<Problem>) {
 /// A failed assert ends its first line in `(file:line)` and explains itself on the next. A trap
 /// says ` at file:line: why` on one line.
 fn read_failure(detail: str) -> Problem {
-    let lines = split_lines(detail)
+    let lines = textbuf.split_lines(detail)
     let first = lines[0].clone()
     if first.ends_with(")") {
         let from = first.rfind("(") ?? first.len()

@@ -3,7 +3,7 @@
 /// The IDE sends an `Event`, tagged by `on`. A plugin answers with any number of `Act`s, tagged by
 /// `do`. Fields that a message doesn't use can be left out, and unknown fields are ignored, so
 /// either side can grow. Lines and columns count from 1, and columns count bytes, as `blood` does.
-namespace marrow.plugin
+namespace marrow_plugin
 
 pub const VERSION: u64 = 1
 
@@ -94,52 +94,6 @@ pub struct Mark {
     @std.Json(omit_empty: true) pub text: str = ""
 }
 
-/// A stretch of text in one style. With `run`, a press runs that command.
-@derive(std.Json)
-pub struct Span {
-    /// A line break in it starts a new line.
-    pub text: str
-    pub bold: bool = false
-    pub italic: bool = false
-    pub code: bool = false
-    pub strike: bool = false
-    @std.Json(omit_empty: true) pub run: str = ""
-    @std.Json(omit_empty: true) pub arg: str = ""
-}
-
-@derive(std.Json)
-pub struct Cell { pub spans: Vec<Span> = [] }
-
-@derive(std.Json)
-pub struct Cells { pub cells: Vec<Cell> = [] }
-
-/// A piece of a page, one under the other.
-///
-/// | `kind` | Shows | Fields |
-/// |---|---|---|
-/// | `text` | a paragraph | `spans`, `indent` |
-/// | `heading` | a heading | `spans`, `level` from 1 to 6, `id` for links to it |
-/// | `item` | a list item | `spans`, `indent`, `mark`: `-`, a number such as `1.`, `[ ]` or `[x]` |
-/// | `code` | code, with a button that copies it | `text`, `lang`, `indent` |
-/// | `table` | a table | `rows`, the first being its header, and `align`: `l`, `c` or `r` for each column |
-/// | `rule` | a line across | |
-@derive(std.Json)
-pub struct Block {
-    pub kind: str
-    @std.Json(omit_empty: true) pub id: str = ""
-    @std.Json(omit_empty: true) pub spans: Vec<Span> = []
-    pub level: u64 = 0
-    /// How far in, in steps.
-    pub indent: u64 = 0
-    /// How many quotes it's inside.
-    pub quote: u64 = 0
-    @std.Json(omit_empty: true) pub mark: str = ""
-    @std.Json(omit_empty: true) pub text: str = ""
-    @std.Json(omit_empty: true) pub lang: str = ""
-    @std.Json(omit_empty: true) pub rows: Vec<Cells> = []
-    @std.Json(omit_empty: true) pub align: str = ""
-}
-
 /// Something a plugin asks of the IDE.
 ///
 /// | `do` | Does | Fields |
@@ -163,7 +117,8 @@ pub struct Block {
 /// | `watch` | asks for `changed` events | |
 /// | `tick` | asks for `tick` events, to look for changes nobody announces | |
 ///
-/// `panel` and `show` both take `blocks` too, for a page of formatted text in place of rows or code.
+/// `panel` and `show` both take `blocks` too, for a page of formatted text in place of rows
+/// or code: see the `page` package.
 ///
 /// `slot` is `left`, `left-bottom`, `right` or `bottom`, and the user's settings can overrule it.
 /// A tone is `text`, `muted`, `faint`, `accent`, `good`, `bad`, `warn`, `keyword`, `string`,
@@ -190,7 +145,7 @@ pub struct Act {
     pub end_line: u64 = 0
     pub end_col: u64 = 0
     @std.Json(omit_empty: true) pub marks: Vec<Mark> = []
-    @std.Json(omit_empty: true) pub blocks: Vec<Block> = []
+    @std.Json(omit_empty: true) pub blocks: Vec<page.Block> = []
     /// The menu a command goes in, such as `View`, or one of the plugin's own.
     @std.Json(omit_empty: true) pub menu: str = ""
 }

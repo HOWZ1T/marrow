@@ -8,18 +8,18 @@ namespace marrow
 pub struct Doc {
     path: str
     name: str
-    buf: Buffer
+    buf: textbuf.Buffer
     /// First visible line and cell.
     top: f32 = 0.0
     left: f32 = 0.0
     lang: str
     /// The highlighter's state at the start of every `MARK_EVERY`th line.
     marks: Vec<syntax.Lexer> = []
-    defs: Vec<Def> = []
+    defs: Vec<outline.Def> = []
     /// Shown by a plugin. It isn't a file and can't be changed.
     read_only: bool = false
     /// Formatted text, in place of code. Then `top` is in points.
-    page: Vec<marrow.plugin.Block> = []
+    page: Vec<page.Block> = []
     /// The plugin that shows it.
     owner: Option<u64> = .None
     /// Where the code was scrolled to before a page took its place.
@@ -59,7 +59,7 @@ pub struct Finder {
 
 pub struct Search {
     query: str = ""
-    hits: Vec<Caret> = []
+    hits: Vec<textbuf.Caret> = []
     at: u64 = 0
 }
 
@@ -121,7 +121,7 @@ pub enum Msg {
 }
 
 /// Buttons a plugin shows at the end of the tab bar, for one tab.
-pub struct Tools { owner: u64, path: str, buttons: Vec<marrow.plugin.Button> }
+pub struct Tools { owner: u64, path: str, buttons: Vec<marrow_plugin.Button> }
 
 /// Something a plugin shows in the status bar.
 pub struct StatusItem { owner: u64, id: str, text: str, tone: str, run: str }
@@ -376,7 +376,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
         "window.open" => asks.push(.Window(arg.clone()))
         "go.line" => if a.has_doc() {
             let line = less_one(number(arg) ?? 1)
-            center(mut a.docs[a.active], Pos { line, col: 0 })
+            center(mut a.docs[a.active], textbuf.Pos { line, col: 0 })
         }
         "go.place" => {
             let (file, line, col) = read_place(arg)
@@ -419,7 +419,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
     }
 }
 
-fn App.event(a: App, on: str) -> marrow.plugin.Event { marrow.plugin.Event { on: on.clone(), root: a.root.clone() } }
+fn App.event(a: App, on: str) -> marrow_plugin.Event { marrow_plugin.Event { on: on.clone(), root: a.root.clone() } }
 
 /// Tell every running plugin what happened to a file.
 fn App.tell_all(mut a: App, on: str, path: str) {
@@ -438,7 +438,7 @@ pub fn App.tell_time(mut a: App) {
 /// The first thing a plugin hears.
 pub fn App.greeting(a: App, i: u64) -> str {
     let e = a.event("start")
-    e.version = marrow.plugin.VERSION
+    e.version = marrow_plugin.VERSION
     e.home = a.plugins[i].folder.clone()
     if a.has_doc() && !a.docs[a.active].read_only { e.path = a.docs[a.active].path.clone() }
     e.encode()
@@ -481,7 +481,7 @@ pub fn App.tell_edits(mut a: App) -> bool {
 // ---- what plugins ask for ----
 
 /// Do what plugin `i` asks.
-pub fn App.take(mut a: App, i: u64, act: marrow.plugin.Act, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     match act.verb {
         "panel" => a.put_panel(i, act)
         "remove" => {
@@ -523,8 +523,8 @@ pub fn App.take(mut a: App, i: u64, act: marrow.plugin.Act, mut asks: Vec<Ask>) 
         "edit" => {
             for k in 0..a.docs.len() {
                 if a.docs[k].read_only || a.docs[k].path != slashes(act.path) { continue }
-                let from = Pos { line: less_one(act.line), col: less_one(act.col) }
-                let to = Pos { line: less_one(act.end_line), col: less_one(act.end_col) }
+                let from = textbuf.Pos { line: less_one(act.line), col: less_one(act.col) }
+                let to = textbuf.Pos { line: less_one(act.end_line), col: less_one(act.end_col) }
                 a.docs[k].buf.replace_range(from, to, act.text)
                 a.docs[k].refresh()
                 a.armed = ""
@@ -545,7 +545,7 @@ pub fn App.take(mut a: App, i: u64, act: marrow.plugin.Act, mut asks: Vec<Ask>) 
     a.rebuild()
 }
 
-fn App.put_panel(mut a: App, i: u64, act: marrow.plugin.Act) {
+fn App.put_panel(mut a: App, i: u64, act: marrow_plugin.Act) {
     let at: Option<u64> = .None
     for k in 0..a.panels.len() { if a.panels[k].id == act.id { at = .Some(k) } }
     if at is .Some(k) && a.panels[k].owner != .Some(i) { return }
@@ -570,7 +570,7 @@ fn App.put_panel(mut a: App, i: u64, act: marrow.plugin.Act) {
 const PAGE_W: f32 = 460.0
 
 /// Show a page where the code was, or the code again when there's no page.
-fn Doc.show_page(mut d: Doc, blocks: Vec<marrow.plugin.Block>, owner: u64) {
+fn Doc.show_page(mut d: Doc, blocks: Vec<page.Block>, owner: u64) {
     if d.page.is_empty() && !blocks.is_empty() {
         d.back = d.top
         d.top = 0.0
@@ -582,7 +582,7 @@ fn Doc.show_page(mut d: Doc, blocks: Vec<marrow.plugin.Block>, owner: u64) {
 /// Whether typing does nothing here: it isn't a file, or a page has taken the code's place.
 fn Doc.locked(d: Doc) -> bool { d.read_only || !d.page.is_empty() }
 
-fn show_text(mut a: App, i: u64, act: marrow.plugin.Act, front: bool) {
+fn show_text(mut a: App, i: u64, act: marrow_plugin.Act, front: bool) {
     let path = "show:$i:${act.id}"
     let d = Doc.open(path, act.text)
     d.name = act.title.clone()
@@ -647,7 +647,7 @@ pub fn App.rebuild(mut a: App) {
                     a.panels[k].at = ""
                     if a.has_doc() {
                         a.panels[k].rows = defs_rows(a.docs[a.active].defs, a.tests)
-                        if def_at(a.docs[a.active].defs, a.docs[a.active].buf.main().head.line) is .Some(d) { a.panels[k].at = def_id(a.docs[a.active].defs[d]) }
+                        if outline.def_at(a.docs[a.active].defs, a.docs[a.active].buf.main().head.line) is .Some(d) { a.panels[k].at = def_id(a.docs[a.active].defs[d]) }
                         a.panels[k].empty = "Nothing defined in this file"
                     } else {
                         a.panels[k].rows = []
@@ -668,7 +668,7 @@ pub fn App.rebuild(mut a: App) {
                 }
                 "plugins" => {
                     a.panels[k].rows = plugin_rows(a.plugins)
-                    a.panels[k].buttons = [marrow.plugin.Button { label: "Reload all", run: "plugins.reload" }]
+                    a.panels[k].buttons = [marrow_plugin.Button { label: "Reload all", run: "plugins.reload" }]
                     a.panels[k].empty = "No plugins. Put one in a folder under ${a.config}/plugins"
                 }
                 _ => {}
@@ -786,7 +786,7 @@ fn ext_of(name: str) -> str {
 
 pub fn Doc.open(path: str, text: str) -> Doc {
     let name = leaf(path)
-    let d = Doc { path: path.clone(), lang: ext_of(name), name: move name, buf: Buffer.from_text(text), disk: text.clone() }
+    let d = Doc { path: path.clone(), lang: ext_of(name), name: move name, buf: textbuf.Buffer.from_text(text), disk: text.clone() }
     d.tall = d.buf.lines.len()
     d.refresh()
     d
@@ -801,7 +801,7 @@ pub fn leaf(path: str) -> str {
 pub fn Doc.refresh(mut d: Doc) {
     let .Some(from) = d.buf.dirty_from else { return }
     d.buf.dirty_from = .None
-    if d.lang == "blood" { d.defs = outline(d.buf.lines) }
+    if d.lang == "blood" { d.defs = outline.read(d.buf.lines) }
     let keep = from / MARK_EVERY + 1
     if d.marks.is_empty() { d.marks.push(syntax.start(d.lang)) }
     if d.marks.len() > keep { d.marks.truncate(keep) }
@@ -874,7 +874,7 @@ pub fn App.reload_files(mut a: App) needs { std.sys.Fs } {
         let text = std.sys.Fs.read_text(a.docs[i].path) ?? continue
         if text == a.docs[i].disk { continue }
         let caret = a.docs[i].buf.main().head
-        a.docs[i].buf = Buffer.from_text(text)
+        a.docs[i].buf = textbuf.Buffer.from_text(text)
         a.docs[i].buf.set_caret(caret)
         a.docs[i].disk = move text
         a.docs[i].tall = a.docs[i].buf.lines.len()
@@ -949,7 +949,7 @@ fn reveal(mut d: Doc, ext: Extent) {
 }
 
 /// Put `p` in the middle of the window, for a jump.
-fn center(mut d: Doc, p: Pos) {
+fn center(mut d: Doc, p: textbuf.Pos) {
     d.buf.set_caret(p)
     let line = d.buf.main().head.line
     d.top = (if line > 10 { line - 10 } else { 0 }).to_f32()
@@ -958,7 +958,7 @@ fn center(mut d: Doc, p: Pos) {
 
 fn clamp_f(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }
 
-fn motion(key: ui.KeyIn, mods: ui.Mods, rows: u64) -> Option<Motion> {
+fn motion(key: ui.KeyIn, mods: ui.Mods, rows: u64) -> Option<textbuf.Motion> {
     let page = if rows > 3 { rows - 2 } else { 1 }
     match key {
         .Left => .Some(if mods.cmd { .WordLeft } else { .Left })
@@ -1023,7 +1023,7 @@ fn accept(mut a: App, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
         .Symbols => {
             if a.has_doc() && pick < a.docs[a.active].defs.len() {
                 let line = a.docs[a.active].defs[pick].line
-                center(mut a.docs[a.active], Pos { line, col: 0 })
+                center(mut a.docs[a.active], textbuf.Pos { line, col: 0 })
             }
         }
         .Themes => a.set_setting("theme=${f.items[pick]}", mut asks)
@@ -1072,7 +1072,7 @@ fn go_to(mut a: App, file: str, line: u64, col: u64) needs { std.sys.Fs } {
         a.note = "Can't find $file"
         return
     }
-    if a.open_file(path) { center(mut a.docs[a.active], Pos { line, col }) }
+    if a.open_file(path) { center(mut a.docs[a.active], textbuf.Pos { line, col }) }
 }
 
 /// The file `blood` means by a name. It names files from the workspace root, which can sit above
@@ -1126,9 +1126,9 @@ fn go_to_test(mut a: App, name: str) needs { std.sys.Fs } {
         if !rel.ends_with(".blood") { continue }
         let path = std.path.join(a.root, rel)
         let text = std.sys.Fs.read_text(path) ?? continue
-        for d in outline(split_lines(text)) {
+        for d in outline.read(textbuf.split_lines(text)) {
             if d.kind is .Test && name == "${d.space}.${d.name}" {
-                if a.open_file(path) { center(mut a.docs[a.active], Pos { line: d.line, col: 0 }) }
+                if a.open_file(path) { center(mut a.docs[a.active], textbuf.Pos { line: d.line, col: 0 }) }
                 return
             }
         }
@@ -1139,7 +1139,7 @@ priv fn jump_to_test(mut d: Doc, full: str) -> bool {
     for i in 0..d.defs.len() {
         if d.defs[i].kind is .Test && full == "${d.defs[i].space}.${d.defs[i].name}" {
             let line = d.defs[i].line
-            center(mut d, Pos { line, col: 0 })
+            center(mut d, textbuf.Pos { line, col: 0 })
             return true
         }
     }
@@ -1284,7 +1284,7 @@ fn type_into(mut a: App, text: str, ext: Extent) {
 /// Text from the clipboard, wherever typing currently goes.
 pub fn App.paste(mut a: App, text: str) {
     if (a.finder is .Some(_)) || (a.home is .Some(_)) || (a.search is .Some(_)) || (a.typing_at() is .Some(_)) {
-        type_into(mut a, split_lines(text)[0], Extent {})
+        type_into(mut a, textbuf.split_lines(text)[0], Extent {})
     } else if a.has_doc() && !a.docs[a.active].locked() {
         a.docs[a.active].buf.insert(text, false)
         a.docs[a.active].refresh()
@@ -1433,10 +1433,10 @@ fn scroll_to(mut a: App, panel: str, top: f32) {
     for i in 0..a.panels.len() { if a.panels[i].id == panel { a.panels[i].top = top } }
 }
 
-fn App.place_at(a: App, line: u64, cell: u64) -> Pos {
+fn App.place_at(a: App, line: u64, cell: u64) -> textbuf.Pos {
     let d: view Doc = a.docs[a.active]
     let row = if line < d.buf.lines.len() { line } else { d.buf.lines.len() - 1 }
-    Pos { line: row, col: col_of(d.buf.lines[row], cell) }
+    textbuf.Pos { line: row, col: col_of(d.buf.lines[row], cell) }
 }
 
 pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs } {

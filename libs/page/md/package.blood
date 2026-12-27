@@ -1,0 +1,10 @@
+/// `page.md`: Markdown as a `page`.
+Package {
+    name: "page.md"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "md", source: .Blood }
+        Dep { name: "page" }
+    ]
+}

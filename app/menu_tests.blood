@@ -18,9 +18,9 @@ test "a plugin's command joins a menu, or brings its own before Help" {
         let a = App.open("/p", "p")
         a.plugins.push(Plugin { name: "x", run: [] })
         let asks: Vec<Ask> = []
-        a.take(0, marrow.plugin.Act { verb: "command", id: "x.a", title: "X: Do a", menu: "X" }, mut asks)
-        a.take(0, marrow.plugin.Act { verb: "command", id: "x.b", title: "Do b", menu: "View" }, mut asks)
-        a.take(0, marrow.plugin.Act { verb: "command", id: "x.c", title: "Quiet" }, mut asks)
+        a.take(0, marrow_plugin.Act { verb: "command", id: "x.a", title: "X: Do a", menu: "X" }, mut asks)
+        a.take(0, marrow_plugin.Act { verb: "command", id: "x.b", title: "Do b", menu: "View" }, mut asks)
+        a.take(0, marrow_plugin.Act { verb: "command", id: "x.c", title: "Quiet" }, mut asks)
         let list = a.menus()
         let n = list.len()
         assert list[n - 1].title == "Help" && list[n - 2].title == "X"

@@ -3,5 +3,5 @@ Package {
     name: "marrow.git"
     version: "0.1.0"
     caps: [.Fs, .Process, .Stdio]
-    deps: [Dep { name: "marrow.plugin", source: .Path { path: "../../plugin" } }]
+    deps: [Dep { name: "marrow_plugin", source: .Path { path: "../../libs/marrow_plugin" }, caps: [.Stdio] }]
 }

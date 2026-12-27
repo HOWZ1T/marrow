@@ -4,7 +4,8 @@ Package {
     version: "0.1.0"
     caps: [.Fs, .Stdio]
     deps: [
-        Dep { name: "marrow.plugin", source: .Path { path: "../../plugin" } }
-        Dep { name: "md", source: .Blood }
+        Dep { name: "marrow_plugin", source: .Path { path: "../../libs/marrow_plugin" }, caps: [.Stdio] }
+        Dep { name: "page", source: .Path { path: "../../libs/page" } }
+        Dep { name: "page.md", source: .Path { path: "../../libs/page/md" } }
     ]
 }

@@ -1,31 +1,5 @@
 namespace marrow
 
-test "the outline names definitions, tests and their namespace" {
-    let src: str = """
-        namespace shop.cart
-
-        /// A line.
-        pub struct Line { sku: str }
-        @derive(Copy) enum Kind { A }
-        const MAX: u64 = 1
-        pub fn Line.total(l: Line) -> u64 {
-            let fn_like = 1
-        }
-        linear struct Handle {}
-        impl std.Show for Line {
-        }
-        test "adds \\"up\\"" (seed: u64) {}
-        """
-    let defs = outline(split_lines(src))
-    let names: Vec<str> = []
-    for d in defs { names.push(d.name.clone()) }
-    assert names == ["Line", "Kind", "MAX", "Line.total", "Handle", "std.Show for Line", "adds \\\"up\\\""]
-    assert defs[0].public && !defs[2].public
-    assert defs[3].space == "shop.cart"
-    assert def_at(defs, 7) == .Some(3)
-    assert def_at(defs, 0) is .None
-}
-
 test "a compiler error becomes a code, a message and a place" {
     let p = read_diagnostic("[check] rejected type_mismatch: expected `u64`, found `str` (smoke.a) at src/broken.blood:2:17 (expr 0)\n --> src/broken.blood:2:17\n  |\n2 | fn a()")
     assert p.file == "src/broken.blood"

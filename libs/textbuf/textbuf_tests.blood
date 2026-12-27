@@ -1,4 +1,4 @@
-namespace marrow
+namespace textbuf
 
 priv fn at(line: u64, col: u64) -> Pos { Pos { line, col } }
 
@@ -164,4 +164,13 @@ test "undo walks any run of edits back to the start" (seed: u64, mut random: std
     assert !b.is_dirty()
     for _ in 0..steps { let _ = b.redo_step() }
     assert b.to_text() == end
+}
+
+test "the README's example works" {
+    let b = textbuf.Buffer.from_text("one\ntwo")
+    b.toggle_caret(textbuf.Pos { line: 1, col: 0 })
+    b.insert("> ", true)
+    assert b.to_text() == "> one\n> two"
+    assert b.undo_step()
+    assert b.to_text() == "one\ntwo"
 }

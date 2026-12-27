@@ -2,7 +2,7 @@
 ///
 /// Columns are byte offsets into a line and always sit on a UTF-8 boundary. Every change goes
 /// through `Buffer.splice`, so undo, the revision and the highlighter see the same edits.
-namespace marrow
+namespace textbuf
 
 /// A place in the text: a line and a byte offset in it, both from zero.
 @derive(Copy, Eq, Ord, Show)
@@ -26,14 +26,14 @@ pub fn Caret.end(c: Caret) -> Pos { if c.anchor < c.head { c.head } else { c.anc
 pub fn Caret.is_empty(c: Caret) -> bool { c.anchor == c.head }
 
 /// One replacement: `removed` at `at` became `inserted`.
-struct Edit {
+priv struct Edit {
     at: Pos
     removed: str
     inserted: str
 }
 
 /// Edits that undo together, with the carets on each side of them.
-struct Step {
+priv struct Step {
     edits: Vec<Edit>
     before: Vec<Caret>
     after: Vec<Caret>
@@ -57,8 +57,8 @@ pub enum Motion {
     Page { rows: u64, down: bool }
 }
 
-const INDENT: str = "    "
-const MAX_UNDO: u64 = 2000
+priv const INDENT: str = "    "
+priv const MAX_UNDO: u64 = 2000
 
 pub struct Buffer {
     lines: Vec<str>
@@ -139,7 +139,7 @@ pub fn Buffer.text_in(b: Buffer, from: Pos, to: Pos) -> str {
 }
 
 /// Where text inserted at `at` ends.
-fn end_after(at: Pos, text: str) -> Pos {
+priv fn end_after(at: Pos, text: str) -> Pos {
     let line = at.line
     let col = at.col
     for i in 0..text.len() {
@@ -154,7 +154,7 @@ fn end_after(at: Pos, text: str) -> Pos {
 }
 
 /// Follow `p` through a change that turned `from..old_end` into `from..new_end`.
-fn shift(p: Pos, from: Pos, old_end: Pos, new_end: Pos) -> Pos {
+priv fn shift(p: Pos, from: Pos, old_end: Pos, new_end: Pos) -> Pos {
     if p <= from { return p }
     if p < old_end { return new_end }
     if p.line == old_end.line {
@@ -311,7 +311,7 @@ pub fn Buffer.insert(mut b: Buffer, text: str, typing: bool) {
     commit(mut b, move before, typing)
 }
 
-fn leading_space(text: str) -> u64 {
+priv fn leading_space(text: str) -> u64 {
     let n: u64 = 0
     while n < text.len() && (text.byte(n) == ' ' || text.byte(n) == '\t') { n += 1 }
     n
@@ -344,8 +344,8 @@ pub fn Buffer.newline(mut b: Buffer) {
     commit(mut b, move before, false)
 }
 
-fn is_opener(c: u8) -> bool { c == '{' || c == '(' || c == '[' }
-fn closer_of(c: u8) -> u8 { if c == '{' { '}' } else if c == '(' { ')' } else { ']' } }
+priv fn is_opener(c: u8) -> bool { c == '{' || c == '(' || c == '[' }
+priv fn closer_of(c: u8) -> u8 { if c == '{' { '}' } else if c == '(' { ')' } else { ']' } }
 
 /// Type one character, closing brackets and quotes and typing over the ones already there.
 pub fn Buffer.type_text(mut b: Buffer, text: str) {
@@ -382,7 +382,7 @@ pub fn Buffer.type_text(mut b: Buffer, text: str) {
     b.insert(text, true)
 }
 
-fn touches_word(line: str, col: u64) -> bool { col > 0 && (is_word(line.byte(col - 1)) || line.byte(col - 1) == '"') }
+priv fn touches_word(line: str, col: u64) -> bool { col > 0 && (is_word(line.byte(col - 1)) || line.byte(col - 1) == '"') }
 pub fn is_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' || c >= 128 }
 
 /// Delete the selection, or what `m` would step over from each caret.
@@ -410,7 +410,7 @@ pub fn Buffer.erase(mut b: Buffer, m: Motion) {
     commit(mut b, move before, false)
 }
 
-fn between_pair(line: str, col: u64) -> bool {
+priv fn between_pair(line: str, col: u64) -> bool {
     if col >= line.len() { return false }
     let l = line.byte(col - 1)
     let r = line.byte(col)
@@ -418,7 +418,7 @@ fn between_pair(line: str, col: u64) -> bool {
 }
 
 /// The start or end of the word next to `p`.
-fn word_edge(b: Buffer, p: Pos, right: bool) -> Pos {
+priv fn word_edge(b: Buffer, p: Pos, right: bool) -> Pos {
     let line: view str = b.lines[p.line]
     let i = p.col
     if right {
@@ -444,7 +444,7 @@ fn word_edge(b: Buffer, p: Pos, right: bool) -> Pos {
 }
 
 /// Where `m` takes the head of `c`. The anchor follows, so the result has no selection.
-fn Buffer.step_from(b: Buffer, c: Caret, m: Motion) -> Caret {
+priv fn Buffer.step_from(b: Buffer, c: Caret, m: Motion) -> Caret {
     let p = c.head
     let last = b.lines.len() - 1
     let to: Pos = match m {
@@ -612,7 +612,7 @@ pub fn Buffer.find_all(b: Buffer, needle: str, exact_case: bool) -> Vec<Caret> {
     out
 }
 
-fn same_at(text: str, at: u64, needle: str, exact_case: bool) -> bool {
+priv fn same_at(text: str, at: u64, needle: str, exact_case: bool) -> bool {
     for k in 0..needle.len() {
         let x = text.byte(at + k)
         let y = needle.byte(k)
@@ -622,7 +622,7 @@ fn same_at(text: str, at: u64, needle: str, exact_case: bool) -> bool {
     true
 }
 
-fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+priv fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
 
 /// The selected text, one line per caret. A bare caret stands for its whole line.
 pub fn Buffer.copy_text(b: Buffer) -> str {
@@ -655,7 +655,7 @@ pub fn Buffer.cut(mut b: Buffer) {
     commit(mut b, move before, false)
 }
 
-fn whole_line(b: Buffer, line: u64) -> Caret {
+priv fn whole_line(b: Buffer, line: u64) -> Caret {
     if line + 1 < b.lines.len() {
         return Caret { anchor: Pos { line, col: 0 }, head: Pos { line: line + 1, col: 0 } }
     }
@@ -665,7 +665,7 @@ fn whole_line(b: Buffer, line: u64) -> Caret {
 }
 
 /// The lines any caret touches, in order and once each.
-fn Buffer.touched_lines(b: Buffer) -> Vec<u64> {
+priv fn Buffer.touched_lines(b: Buffer) -> Vec<u64> {
     let out: Vec<u64> = []
     for c in b.carets {
         let last = c.end().line

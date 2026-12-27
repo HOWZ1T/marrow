@@ -1,0 +1,48 @@
+/// Where Marrow's links lead: a heading, a web page, another Markdown file or any file.
+namespace marrow.markdown
+
+/// `folder` is the Markdown file's own, and `root` the project's.
+pub fn render(text: str, folder: str, root: str) -> Vec<page.Block> {
+    let out = page.md.render(text)
+    page.relink(mut out, { _run, dest => lead(dest, folder, root) })
+    out
+}
+
+/// The command that a press on a link runs, and what it's given.
+priv fn lead(dest: str, folder: str, root: str) -> (str, str) {
+    let low = std.text.lower(dest)
+    if dest.starts_with("#") { return ("page.go", dest[1..dest.len()].clone()) }
+    if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:") { return ("app.browse", dest.clone()) }
+    if low.contains(":") { return ("", "") }
+    let end = dest.find("#") ?? dest.len()
+    let path = unescape(dest[0..end])
+    let full = std.path.normalize(if path.starts_with("/") { "$root$path" } else { std.path.join(folder, path) })
+    (if is_markdown(full) { "markdown.open" } else { "go.file" }, move full)
+}
+
+/// `%20` and the like, as the characters they stand for.
+priv fn unescape(s: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() && hex(s.byte(i + 1)) is .Some(a) && hex(s.byte(i + 2)) is .Some(b) {
+            out.push(a * 16 + b)
+            i += 3
+            continue
+        }
+        out.push(s.byte(i))
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn hex(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { return .Some(c - '0') }
+    if c >= 'a' && c <= 'f' { return .Some(c - 'a' + 10) }
+    if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None }
+}
+
+pub fn is_markdown(path: str) -> bool {
+    let low = std.text.lower(path)
+    low.ends_with(".md") || low.ends_with(".markdown") || low.ends_with(".mdx")
+}

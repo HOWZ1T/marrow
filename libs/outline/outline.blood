@@ -2,7 +2,7 @@
 ///
 /// This doesn't ask the compiler, so it keeps up with every keystroke and still works while the
 /// file has a syntax error. Declarations start at the margin in Blood, which is all it relies on.
-namespace marrow
+namespace outline
 
 @derive(Copy, Eq, Show)
 pub enum DefKind { Fn, Struct, Enum, Trait, Impl, Service, Layer, Const, Type, Test }
@@ -17,15 +17,15 @@ pub struct Def {
     public: bool
 }
 
-const MODIFIERS: [str; 5] = ["pub", "priv", "linear", "extern", "shareable"]
+priv const MODIFIERS: [str; 5] = ["pub", "priv", "linear", "extern", "shareable"]
 
 /// Whether `words` holds `word`.
-fn has(words: [str], word: str) -> bool {
+priv fn has(words: [str], word: str) -> bool {
     for w in words { if w == word { return true } }
     false
 }
 
-fn kind_of(word: str) -> Option<DefKind> {
+priv fn kind_of(word: str) -> Option<DefKind> {
     match word {
         "fn" => .Some(.Fn)
         "struct" => .Some(.Struct)
@@ -43,7 +43,7 @@ fn kind_of(word: str) -> Option<DefKind> {
 }
 
 /// The word at `at` and where the next one starts.
-fn next_word(line: str, at: u64) -> (str, u64) {
+priv fn next_word(line: str, at: u64) -> (str, u64) {
     let from = at
     while from < line.len() && line.byte(from) == ' ' { from += 1 }
     let to = from
@@ -51,7 +51,7 @@ fn next_word(line: str, at: u64) -> (str, u64) {
     (line[from..to].clone(), to)
 }
 
-pub fn outline(lines: [str]) -> Vec<Def> {
+pub fn read(lines: [str]) -> Vec<Def> {
     let out: Vec<Def> = []
     let space: str = ""
     let in_text = false
@@ -94,7 +94,7 @@ pub fn outline(lines: [str]) -> Vec<Def> {
     out
 }
 
-fn quoted(line: str, at: u64) -> str {
+priv fn quoted(line: str, at: u64) -> str {
     let from = line.find_from("\"", at) ?? return ""
     let i = from + 1
     while i < line.len() && line.byte(i) != '"' {

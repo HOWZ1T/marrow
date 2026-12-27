@@ -1,0 +1,33 @@
+namespace outline
+
+test "the outline names definitions, tests and their namespace" {
+    let src: str = """
+        namespace shop.cart
+
+        /// A line.
+        pub struct Line { sku: str }
+        @derive(Copy) enum Kind { A }
+        const MAX: u64 = 1
+        pub fn Line.total(l: Line) -> u64 {
+            let fn_like = 1
+        }
+        linear struct Handle {}
+        impl std.Show for Line {
+        }
+        test "adds \\"up\\"" (seed: u64) {}
+        """
+    let defs = read(src.split("\n"))
+    let names: Vec<str> = []
+    for d in defs { names.push(d.name.clone()) }
+    assert names == ["Line", "Kind", "MAX", "Line.total", "Handle", "std.Show for Line", "adds \\\"up\\\""]
+    assert defs[0].public && !defs[2].public
+    assert defs[3].space == "shop.cart"
+    assert def_at(defs, 7) == .Some(3)
+    assert def_at(defs, 0) is .None
+}
+
+test "the README's example works" {
+    let defs = outline.read(["pub fn hi() {", "}", "struct S {}"])
+    assert defs[0].name == "hi" && defs[0].public
+    assert defs[1].kind == .Struct && defs[1].line == 2
+}

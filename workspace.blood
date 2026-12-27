@@ -1,5 +1,5 @@
 /// The IDE, the library plugins are written with, the plugins that come with it, and
 /// Blood's own window library as source (see `pkg/README.md`).
 Workspace {
-    members: ["app", "plugin", "plugins/*", "examples/*", "pkg/**"]
+    members: ["app", "libs/**", "plugins/*", "examples/*", "pkg/**"]
 }

@@ -1,0 +1,32 @@
+namespace page
+
+priv fn link(run: str, arg: str) -> Span { Span { text: "x", run: run.clone(), arg: arg.clone() } }
+
+test "links change everywhere, and one that leads nowhere becomes text" {
+    let p: Vec<Block> = [
+        Block { kind: "text", spans: [link("link", "a"), link("link", "bad"), Span { text: "y" }] }
+        Block { kind: "table", rows: [Cells { cells: [Cell { spans: [link("link", "b")] }] }] }
+    ]
+    relink(mut p, { run, arg => if arg == "bad" { ("", "") } else { ("open", "$run/$arg") } })
+    assert p[0].spans[0].run == "open" && p[0].spans[0].arg == "link/a"
+    assert p[0].spans[1].run == "" && p[0].spans[1].arg == ""
+    assert p[0].spans[2].run == ""
+    assert p[1].rows[0].cells[0].spans[0].arg == "link/b"
+}
+
+test "a page survives the trip through JSON, and short fields stay out" {
+    let b = Block { kind: "item", mark: "[x]", indent: 1, spans: [Span { text: "done", bold: true }] }
+    let json = std.json.encode(b)
+    assert !json.contains("rows") && !json.contains("arg")
+    let back = std.json.decode<Block>(json)?
+    assert back.mark == "[x]" && back.indent == 1 && back.spans[0].bold
+}
+
+test "the README's example works" {
+    let p: Vec<page.Block> = [
+        page.Block { kind: "heading", level: 1, spans: [page.Span { text: "Hello" }] }
+        page.Block { kind: "text", spans: [page.Span { text: "See the " }, page.Span { text: "site", run: "link", arg: "https://example.com" }] }
+    ]
+    let json = std.json.encode(p[1])
+    assert page.plain(p[1].spans) == "See the site"
+}
