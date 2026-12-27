@@ -1,0 +1,67 @@
+# bide
+
+An IDE for Blood, written in Blood. It draws its own window on the GPU with Blood's `ui` library.
+
+## Run it
+
+You need Blood 0.0.25 on your `PATH`, and a C compiler for it to link with:
+
+- **Windows 10 or 11:** Clang 16 or newer, `lld-link`, and the Visual Studio C++ Build Tools with a
+  Windows SDK.
+- **Linux:** Clang 16 or newer and `lld`.
+- **A Mac with Apple silicon:** the Xcode Command Line Tools.
+
+Then, in this folder:
+
+```sh
+blood build bide.main -o bide.exe    # leave off .exe outside Windows
+```
+
+It starts on your projects. To skip that, give it a folder: `bide path/to/project`.
+
+## What it does
+
+- **A start screen** with your recent projects, a form for a new one, and settings. Type to search the
+  list, or type a folder's path to open it.
+- **Files** on the left, with the open file's **definitions** below them, grouped by type. Each type has
+  its own symbol, and a test's symbol shows how it last went.
+- **Code** in the middle: highlighting, several cursors, undo, find, comment, move lines.
+- **Checks on save.** `blood check` runs in the background, then `blood test`. Errors show beside the
+  line, and each test gets a green or red mark.
+- **Git**: changes, diffs, staging, commits, pull and push, with bars beside changed lines.
+- **Plugins.** Panels, commands, keys, colors and layout are all open to change. Git is a plugin
+  itself. See [PLUGINS.md](PLUGINS.md).
+
+## Keys
+
+| Keys | Does |
+|---|---|
+| Ctrl+P, Ctrl+Shift+P, Ctrl+Shift+O | Go to a file, a command, a definition in this file |
+| Ctrl+S, F5 | Save and check, check now |
+| F8 | Go to the next problem |
+| Ctrl+Shift+K, Ctrl+Shift+D | Commit, show changes to this file |
+| Ctrl+D, Ctrl+Alt+Up or Down, Alt+click | Add a cursor |
+| Ctrl+F, then Enter, F3 or Shift+F3 | Find, next, previous |
+| Ctrl+/, Alt+Up or Down | Comment lines, move lines |
+| Ctrl+B, Ctrl+J | Show or hide the sidebar, the bottom panel |
+| Ctrl+R, Ctrl+O, Ctrl+Shift+N | Open a recent project, open a folder, make a project |
+| Ctrl+, | Settings |
+
+On a Mac, use Cmd for Ctrl.
+
+## Not there yet
+
+The terminal, completion, find references, rename and Vim mode. Git can't switch or create branches
+yet, or stage part of a file. Screen
+readers can't read the code yet, and composing text with an input method shows nothing until it's
+committed.
+
+## Where things are
+
+| Folder | Holds |
+|---|---|
+| `app/` | The IDE. `app.blood` is its state and commands, `view.blood` draws it, `home.blood` is the start screen, `crew.blood` runs plugins |
+| `plugin/` | The small library that plugins are written with |
+| `plugins/git/` | The Git plugin. It's built into the program, and runs as a process of its own |
+| `examples/todos/` | A sample plugin to copy |
+| `pkg/` | Blood's window library as source. [Why it's here](pkg/README.md) |

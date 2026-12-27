@@ -1,0 +1,154 @@
+/// What a plugin can do, and what happens when it goes away.
+namespace bide
+
+priv fn hosted() -> App needs { std.sys.Fs } {
+    if (try {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/main.blood", "one\ntwo\nthree")?
+    }).is_err() { return App { root: "", name: "", tree: [] } }
+    let a = App.open("/p", "p")
+    a.plugins = [Plugin { name: "x", run: ["x"], live: true }, Plugin { name: "y", run: ["y"], live: true }]
+    let _ = a.open_file("/p/main.blood")
+    a.outbox = []
+    a
+}
+
+priv fn ask(mut a: App, act: bide.plugin.Act) -> Vec<Ask> needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    a.take(0, act, mut asks)
+    asks
+}
+
+test "a plugin adds a command that a key and the palette both run" {
+    provide { std.sys.MemFs } {
+        let a = hosted()
+        let _ = ask(mut a, bide.plugin.Act { verb: "command", id: "x.go", title: "Go", keys: "Ctrl+K" })
+        let asks: Vec<Ask> = []
+        update(mut a, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true }, ext: Extent {} }, mut asks)
+        assert a.outbox.len() == 1 && a.outbox[0].0 == 0
+        let e = bide.plugin.Event.decode(a.outbox[0].1)?
+        assert e.on == "run" && e.run == "x.go" && e.path == "/p/main.blood" && e.line == 1
+        let named = false
+        for c in a.listed() { if c.label == "Go" { named = true } }
+        assert named
+    }
+}
+
+test "a plugin can't take one of the IDE's keys or panels" {
+    provide { std.sys.MemFs } {
+        let a = hosted()
+        let _ = ask(mut a, bide.plugin.Act { verb: "command", id: "x.s", title: "Mine", keys: "Ctrl+S" })
+        assert find_binding(a.binds, .Char { ch: 's' }, ui.Mods { cmd: true }) == .Some("file.save")
+        let _ = ask(mut a, bide.plugin.Act { verb: "panel", id: "files", title: "Mine" })
+        assert a.panels[0].owner is .None && a.panels[0].title == "p"
+    }
+}
+
+test "an edit from a plugin is one undo step" {
+    provide { std.sys.MemFs } {
+        let a = hosted()
+        let _ = ask(mut a, bide.plugin.Act { verb: "edit", path: "/p/main.blood", line: 2, col: 1, end_line: 2, end_col: 4, text: "2\n2.5" })
+        assert a.docs[0].buf.to_text() == "one\n2\n2.5\nthree"
+        assert a.docs[0].buf.undo_step()
+        assert a.docs[0].buf.to_text() == "one\ntwo\nthree"
+    }
+}
+
+test "marks stay on their lines while you type above them" {
+    provide { std.sys.MemFs } {
+        let a = hosted()
+        let _ = ask(mut a, bide.plugin.Act { verb: "marks", path: "/p/main.blood", marks: [bide.plugin.Mark { line: 1, tone: "good" }, bide.plugin.Mark { line: 3, end: 3, tone: "bad" }] })
+        a.docs[0].buf.set_caret(Pos { line: 1, col: 0 })
+        let asks: Vec<Ask> = []
+        update(mut a, .Key { key: .Enter, mods: ui.Mods {}, ext: Extent {} }, mut asks)
+        assert a.marks[0].mark.line == 1
+        assert a.marks[1].mark.line == 4 && a.marks[1].mark.end == 4
+    }
+}
+
+test "text a plugin shows can be read and copied but not changed" {
+    provide { std.sys.MemFs } {
+        let a = hosted()
+        let _ = ask(mut a, bide.plugin.Act { verb: "show", id: "d", title: "Changes", lang: "diff", text: "+new" })
+        assert a.docs[a.active].read_only && a.docs[a.active].name == "Changes"
+        let asks: Vec<Ask> = []
+        update(mut a, .Text { text: "z", ext: Extent {} }, mut asks)
+        a.paste("z")
+        a.act("edit.cut", "", .None, mut asks, Extent {})
+        assert asks.is_empty()
+        a.act("edit.copy", "", .None, mut asks, Extent {})
+        assert asks.len() == 1
+        assert a.docs[a.active].buf.to_text() == "+new"
+        assert !a.save()
+        let _ = ask(mut a, bide.plugin.Act { verb: "show", id: "d", title: "Changes", text: "+newer" })
+        assert a.docs.len() == 2
+    }
+}
+
+test "a plugin that stops takes its things with it and leaves the others alone" {
+    provide { std.sys.MemFs } {
+        let a = hosted()
+        for v in ["panel", "command", "status"] { let _ = ask(mut a, bide.plugin.Act { verb: v.clone(), id: "x.$v", title: "X", text: "x" }) }
+        let _ = ask(mut a, bide.plugin.Act { verb: "marks", path: "/p/main.blood", marks: [bide.plugin.Mark { line: 1, tone: "good" }] })
+        let _ = ask(mut a, bide.plugin.Act { verb: "paths", marks: [bide.plugin.Mark { path: "/p/main.blood", tone: "warn" }] })
+        assert a.panels[0].rows[0].tone == "warn"
+        let asks: Vec<Ask> = []
+        a.take(1, bide.plugin.Act { verb: "status", id: "y", text: "y" }, mut asks)
+        a.drop_plugin(0, "it exited")
+        assert a.panels.len() == own_panels().len()
+        assert a.plugin_commands.is_empty() && a.marks.is_empty() && a.paths.is_empty()
+        assert a.status.len() == 1 && a.status[0].owner == 1
+        assert a.panels[0].rows[0].tone == ""
+        assert a.note.contains("x plugin stopped")
+    }
+}
+
+test "nonsense from a plugin changes nothing" {
+    provide { std.sys.MemFs } {
+        let a = hosted()
+        let _ = ask(mut a, bide.plugin.Act { verb: "explode" })
+        let _ = ask(mut a, bide.plugin.Act { verb: "run", run: "no.such" })
+        let _ = ask(mut a, bide.plugin.Act { verb: "edit", path: "/p/main.blood", line: 90, col: 7, end_line: 1, end_col: 1, text: "x" })
+        let _ = ask(mut a, bide.plugin.Act { verb: "open", path: "nowhere.blood", line: 5 })
+        assert a.docs.len() == 1 && a.docs[0].buf.to_text() == "one\ntwo\nthree"
+    }
+}
+
+test "plugin folders are found, and a broken one says what's wrong" {
+    provide { std.sys.MemFs } {
+        for d in ["a", "b", "c"] { std.sys.Fs.make_dir_all("/c/plugins/$d")? }
+        std.sys.write_text("/c/plugins/a/plugin.json", r#"{"name":"alpha","run":["alpha.exe","-v"]}"#)?
+        std.sys.write_text("/c/plugins/a/alpha.exe", "")?
+        std.sys.write_text("/c/plugins/b/plugin.json", "{")?
+        std.sys.write_text("/c/plugins/c/plugin.json", r##"{"name":"rust belt","themes":[{"name":"Rust belt","light":false,"colors":{"accent":"#c8553d"}}]}"##)?
+        let (plugins, themes) = find_plugins("/c")
+        assert plugins.len() == 3
+        assert plugins[0].run == ["/c/plugins/a/alpha.exe", "-v"]
+        assert !plugins[1].on && plugins[1].why.contains("isn't valid")
+        assert plugins[2].run.is_empty()
+        let a = App.open("/p", "p")
+        a.themes = move themes
+        a.light = true
+        let asks: Vec<Ask> = []
+        a.act("theme.use", "Rust belt", .None, mut asks, Extent {})
+        assert !a.light && a.palette().accent == rgb(0xc8553d)
+    }
+}
+
+test "definitions are grouped by type, each group in file order" {
+    let defs = outline(split_lines("fn b() {}\nstruct S {}\ntest \"t\" {}\nconst C: u64 = 1\nfn a() {}\nenum E { X }"))
+    let got: Vec<str> = []
+    for r in defs_rows(defs, []) { got.push(if r.heading { "${r.text} ${r.detail}" } else { r.text.clone() }) }
+    assert got == ["Structs 1", "S", "Enums 1", "E", "Constants 1", "C", "Functions 2", "b", "a", "Tests 1", "t"]
+}
+
+test "each kind of definition has its own symbol" {
+    let defs = outline(split_lines("fn b() {}\nstruct S {}\ntest \"t\" {}\nconst C: u64 = 1\nenum E { X }\ntype T = u64"))
+    let seen: Vec<str> = []
+    for r in defs_rows(defs, []) {
+        if r.icon.is_empty() { continue }
+        assert !seen.contains(r.icon)
+        seen.push(r.icon.clone())
+    }
+    assert seen.len() == defs.len()
+}

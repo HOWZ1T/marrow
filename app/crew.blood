@@ -1,0 +1,234 @@
+/// The programs running beside the IDE: `blood` itself, and one process for each plugin.
+///
+/// Nothing here waits. The window loop calls `pump` between frames, so a plugin that is slow,
+/// stuck or gone costs its own panel and nothing else.
+namespace bide
+
+/// One plugin's process. It must be closed or stopped, never dropped.
+linear struct Worker {
+    child: std.sys.IoChild
+    plugin: u64
+    inbox: std.bytes.Bytes
+    outbox: std.bytes.Bytes
+}
+
+linear struct Crew {
+    job: Option<std.sys.IoChild>
+    out: std.bytes.Bytes
+    workers: Vec<Worker>
+}
+
+/// A plugin that sends or ignores more than this in one go is broken.
+const TOO_MUCH: u64 = 32_000_000
+
+fn Crew.new() -> Crew { Crew { job: .None, out: std.bytes.Bytes.new(), workers: Vec.new_linear<Worker>() } }
+
+fn Crew.busy(c: Crew) -> bool { c.workers.len() > 0 || (c.job is .Some(_)) }
+
+fn put_job(mut c: Crew, move next: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    let old = std.mem.replace(mut c.job, move next)
+    match move old {
+        .Some(k) => k.abort()
+        .None => {}
+    }
+}
+
+/// Start `blood --json VERB` in `root`.
+fn Crew.start_job(mut c: Crew, root: str, verb: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("blood")
+    std.sys.arg(mut cmd, "--json")
+    std.sys.arg(mut cmd, verb)
+    std.sys.in_dir(mut cmd, root)
+    c.out.clear()
+    let got = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false })
+    match move got {
+        .Ok(child) => {
+            put_job(mut c, .Some(move child))
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+/// Read what has arrived. True once there won't be any more.
+fn read_some(mut child: std.sys.IoChild, mut into: std.bytes.Bytes) -> bool {
+    for _ in 0..64u64 {
+        let n = try { child.read_stdout_within(mut into, 0)? } catch {
+            std.sys.IoError { kind, .. } => return !(kind is .TimedOut | .WouldBlock)
+        }
+        if n == 0 { return true }
+    }
+    false
+}
+
+/// `blood`'s whole report once it has finished, and nothing until then.
+fn Crew.poll_job(mut c: Crew) -> Option<str> needs { std.sys.Process } {
+    let held = std.mem.replace(mut c.job, .None)
+    match move held {
+        .None => .None
+        .Some(k) => {
+            if read_some(mut k, mut c.out) {
+                let _ = try k.close_exit()
+                .Some(std.text.from_utf8_lossy(c.out.view_of()))
+            } else {
+                put_job(mut c, .Some(move k))
+                .None
+            }
+        }
+    }
+}
+
+fn Crew.has(c: Crew, plugin: u64) -> bool {
+    for w in c.workers { if w.plugin == plugin { return true } }
+    false
+}
+
+/// Take a worker out and end it.
+fn Crew.dismiss(mut c: Crew, plugin: u64) needs { std.sys.Process } {
+    for i in 0..c.workers.len() {
+        if c.workers[i].plugin != plugin { continue }
+        let got = try c.workers.remove(i)
+        match move got {
+            .Ok(w) => {
+                let Worker { child, plugin: _, inbox: _, outbox: _ } = move w
+                child.abort()
+            }
+            .Err(_) => {}
+        }
+        return
+    }
+}
+
+/// End everything, for a move to another project.
+fn Crew.stop_all(mut c: Crew, a: App) needs { std.sys.Process } {
+    put_job(mut c, .None)
+    for i in 0..a.plugins.len() { c.dismiss(i) }
+}
+
+/// Start the plugins that should be running and stop the ones that shouldn't.
+fn Crew.sync(mut c: Crew, mut a: App) needs { std.sys.Process } {
+    for i in 0..a.plugins.len() {
+        if c.has(i) && !(a.plugins[i].on && a.plugins[i].live) {
+            c.dismiss(i)
+            a.drop_plugin(i, "")
+        }
+        // Plugins work on a project, so without one they wait.
+        if a.root.is_empty() || !a.plugins[i].on || a.plugins[i].run.is_empty() || c.has(i) { continue }
+        let cmd = std.sys.command(a.plugins[i].run[0])
+        for k in 1..a.plugins[i].run.len() { std.sys.arg(mut cmd, a.plugins[i].run[k]) }
+        std.sys.in_dir(mut cmd, a.root)
+        let got = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false })
+        match move got {
+            .Ok(child) => {
+                c.workers.push_linear(Worker { child: move child, plugin: i, inbox: std.bytes.Bytes.new(), outbox: std.bytes.Bytes.new() })
+                a.plugins[i].live = true
+                a.plugins[i].why = ""
+                let hello = a.greeting(i)
+                a.outbox.push((i, move hello))
+            }
+            .Err(_) => a.drop_plugin(i, "can't run ${a.plugins[i].run[0]}")
+        }
+    }
+    a.rebuild()
+}
+
+/// Send what's waiting. False when the plugin no longer listens.
+fn send_some(mut child: std.sys.IoChild, mut outbox: std.bytes.Bytes) -> bool {
+    while outbox.len() > 0 {
+        let n = try { child.write_some(outbox.view_of())? } catch {
+            std.sys.IoError { kind, .. } => return kind is .WouldBlock | .TimedOut
+        }
+        if n == 0 { return true }
+        let rest = outbox.view_of()[n..].to_vec()
+        outbox.clear()
+        outbox.push_bytes(rest)
+    }
+    true
+}
+
+/// Take whole lines off the front of `inbox`.
+fn take_lines(mut inbox: std.bytes.Bytes) -> Vec<str> {
+    let out: Vec<str> = []
+    let all: [u8] = inbox.view_of()
+    let from: u64 = 0
+    for i in 0..all.len() {
+        if all[i] == '\n' {
+            out.push(std.text.from_utf8_lossy(all[from..i]))
+            from = i + 1
+        }
+    }
+    if from > 0 {
+        let rest = inbox.view_of()[from..].to_vec()
+        inbox.clear()
+        inbox.push_bytes(rest)
+    }
+    out
+}
+
+/// Pass messages both ways. Returns whether anything on screen may have changed.
+fn Crew.pump(mut c: Crew, mut a: App, mut asks: Vec<Ask>) -> bool needs { std.sys.Process, std.sys.Fs } {
+    for m in move std.mem.take(mut a.outbox) {
+        for i in 0..c.workers.len() {
+            if c.workers[i].plugin != m.0 { continue }
+            c.workers[i].outbox.push_str(m.1)
+            c.workers[i].outbox.push_byte('\n')
+        }
+    }
+    let changed = false
+    let i: u64 = 0
+    while i < c.workers.len() {
+        let who = c.workers[i].plugin
+        let alive = send_some(mut c.workers[i].child, mut c.workers[i].outbox)
+        let ended = read_some(mut c.workers[i].child, mut c.workers[i].inbox)
+        for line in take_lines(mut c.workers[i].inbox) {
+            if (try bide.plugin.Act.decode(line)).ok() is .Some(act) {
+                a.take(who, act, mut asks)
+                changed = true
+            }
+        }
+        let flooded = c.workers[i].inbox.len() > TOO_MUCH || c.workers[i].outbox.len() > TOO_MUCH
+        if alive && !ended && !flooded {
+            i += 1
+            continue
+        }
+        let why = if flooded { "it sent or ignored too much" } else { last_words(mut c.workers[i].child) }
+        c.dismiss(who)
+        a.drop_plugin(who, why)
+        changed = true
+    }
+    changed
+}
+
+/// The last line a plugin wrote about its trouble, or what little else is known.
+fn last_words(mut child: std.sys.IoChild) -> str {
+    let err = std.bytes.Bytes.new()
+    for _ in 0..16u64 {
+        let n = try { child.read_stderr_within(mut err, 1_000_000)? } catch { std.sys.IoError { .. } => break }
+        if n == 0 { break }
+    }
+    let out: str = "it exited"
+    for line in split_lines(std.text.from_utf8_lossy(err.view_of())) { if !line.trim().is_empty() && !line.starts_with(" ") { out = line.trim() } }
+    out
+}
+
+fn Crew.close(move c: Crew) needs { std.sys.Process } {
+    let Crew { job, out: _, workers } = move c
+    match move job {
+        .Some(k) => k.abort()
+        .None => {}
+    }
+    while workers.len() > 0 {
+        let got = try workers.pop_linear()
+        match move got {
+            .Ok(w) => {
+                let Worker { child, plugin: _, inbox: _, outbox: _ } = move w
+                child.abort()
+            }
+            .Err(_) => {}
+        }
+    }
+    Vec.drain_with(move workers) { move w =>
+        let Worker { child, plugin: _, inbox: _, outbox: _ } = move w
+        child.abort()
+    }
+}

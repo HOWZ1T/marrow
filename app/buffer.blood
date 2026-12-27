@@ -1,0 +1,798 @@
+/// The text engine: lines, carets, edits and undo. No window, no files, no services.
+///
+/// Columns are byte offsets into a line and always sit on a UTF-8 boundary. Every change goes
+/// through `Buffer.splice`, so undo, the revision and the highlighter see the same edits.
+namespace bide
+
+/// A place in the text: a line and a byte offset in it, both from zero.
+@derive(Copy, Eq, Ord, Show)
+pub struct Pos {
+    pub line: u64 = 0
+    pub col: u64 = 0
+}
+
+/// One cursor. `anchor` stays put while selecting and `head` is where typing happens.
+@derive(Copy, Eq, Show)
+pub struct Caret {
+    pub anchor: Pos = Pos {}
+    pub head: Pos = Pos {}
+    /// The column that Up and Down try to return to.
+    pub goal: u64 = 0
+}
+
+pub fn Caret.at(p: Pos) -> Caret { Caret { anchor: p, head: p, goal: p.col } }
+pub fn Caret.start(c: Caret) -> Pos { if c.anchor < c.head { c.anchor } else { c.head } }
+pub fn Caret.end(c: Caret) -> Pos { if c.anchor < c.head { c.head } else { c.anchor } }
+pub fn Caret.is_empty(c: Caret) -> bool { c.anchor == c.head }
+
+/// One replacement: `removed` at `at` became `inserted`.
+struct Edit {
+    at: Pos
+    removed: str
+    inserted: str
+}
+
+/// Edits that undo together, with the carets on each side of them.
+struct Step {
+    edits: Vec<Edit>
+    before: Vec<Caret>
+    after: Vec<Caret>
+    typing: bool
+    rev_before: u64
+    rev_after: u64
+}
+
+@derive(Copy, Eq)
+pub enum Motion {
+    Left
+    Right
+    Up
+    Down
+    WordLeft
+    WordRight
+    LineStart
+    LineEnd
+    FileStart
+    FileEnd
+    Page { rows: u64, down: bool }
+}
+
+const INDENT: str = "    "
+const MAX_UNDO: u64 = 2000
+
+pub struct Buffer {
+    lines: Vec<str>
+    carets: Vec<Caret>
+    /// Changes with every edit, and returns to an earlier value on undo.
+    rev: u64 = 1
+    saved_rev: u64 = 1
+    priv next_rev: u64 = 2
+    priv undo: Vec<Step> = []
+    priv redo: Vec<Step> = []
+    priv open: Vec<Edit> = []
+    /// The first line an edit touched since the highlighter last looked.
+    dirty_from: Option<u64> = .Some(0)
+    crlf: bool = false
+}
+
+pub fn Buffer.from_text(text: str) -> Buffer {
+    Buffer {
+        lines: split_lines(text)
+        carets: [Caret {}]
+        crlf: text.contains("\r\n")
+    }
+}
+
+/// The lines of `text`, without their endings. Always at least one.
+pub fn split_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let n = text.len()
+    for i in 0..n {
+        if text.byte(i) != '\n' { continue }
+        let end = if i > from && text.byte(i - 1) == '\r' { i - 1 } else { i }
+        out.push(text[from..end].clone())
+        from = i + 1
+    }
+    out.push(text[from..n].clone())
+    out
+}
+
+pub fn Buffer.to_text(b: Buffer) -> str {
+    std.text.join(b.lines, if b.crlf { "\r\n" } else { "\n" })
+}
+
+pub fn Buffer.is_dirty(b: Buffer) -> bool { b.rev != b.saved_rev }
+
+pub fn Buffer.mark_saved(mut b: Buffer) {
+    b.saved_rev = b.rev
+    seal_typing(mut b)
+}
+
+/// The caret that scrolling, the outline and the status bar follow.
+pub fn Buffer.main(b: Buffer) -> Caret { b.carets[b.carets.len() - 1] }
+
+pub fn Buffer.end_pos(b: Buffer) -> Pos {
+    let line = b.lines.len() - 1
+    Pos { line, col: b.lines[line].len() }
+}
+
+/// The nearest valid place at or before `p`.
+pub fn Buffer.clamp(b: Buffer, p: Pos) -> Pos {
+    if p.line >= b.lines.len() { return b.end_pos() }
+    let text: view str = b.lines[p.line]
+    let col = if p.col > text.len() { text.len() } else { p.col }
+    Pos { line: p.line, col: text.floor_char_boundary(col) }
+}
+
+pub fn Buffer.text_in(b: Buffer, from: Pos, to: Pos) -> str {
+    if from.line == to.line { return b.lines[from.line][from.col..to.col].clone() }
+    let first: view str = b.lines[from.line]
+    let out: str = first[from.col..first.len()].clone()
+    for i in (from.line + 1)..to.line {
+        out.push("\n")
+        out.push(b.lines[i])
+    }
+    out.push("\n")
+    out.push(b.lines[to.line][0..to.col])
+    out
+}
+
+/// Where text inserted at `at` ends.
+fn end_after(at: Pos, text: str) -> Pos {
+    let line = at.line
+    let col = at.col
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' {
+            line += 1
+            col = 0
+        } else {
+            col += 1
+        }
+    }
+    Pos { line, col }
+}
+
+/// Follow `p` through a change that turned `from..old_end` into `from..new_end`.
+fn shift(p: Pos, from: Pos, old_end: Pos, new_end: Pos) -> Pos {
+    if p <= from { return p }
+    if p < old_end { return new_end }
+    if p.line == old_end.line {
+        Pos { line: new_end.line, col: new_end.col + (p.col - old_end.col) }
+    } else {
+        Pos { line: p.line - old_end.line + new_end.line, col: p.col }
+    }
+}
+
+/// Replace text without touching carets or history.
+priv fn raw_splice(mut b: Buffer, from: Pos, to: Pos, text: str) {
+    let head: str = b.lines[from.line][0..from.col].clone()
+    let last: view str = b.lines[to.line]
+    let tail: str = last[to.col..last.len()].clone()
+    if from.line == to.line && !text.contains("\n") {
+        head.push(text)
+        head.push(tail)
+        b.lines[from.line] = move head
+    } else {
+        let fresh = split_lines(text)
+        let tip = fresh.len() - 1
+        head.push(fresh[0])
+        fresh[0] = move head
+        fresh[tip].push(tail)
+        let below: Vec<str> = []
+        while b.lines.len() > to.line + 1 {
+            if (try b.lines.pop()).ok() is .Some(line) { below.push(line) }
+        }
+        below.reverse()
+        b.lines.truncate(from.line)
+        b.lines.append_move(move fresh)
+        b.lines.append_move(move below)
+    }
+    b.dirty_from = match b.dirty_from {
+        .Some(d) => .Some(if d < from.line { d } else { from.line })
+        .None => .Some(from.line)
+    }
+}
+
+/// Replace `from..to` with `text`, record it, and return where the new text ends.
+priv fn splice(mut b: Buffer, from: Pos, to: Pos, text: str) -> Pos {
+    let clean = if text.contains("\r") { text.replace("\r\n", "\n").replace("\r", "\n") } else { text.clone() }
+    let removed = b.text_in(from, to)
+    raw_splice(mut b, from, to, clean)
+    let end = end_after(from, clean)
+    b.open.push(Edit { at: from, removed: move removed, inserted: move clean })
+    end
+}
+
+priv fn seal_typing(mut b: Buffer) {
+    let n = b.undo.len()
+    if n > 0 { b.undo[n - 1].typing = false }
+}
+
+/// Close the edits made since `before` into one undo step. Typing extends the last step.
+priv fn commit(mut b: Buffer, move before: Vec<Caret>, typing: bool) {
+    if b.open.is_empty() { return }
+    let edits = std.mem.replace(mut b.open, [])
+    let rev_before = b.rev
+    b.rev = b.next_rev
+    b.next_rev += 1
+    b.redo.clear()
+    let n = b.undo.len()
+    if typing && n > 0 && b.undo[n - 1].typing && b.undo[n - 1].after == before {
+        b.undo[n - 1].edits.append_move(move edits)
+        b.undo[n - 1].after = b.carets.clone()
+        b.undo[n - 1].rev_after = b.rev
+        return
+    }
+    if n >= MAX_UNDO { let _ = try b.undo.remove(0) }
+    b.undo.push(Step { edits: move edits, before: move before, after: b.carets.clone(), typing, rev_before, rev_after: b.rev })
+}
+
+pub fn Buffer.undo_step(mut b: Buffer) -> bool {
+    let step = try { b.undo.pop()? } catch { NotFound {} => return false }
+    let i = step.edits.len()
+    while i > 0 {
+        i -= 1
+        let at = step.edits[i].at
+        raw_splice(mut b, at, end_after(at, step.edits[i].inserted), step.edits[i].removed)
+    }
+    b.carets = step.before.clone()
+    b.rev = step.rev_before
+    step.typing = false
+    b.redo.push(move step)
+    true
+}
+
+pub fn Buffer.redo_step(mut b: Buffer) -> bool {
+    let step = try { b.redo.pop()? } catch { NotFound {} => return false }
+    for e in step.edits {
+        raw_splice(mut b, e.at, end_after(e.at, e.removed), e.inserted)
+    }
+    b.carets = step.after.clone()
+    b.rev = step.rev_after
+    b.undo.push(move step)
+    true
+}
+
+/// Put carets in order and join the ones that touch. The main caret stays last in `carets`
+/// only when it is last in the text, so callers that add a caret name it with `keep_main`.
+priv fn normalize(mut b: Buffer) {
+    if b.carets.len() < 2 { return }
+    b.carets.sort_by { x, y => x.start().cmp(y.start()) }
+    let out: Vec<Caret> = []
+    for c in b.carets {
+        let n = out.len()
+        if n > 0 {
+            let p = out[n - 1]
+            let joined = c.start() < p.end() || c.start() == p.start() || (c.start() == p.end() && (c.is_empty() || p.is_empty()))
+            if joined {
+                let end = if p.end() < c.end() { c.end() } else { p.end() }
+                let forward = c.anchor <= c.head
+                out[n - 1] = if forward {
+                    Caret { anchor: p.start(), head: end, goal: end.col }
+                } else {
+                    Caret { anchor: end, head: p.start(), goal: p.start().col }
+                }
+                continue
+            }
+        }
+        out.push(c)
+    }
+    b.carets = move out
+}
+
+/// Replace what each caret spans, last caret first, and leave each after its new text.
+priv fn replace_each(mut b: Buffer, spans: Vec<Caret>, texts: Vec<str>) {
+    let i = spans.len()
+    while i > 0 {
+        i -= 1
+        let from = spans[i].start()
+        let to = spans[i].end()
+        let text: str = if texts.len() == spans.len() { texts[i].clone() } else { texts[0].clone() }
+        let end = splice(mut b, from, to, text)
+        for j in (i + 1)..spans.len() {
+            b.carets[j] = Caret.at(shift(b.carets[j].head, from, to, end))
+        }
+        b.carets[i] = Caret.at(end)
+    }
+}
+
+/// Type or paste `text` at every caret. With one line per caret, each gets its own line.
+pub fn Buffer.insert(mut b: Buffer, text: str, typing: bool) {
+    let before = b.carets.clone()
+    let spans = b.carets.clone()
+    let parts: Vec<str> = [text.clone()]
+    if !typing && spans.len() > 1 {
+        let lines = split_lines(text)
+        if lines.len() == spans.len() { parts = move lines }
+    }
+    replace_each(mut b, spans, parts)
+    normalize(mut b)
+    commit(mut b, move before, typing)
+}
+
+fn leading_space(text: str) -> u64 {
+    let n: u64 = 0
+    while n < text.len() && (text.byte(n) == ' ' || text.byte(n) == '\t') { n += 1 }
+    n
+}
+
+/// Break the line, keep its indent, and open the block when splitting `{}`.
+pub fn Buffer.newline(mut b: Buffer) {
+    let before = b.carets.clone()
+    let i = b.carets.len()
+    while i > 0 {
+        i -= 1
+        let from = b.carets[i].start()
+        let to = b.carets[i].end()
+        let above: view str = b.lines[from.line]
+        let lead = leading_space(above)
+        let indent: str = above[0..(if lead < from.col { lead } else { from.col })].clone()
+        let opens = from.col > 0 && is_opener(above.byte(from.col - 1))
+        let below: view str = b.lines[to.line]
+        let closes = opens && to.col < below.len() && closer_of(above.byte(from.col - 1)) == below.byte(to.col)
+        let text: str = "\n$indent"
+        if opens { text.push(INDENT) }
+        let rest = end_after(from, text)
+        if closes { text.push("\n$indent") }
+        let end = splice(mut b, from, to, text)
+        for j in (i + 1)..b.carets.len() {
+            b.carets[j] = Caret.at(shift(b.carets[j].head, from, to, end))
+        }
+        b.carets[i] = Caret.at(rest)
+    }
+    commit(mut b, move before, false)
+}
+
+fn is_opener(c: u8) -> bool { c == '{' || c == '(' || c == '[' }
+fn closer_of(c: u8) -> u8 { if c == '{' { '}' } else if c == '(' { ')' } else { ']' } }
+
+/// Type one character, closing brackets and quotes and typing over the ones already there.
+pub fn Buffer.type_text(mut b: Buffer, text: str) {
+    if text.len() != 1 || b.carets.len() != 1 {
+        b.insert(text, true)
+        return
+    }
+    let c = text.byte(0)
+    let caret = b.carets[0]
+    let line: view str = b.lines[caret.head.line]
+    let next: u8 = if caret.head.col < line.len() { line.byte(caret.head.col) } else { 0 }
+    let closing = c == '}' || c == ')' || c == ']' || c == '"'
+    if closing && caret.is_empty() && next == c {
+        b.carets[0] = Caret.at(Pos { line: caret.head.line, col: caret.head.col + 1 })
+        return
+    }
+    if c == '}' && caret.is_empty() && caret.head.col >= 4 && leading_space(line) == caret.head.col && line.len() == caret.head.col {
+        // A closing brace on an empty line steps back one level.
+        let before = b.carets.clone()
+        let end = splice(mut b, Pos { line: caret.head.line, col: caret.head.col - 4 }, caret.head, "}")
+        b.carets[0] = Caret.at(end)
+        commit(mut b, move before, false)
+        return
+    }
+    let room = next == 0 || next == ' ' || next == ')' || next == ']' || next == '}' || next == ','
+    if caret.is_empty() && room && (is_opener(c) || (c == '"' && !touches_word(line, caret.head.col))) {
+        let close: str = if c == '{' { "}" } else if c == '(' { ")" } else if c == '[' { "]" } else { "\"" }
+        let before = b.carets.clone()
+        let _ = splice(mut b, caret.head, caret.head, "$text$close")
+        b.carets[0] = Caret.at(Pos { line: caret.head.line, col: caret.head.col + 1 })
+        commit(mut b, move before, false)
+        return
+    }
+    b.insert(text, true)
+}
+
+fn touches_word(line: str, col: u64) -> bool { col > 0 && (is_word(line.byte(col - 1)) || line.byte(col - 1) == '"') }
+pub fn is_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' || c >= 128 }
+
+/// Delete the selection, or what `m` would step over from each caret.
+pub fn Buffer.erase(mut b: Buffer, m: Motion) {
+    let before = b.carets.clone()
+    let spans: Vec<Caret> = []
+    for c in b.carets {
+        if !c.is_empty() {
+            spans.push(c)
+            continue
+        }
+        let to = b.step_from(c, m).head
+        let from = c.head
+        if m is .Left && from.col >= 4 && from.col % 4 == 0 && leading_space(b.lines[from.line]) >= from.col && !b.lines[from.line].contains("\t") {
+            // Inside the indent, one press removes one level.
+            to = Pos { line: from.line, col: from.col - 4 }
+        } else if m is .Left && from.col > 0 && between_pair(b.lines[from.line], from.col) {
+            spans.push(Caret { anchor: to, head: Pos { line: from.line, col: from.col + 1 } })
+            continue
+        }
+        spans.push(Caret { anchor: c.head, head: to })
+    }
+    replace_each(mut b, spans, [""])
+    normalize(mut b)
+    commit(mut b, move before, false)
+}
+
+fn between_pair(line: str, col: u64) -> bool {
+    if col >= line.len() { return false }
+    let l = line.byte(col - 1)
+    let r = line.byte(col)
+    (is_opener(l) && closer_of(l) == r) || (l == '"' && r == '"')
+}
+
+/// The start or end of the word next to `p`.
+fn word_edge(b: Buffer, p: Pos, right: bool) -> Pos {
+    let line: view str = b.lines[p.line]
+    let i = p.col
+    if right {
+        if i >= line.len() {
+            return if p.line + 1 < b.lines.len() { Pos { line: p.line + 1, col: 0 } } else { p }
+        }
+        while i < line.len() && line.byte(i) == ' ' { i += 1 }
+        if i < line.len() {
+            let word = is_word(line.byte(i))
+            while i < line.len() && line.byte(i) != ' ' && is_word(line.byte(i)) == word { i += 1 }
+        }
+    } else {
+        if i == 0 {
+            return if p.line > 0 { Pos { line: p.line - 1, col: b.lines[p.line - 1].len() } } else { p }
+        }
+        while i > 0 && line.byte(i - 1) == ' ' { i -= 1 }
+        if i > 0 {
+            let word = is_word(line.byte(i - 1))
+            while i > 0 && line.byte(i - 1) != ' ' && is_word(line.byte(i - 1)) == word { i -= 1 }
+        }
+    }
+    Pos { line: p.line, col: i }
+}
+
+/// Where `m` takes the head of `c`. The anchor follows, so the result has no selection.
+fn Buffer.step_from(b: Buffer, c: Caret, m: Motion) -> Caret {
+    let p = c.head
+    let last = b.lines.len() - 1
+    let to: Pos = match m {
+        .Left => {
+            if p.col > 0 {
+                Pos { line: p.line, col: b.lines[p.line].floor_char_boundary(p.col - 1) }
+            } else if p.line > 0 {
+                Pos { line: p.line - 1, col: b.lines[p.line - 1].len() }
+            } else { p }
+        }
+        .Right => {
+            let line: view str = b.lines[p.line]
+            if p.col < line.len() {
+                let i = p.col + 1
+                while i < line.len() && !line.is_char_boundary(i) { i += 1 }
+                Pos { line: p.line, col: i }
+            } else if p.line < last { Pos { line: p.line + 1, col: 0 } } else { p }
+        }
+        .Up => return b.on_line(c, if p.line > 0 { p.line - 1 } else { return Caret.at(Pos {}) })
+        .Down => return b.on_line(c, if p.line < last { p.line + 1 } else { return Caret.at(b.end_pos()) })
+        .Page { rows, down } => {
+            let line = if down {
+                if p.line + rows > last { last } else { p.line + rows }
+            } else if p.line > rows { p.line - rows } else { 0 }
+            return b.on_line(c, line)
+        }
+        .WordLeft => word_edge(b, p, false)
+        .WordRight => word_edge(b, p, true)
+        .LineStart => {
+            // First press goes to the text, second to the margin.
+            let lead = leading_space(b.lines[p.line])
+            Pos { line: p.line, col: if p.col == lead { 0 } else { lead } }
+        }
+        .LineEnd => Pos { line: p.line, col: b.lines[p.line].len() }
+        .FileStart => Pos {}
+        .FileEnd => b.end_pos()
+    }
+    Caret.at(to)
+}
+
+priv fn Buffer.on_line(b: Buffer, c: Caret, line: u64) -> Caret {
+    let p = b.clamp(Pos { line, col: c.goal })
+    Caret { anchor: p, head: p, goal: c.goal }
+}
+
+pub fn Buffer.go(mut b: Buffer, m: Motion, select: bool) {
+    seal_typing(mut b)
+    let out: Vec<Caret> = []
+    for c in b.carets {
+        if !select && !c.is_empty() && (m is .Left | .Right) {
+            // An arrow key collapses a selection to its near edge.
+            out.push(Caret.at(if m is .Left { c.start() } else { c.end() }))
+            continue
+        }
+        let to = b.step_from(c, m)
+        out.push(if select { Caret { anchor: c.anchor, head: to.head, goal: to.goal } } else { to })
+    }
+    b.carets = move out
+    normalize(mut b)
+}
+
+pub fn Buffer.set_caret(mut b: Buffer, p: Pos) {
+    seal_typing(mut b)
+    b.carets = [Caret.at(b.clamp(p))]
+}
+
+/// Move the head of the main caret and drop the others: a drag or a Shift+click.
+pub fn Buffer.drag_to(mut b: Buffer, p: Pos) {
+    let c = b.main()
+    let head = b.clamp(p)
+    b.carets = [Caret { anchor: c.anchor, head, goal: head.col }]
+}
+
+/// Add a caret at `p`, or remove the one already there: an Alt+click.
+pub fn Buffer.toggle_caret(mut b: Buffer, p: Pos) {
+    seal_typing(mut b)
+    let at = b.clamp(p)
+    if b.carets.len() > 1 {
+        for i in 0..b.carets.len() {
+            if b.carets[i].is_empty() && b.carets[i].head == at {
+                let _ = try b.carets.remove(i)
+                return
+            }
+        }
+    }
+    b.carets.push(Caret.at(at))
+    normalize(mut b)
+}
+
+/// Add a caret on the line above or below the outermost one.
+pub fn Buffer.add_caret_line(mut b: Buffer, down: bool) {
+    seal_typing(mut b)
+    let c = if down { b.carets[b.carets.len() - 1] } else { b.carets[0] }
+    if down && c.head.line + 1 >= b.lines.len() { return }
+    if !down && c.head.line == 0 { return }
+    let line = if down { c.head.line + 1 } else { c.head.line - 1 }
+    b.carets.push(b.on_line(c, line))
+    normalize(mut b)
+}
+
+pub fn Buffer.word_at(b: Buffer, p: Pos) -> Caret {
+    let line: view str = b.lines[p.line]
+    let from = p.col
+    let to = p.col
+    while from > 0 && is_word(line.byte(from - 1)) { from -= 1 }
+    while to < line.len() && is_word(line.byte(to)) { to += 1 }
+    Caret { anchor: Pos { line: p.line, col: from }, head: Pos { line: p.line, col: to }, goal: to }
+}
+
+pub fn Buffer.select_word(mut b: Buffer, p: Pos) { b.carets = [b.word_at(b.clamp(p))] }
+
+pub fn Buffer.select_line(mut b: Buffer, line: u64) {
+    let end = if line + 1 < b.lines.len() { Pos { line: line + 1, col: 0 } } else { b.clamp(Pos { line, col: std.u64.MAX }) }
+    b.carets = [Caret { anchor: Pos { line, col: 0 }, head: end, goal: 0 }]
+}
+
+pub fn Buffer.select_all(mut b: Buffer) {
+    let end = b.end_pos()
+    b.carets = [Caret { anchor: Pos {}, head: end, goal: end.col }]
+}
+
+pub fn Buffer.collapse(mut b: Buffer) { b.carets = [Caret.at(b.main().head)] }
+
+/// First press selects the word; each later one adds the next match as another caret.
+pub fn Buffer.add_next_match(mut b: Buffer) {
+    seal_typing(mut b)
+    let c = b.main()
+    if c.is_empty() {
+        let w = b.word_at(c.head)
+        if !w.is_empty() { b.carets[b.carets.len() - 1] = w }
+        return
+    }
+    if c.start().line != c.end().line { return }
+    let needle = b.text_in(c.start(), c.end())
+    let hits = b.find_all(needle, true)
+    let pick: Option<Caret> = .None
+    for h in hits {
+        if c.end() <= h.start() {
+            pick = .Some(h)
+            break
+        }
+    }
+    if pick is .None && hits.len() > 0 { pick = .Some(hits[0]) }
+    let .Some(next) = pick else { return }
+    for old in b.carets { if old.start() == next.start() { return } }
+    b.carets.push(next)
+    normalize(mut b)
+}
+
+/// Every match of `needle` within a line, in order.
+pub fn Buffer.find_all(b: Buffer, needle: str, exact_case: bool) -> Vec<Caret> {
+    let out: Vec<Caret> = []
+    let n = needle.len()
+    if n == 0 { return out }
+    for line in 0..b.lines.len() {
+        let text: view str = b.lines[line]
+        let i: u64 = 0
+        while i + n <= text.len() {
+            if same_at(text, i, needle, exact_case) {
+                out.push(Caret { anchor: Pos { line, col: i }, head: Pos { line, col: i + n }, goal: i + n })
+                i += n
+            } else { i += 1 }
+        }
+    }
+    out
+}
+
+fn same_at(text: str, at: u64, needle: str, exact_case: bool) -> bool {
+    for k in 0..needle.len() {
+        let x = text.byte(at + k)
+        let y = needle.byte(k)
+        if x == y { continue }
+        if exact_case || lower(x) != lower(y) { return false }
+    }
+    true
+}
+
+fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// The selected text, one line per caret. A bare caret stands for its whole line.
+pub fn Buffer.copy_text(b: Buffer) -> str {
+    let parts: Vec<str> = []
+    for c in b.carets {
+        if c.is_empty() {
+            let line: str = b.lines[c.head.line].clone()
+            line.push("\n")
+            parts.push(move line)
+        } else {
+            parts.push(b.text_in(c.start(), c.end()))
+        }
+    }
+    if parts.len() == 1 { parts[0].clone() } else { std.text.join(parts, "\n") }
+}
+
+/// Remove what `copy_text` took.
+pub fn Buffer.cut(mut b: Buffer) {
+    let before = b.carets.clone()
+    let spans: Vec<Caret> = []
+    for c in b.carets {
+        spans.push(if c.is_empty() { whole_line(b, c.head.line) } else { c })
+    }
+    let wide = Buffer { lines: [""], carets: move spans }
+    normalize(mut wide)
+    let cuts = wide.carets.clone()
+    b.carets = cuts.clone()
+    replace_each(mut b, cuts, [""])
+    normalize(mut b)
+    commit(mut b, move before, false)
+}
+
+fn whole_line(b: Buffer, line: u64) -> Caret {
+    if line + 1 < b.lines.len() {
+        return Caret { anchor: Pos { line, col: 0 }, head: Pos { line: line + 1, col: 0 } }
+    }
+    let end = b.end_pos()
+    if line == 0 { return Caret { anchor: Pos {}, head: end } }
+    Caret { anchor: Pos { line: line - 1, col: b.lines[line - 1].len() }, head: end }
+}
+
+/// The lines any caret touches, in order and once each.
+fn Buffer.touched_lines(b: Buffer) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in b.carets {
+        let last = c.end().line
+        if last > c.start().line && c.end().col == 0 { last -= 1 }
+        for line in c.start().line..=last {
+            if out.is_empty() || out[out.len() - 1] < line { out.push(line) }
+        }
+    }
+    out
+}
+
+/// Change one line's text in place, moving every caret on it.
+priv fn edit_line(mut b: Buffer, line: u64, from: u64, to: u64, text: str) {
+    let a = Pos { line, col: from }
+    let z = Pos { line, col: to }
+    let end = splice(mut b, a, z, text)
+    for i in 0..b.carets.len() {
+        let c = b.carets[i]
+        // Text added at a caret pushes it right, so typing continues where it was.
+        let head = if c.head == a && from == to { end } else { shift(c.head, a, z, end) }
+        let anchor = if c.is_empty() { head } else { shift(c.anchor, a, z, end) }
+        b.carets[i] = Caret { anchor, head, goal: head.col }
+    }
+}
+
+/// Tab: indent selected lines, or insert spaces up to the next stop.
+pub fn Buffer.indent(mut b: Buffer) {
+    let multi = false
+    for c in b.carets { if c.start().line != c.end().line { multi = true } }
+    if !multi {
+        let before = b.carets.clone()
+        let texts: Vec<str> = []
+        for c in b.carets {
+            let pad = 4 - c.start().col % 4
+            texts.push(INDENT[0..pad].clone())
+        }
+        let spans = b.carets.clone()
+        replace_each(mut b, spans, texts)
+        commit(mut b, move before, false)
+        return
+    }
+    let before = b.carets.clone()
+    for line in b.touched_lines() {
+        if b.lines[line].len() > 0 { edit_line(mut b, line, 0, 0, INDENT) }
+    }
+    commit(mut b, move before, false)
+}
+
+pub fn Buffer.outdent(mut b: Buffer) {
+    let before = b.carets.clone()
+    for line in b.touched_lines() {
+        let text: view str = b.lines[line]
+        let n: u64 = 0
+        if text.starts_with("\t") { n = 1 } else {
+            while n < 4 && n < text.len() && text.byte(n) == ' ' { n += 1 }
+        }
+        if n > 0 { edit_line(mut b, line, 0, n, "") }
+    }
+    commit(mut b, move before, false)
+}
+
+/// Comment the touched lines, or uncomment them when all of them already are.
+pub fn Buffer.toggle_comment(mut b: Buffer) {
+    let lines = b.touched_lines()
+    let all = true
+    let col: u64 = std.u64.MAX
+    for line in lines {
+        let text: view str = b.lines[line]
+        let lead = leading_space(text)
+        if lead == text.len() { continue }
+        if lead < col { col = lead }
+        if !text[lead..text.len()].starts_with("//") { all = false }
+    }
+    if col == std.u64.MAX { return }
+    let before = b.carets.clone()
+    for line in lines {
+        let lead = leading_space(b.lines[line])
+        if lead == b.lines[line].len() { continue }
+        if all {
+            let text: view str = b.lines[line]
+            let n: u64 = if text[lead..text.len()].starts_with("// ") { 3 } else { 2 }
+            edit_line(mut b, line, lead, lead + n, "")
+        } else {
+            edit_line(mut b, line, col, col, "// ")
+        }
+    }
+    commit(mut b, move before, false)
+}
+
+/// Move the lines under the main caret up or down by one.
+pub fn Buffer.move_lines(mut b: Buffer, down: bool) {
+    let c = b.main()
+    b.carets = [c]
+    let lines = b.touched_lines()
+    let first = lines[0]
+    let last = lines[lines.len() - 1]
+    if down && last + 1 >= b.lines.len() { return }
+    if !down && first == 0 { return }
+    let before = b.carets.clone()
+    let from = Pos { line: if down { first } else { first - 1 }, col: 0 }
+    let end_line = if down { last + 1 } else { last }
+    let to = Pos { line: end_line, col: b.lines[end_line].len() }
+    let block = b.text_in(Pos { line: first, col: 0 }, Pos { line: last, col: b.lines[last].len() })
+    let other: str = b.lines[if down { last + 1 } else { first - 1 }].clone()
+    let text = if down { "$other\n$block" } else { "$block\n$other" }
+    let _ = splice(mut b, from, to, text)
+    let nudged = Caret {
+        anchor: Pos { line: if down { c.anchor.line + 1 } else { c.anchor.line - 1 }, col: c.anchor.col }
+        head: Pos { line: if down { c.head.line + 1 } else { c.head.line - 1 }, col: c.head.col }
+        goal: c.goal
+    }
+    b.carets = [Caret { anchor: b.clamp(nudged.anchor), head: b.clamp(nudged.head), goal: nudged.goal }]
+    commit(mut b, move before, false)
+}
+
+/// Replace one stretch of text as a single undo step, leaving carets on the words they were on.
+pub fn Buffer.replace_range(mut b: Buffer, from: Pos, to: Pos, text: str) {
+    let a = b.clamp(from)
+    let z = b.clamp(to)
+    if z < a { return }
+    seal_typing(mut b)
+    let before = b.carets.clone()
+    let end = splice(mut b, a, z, text)
+    for i in 0..b.carets.len() {
+        let c = b.carets[i]
+        b.carets[i] = Caret { anchor: shift(c.anchor, a, z, end), head: shift(c.head, a, z, end), goal: c.goal }
+    }
+    normalize(mut b)
+    commit(mut b, move before, false)
+}

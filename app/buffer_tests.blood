@@ -1,0 +1,167 @@
+namespace bide
+
+priv fn at(line: u64, col: u64) -> Pos { Pos { line, col } }
+
+test "text survives a round trip, line endings included" {
+    for text in ["", "one", "one\n", "a\r\nb\r\n", "\n\n"] {
+        assert Buffer.from_text(text).to_text() == text
+    }
+}
+
+test "typing groups into one undo step and undo restores the saved state" {
+    let b = Buffer.from_text("ab")
+    b.set_caret(at(0, 1))
+    b.type_text("x")
+    b.type_text("y")
+    assert b.to_text() == "axyb"
+    assert b.is_dirty()
+    assert b.undo_step()
+    assert b.to_text() == "ab"
+    assert !b.is_dirty()
+    assert b.main().head == at(0, 1)
+    assert b.redo_step()
+    assert b.to_text() == "axyb"
+    assert !b.redo_step()
+}
+
+test "every caret types, deletes and undoes together" {
+    let b = Buffer.from_text("one\ntwo\nsix")
+    b.toggle_caret(at(1, 0))
+    b.toggle_caret(at(2, 0))
+    assert b.carets.len() == 3
+    b.insert("> ", true)
+    assert b.to_text() == "> one\n> two\n> six"
+    b.erase(.Left)
+    assert b.to_text() == ">one\n>two\n>six"
+    let _ = b.undo_step()
+    let _ = b.undo_step()
+    assert b.to_text() == "one\ntwo\nsix"
+    assert b.carets.len() == 3
+}
+
+test "two carets on one line stay in place as the line grows" {
+    let b = Buffer.from_text("aa bb")
+    b.set_caret(at(0, 0))
+    b.toggle_caret(at(0, 3))
+    b.insert("xy", true)
+    b.insert("z", true)
+    assert b.to_text() == "xyzaa xyzbb"
+    assert b.carets[0].head == at(0, 3)
+    assert b.carets[1].head == at(0, 9)
+}
+
+test "the next match becomes another caret, wrapping once" {
+    let b = Buffer.from_text("cat dog cat\ncat")
+    b.set_caret(at(0, 9))
+    b.add_next_match()
+    assert b.copy_text() == "cat"
+    b.add_next_match()
+    b.add_next_match()
+    b.add_next_match()
+    assert b.carets.len() == 3
+    b.insert("cow", true)
+    assert b.to_text() == "cow dog cow\ncow"
+}
+
+test "enter keeps the indent and opens a block" {
+    let b = Buffer.from_text("    fn f() {}")
+    b.set_caret(at(0, 12))
+    b.newline()
+    assert b.to_text() == "    fn f() {\n        \n    }"
+    assert b.main().head == at(1, 8)
+}
+
+test "brackets close themselves and are typed over" {
+    let b = Buffer.from_text("")
+    b.type_text("f")
+    b.type_text("(")
+    assert b.to_text() == "f()"
+    b.type_text(")")
+    assert b.to_text() == "f()"
+    assert b.main().head == at(0, 3)
+    b.set_caret(at(0, 2))
+    b.erase(.Left)
+    assert b.to_text() == "f"
+}
+
+test "motion steps over whole characters and remembers its column" {
+    let b = Buffer.from_text("héllo\nx\nhello")
+    b.go(.Right, false)
+    b.go(.Right, false)
+    assert b.main().head == at(0, 3)
+    b.go(.LineEnd, false)
+    b.go(.Down, false)
+    assert b.main().head == at(1, 1)
+    b.go(.Down, false)
+    assert b.main().head == at(2, 5)
+    b.go(.WordLeft, true)
+    assert b.copy_text() == "hello"
+}
+
+test "comments toggle on the shallowest indent" {
+    let b = Buffer.from_text("  a\n    b")
+    b.select_all()
+    b.toggle_comment()
+    assert b.to_text() == "  // a\n  //   b"
+    b.select_all()
+    b.toggle_comment()
+    assert b.to_text() == "  a\n    b"
+}
+
+test "lines move, indent and cut" {
+    let b = Buffer.from_text("a\nb\nc")
+    b.move_lines(true)
+    assert b.to_text() == "b\na\nc"
+    assert b.main().head == at(1, 0)
+    b.move_lines(false)
+    assert b.to_text() == "a\nb\nc"
+    b.select_all()
+    b.indent()
+    assert b.to_text() == "    a\n    b\n    c"
+    b.outdent()
+    assert b.to_text() == "a\nb\nc"
+    b.set_caret(at(1, 0))
+    assert b.copy_text() == "b\n"
+    b.cut()
+    assert b.to_text() == "a\nc"
+}
+
+test "search can ignore case" {
+    let b = Buffer.from_text("Fs fs FS")
+    assert b.find_all("fs", false).len() == 3
+    assert b.find_all("fs", true).len() == 1
+    assert b.find_all("", false).len() == 0
+}
+
+/// Random edits, checked against a plain string: undoing everything must give the start back.
+test "undo walks any run of edits back to the start" (seed: u64, mut random: std.Tape) {
+    let start: str = "fn a() {\n    let x = 1\n}\n\nfn b() {}\n"
+    let b = Buffer.from_text(start)
+    for _ in 0..40u64 {
+        let line = random.pick(b.lines.len())
+        let col = random.pick(b.lines[line].len() + 1)
+        let p = b.clamp(at(line, col))
+        match random.pick(9) {
+            0 => b.toggle_caret(p)
+            1 => b.insert("é\nz", false)
+            2 => b.erase(.Left)
+            3 => b.erase(.WordRight)
+            4 => b.newline()
+            5 => b.indent()
+            6 => b.toggle_comment()
+            7 => b.drag_to(p)
+            _ => b.cut()
+        }
+        for c in b.carets {
+            assert b.clamp(c.head) == c.head
+            assert b.clamp(c.anchor) == c.anchor
+        }
+    }
+    let end = b.to_text()
+    let steps: u64 = 0
+    while b.undo_step() { steps += 1 }
+    assert b.to_text() == start
+    assert !b.is_dirty()
+    for _ in 0..steps { let _ = b.redo_step() }
+    assert b.to_text() == end
+}

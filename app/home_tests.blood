@@ -1,0 +1,209 @@
+namespace bide
+
+/// The start screen over a disk with two projects on it, one of them listed as recent.
+priv fn started() -> App needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all("/u/code/ledger")?
+        std.sys.Fs.make_dir_all("/u/code/parser")?
+        std.sys.Fs.make_dir_all("/cfg")?
+        std.sys.write_text("/u/code/ledger/package.blood", "")?
+    } catch { _ => {} }
+    remember("/cfg", "/u/code/gone", 100)
+    remember("/cfg", "/u/code/ledger", 200)
+    let a = App.with("", "", "/cfg")
+    a.user = "/u"
+    a.now = 4000
+    a.go_home(.Projects)
+    a
+}
+
+priv fn tap(mut a: App, k: ui.KeyIn) -> Vec<Ask> needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    update(mut a, .Key { key: k, mods: ui.Mods {}, ext: Extent {} }, mut asks)
+    asks
+}
+
+priv fn write(mut a: App, text: str) needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    update(mut a, .Text { text: text.clone(), ext: Extent {} }, mut asks)
+}
+
+priv fn doing(mut a: App, run: str, arg: str) -> Vec<Ask> needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    a.act(run, arg, .None, mut asks, Extent {})
+    asks
+}
+
+priv fn opens(asks: Vec<Ask>) -> str {
+    for k in asks { if k is .Project { path, file: _ } { return path.clone() } }
+    ""
+}
+
+priv fn trouble(a: App) -> str { if a.home is .Some(h) { h.trouble.clone() } else { "" } }
+
+test "the project opened last comes first, once, and Enter opens it" {
+    provide { std.sys.MemFs } {
+        let a = started()
+        remember("/cfg", "/u/code/gone", 300)
+        let list = load_recents("/cfg")
+        assert list.len() == 2
+        assert list[0].path == "/u/code/gone"
+        assert list[1].path == "/u/code/ledger"
+        assert opens(tap(mut a, .Enter)) == "/u/code/ledger"
+    }
+}
+
+test "typing narrows the projects, and a path opens a folder that isn't listed" {
+    provide { std.sys.MemFs } {
+        let a = started()
+        write(mut a, "gon")
+        assert opens(tap(mut a, .Enter)) == ""
+        assert trouble(a) == "There's no folder at ~/code/gone"
+        let _ = tap(mut a, .Escape)
+        write(mut a, "~/code/parser/")
+        assert opens(tap(mut a, .Enter)) == "/u/code/parser"
+    }
+}
+
+test "a project that's gone is marked, and removing it only touches the list" {
+    provide { std.sys.MemFs } {
+        let a = started()
+        if a.home is .Some(h) { assert h.missing == ["/u/code/gone"] } else { assert false }
+        let _ = doing(mut a, "project.forget", "/u/code/ledger")
+        assert load_recents("/cfg").len() == 1
+        assert std.sys.Fs.exists("/u/code/ledger/package.blood") ?? false
+    }
+}
+
+test "a list of projects that can't be read is an empty one" {
+    provide { std.sys.MemFs } {
+        let _ = try std.sys.write_text("/recent.json", "{nope")
+        assert load_recents("/").is_empty()
+    }
+}
+
+test "leaving unsaved work for another project takes a second press" {
+    provide { std.sys.MemFs } {
+        let first = started()
+        let _ = try std.sys.write_text("/u/code/ledger/main.blood", "fn a() {}")
+        let a = App.with("/u/code/ledger", "ledger", "/cfg")
+        a.user = first.user.clone()
+        let _ = a.open_file("/u/code/ledger/main.blood")
+        write(mut a, "x")
+        let _ = doing(mut a, "project.recent", "")
+        assert opens(doing(mut a, "project.open", "/u/code/parser")) == ""
+        assert trouble(a) == "main.blood has unsaved changes. Open it again to discard them."
+        assert opens(doing(mut a, "project.open", "/u/code/parser")) == "/u/code/parser"
+        // Its own project is only a step back, with the work as it was.
+        assert opens(doing(mut a, "project.open", "/u/code/ledger")) == ""
+        assert a.home is .None
+        assert a.docs[0].buf.is_dirty()
+    }
+}
+
+test "the form says what's wrong before anything is made" {
+    provide { std.sys.MemFs } {
+        let a = started()
+        let _ = doing(mut a, "project.new", "")
+        let _ = tap(mut a, .Enter)
+        assert trouble(a) == "Give the project a name"
+        write(mut a, "ledger")
+        let _ = tap(mut a, .Enter)
+        assert trouble(a) == "There's already something at ~/code/ledger"
+        write(mut a, "-2")
+        let _ = tap(mut a, .Tab)
+        write(mut a, "/nowhere")
+        let _ = tap(mut a, .Enter)
+        assert trouble(a) == "There's no folder at ~/code/nowhere"
+        for _i in 0..8 { let _ = tap(mut a, .Backspace) }
+        let _ = doing(mut a, "project.kind", "library")
+        let _ = doing(mut a, "project.git", "")
+        let made = false
+        for k in tap(mut a, .Enter) {
+            if k is .Create { place, name, kind, git } { made = place == "/u/code" && name == "ledger-2" && kind == .Library && !git }
+        }
+        assert made
+    }
+}
+
+test "names that blood would refuse are caught" {
+    assert name_trouble("shop-tools").is_empty()
+    assert name_trouble("a_1").is_empty()
+    assert !name_trouble("1a").is_empty()
+    assert !name_trouble("my project").is_empty()
+    assert !name_trouble("../up").is_empty()
+}
+
+test "a changed setting is kept, and the others with it" {
+    provide { std.sys.MemFs } {
+        let _ = try {
+            std.sys.Fs.make_dir_all("/cfg")?
+            std.sys.write_text("/cfg/settings.json", r#"{"font_size": 17, "keys": {"F7": "check.run"}}"#)?
+        }
+        let a = App.with("", "", "/cfg")
+        let _ = doing(mut a, "settings.show", "")
+        let _ = doing(mut a, "settings.set", "theme=dark")
+        // Changed by hand in between.
+        let (hand, _) = load_settings("/cfg")
+        hand.colors.insert("accent", "#e08e5a")
+        let _ = try std.sys.write_text("/cfg/settings.json", std.json.encode(hand))
+        let _ = doing(mut a, "settings.set", "panel.definitions=right")
+        let _ = doing(mut a, "settings.set", "plugin.todos=off")
+        let (s, why) = load_settings("/cfg")
+        assert why.is_empty()
+        assert s.theme == "dark"
+        assert s.font_size == 17.0
+        assert s.keys.len() == 1
+        assert s.colors.len() == 1
+        assert s.off == ["todos"]
+        assert s.layout.right == ["definitions"]
+        assert !s.layout.left_bottom.contains("definitions")
+    }
+}
+
+test "a settings file with a mistake in it is never written over" {
+    provide { std.sys.MemFs } {
+        let _ = try {
+            std.sys.Fs.make_dir_all("/cfg")?
+            std.sys.write_text("/cfg/settings.json", "{\"theme\": ")?
+        }
+        let a = App.with("", "", "/cfg")
+        let _ = doing(mut a, "settings.show", "")
+        let _ = doing(mut a, "settings.set", "theme=dark")
+        assert trouble(a).starts_with("settings.json has a mistake")
+        assert (std.sys.Fs.read_text("/cfg/settings.json") ?? "") == "{\"theme\": "
+    }
+}
+
+test "code keys do nothing while the start screen is up" {
+    provide { std.sys.MemFs } {
+        let _ = started()
+        let _ = try std.sys.write_text("/u/code/ledger/main.blood", "fn a() {}")
+        let a = App.with("/u/code/ledger", "ledger", "/cfg")
+        let _ = a.open_file("/u/code/ledger/main.blood")
+        let _ = doing(mut a, "project.recent", "")
+        write(mut a, "zzz")
+        let _ = tap(mut a, .Enter)
+        assert !a.docs[0].buf.is_dirty()
+        let _ = tap(mut a, .Escape)
+        let _ = tap(mut a, .Escape)
+        assert a.home is .None
+    }
+}
+
+test "times read the way people say them" {
+    assert ago(1000, 1030) == "Just now"
+    assert ago(1000, 1060) == "1 minute ago"
+    assert ago(1000, 1000 + 7200) == "2 hours ago"
+    assert ago(1000, 1000 + 86_400 * 15) == "2 weeks ago"
+    assert ago(0, 1000).is_empty()
+}
+
+test "a folder counts as a Blood project when it's inside one" {
+    provide { std.sys.MemFs } {
+        let _ = started()
+        let _ = try std.sys.Fs.make_dir_all("/u/code/ledger/src")
+        assert has_package("/u/code/ledger/src")
+        assert !has_package("/u/code/parser")
+    }
+}

@@ -1,0 +1,457 @@
+/// The start screen: recent projects, a new one, and settings. It shows when no project is open,
+/// and over an open one when asked for.
+namespace bide
+
+@derive(Copy, Eq)
+pub enum Page { Projects, New, Settings }
+
+@derive(Copy, Eq)
+pub enum ProjectKind { Program, Library, Workspace }
+
+/// The field that takes the typing on the page for a new project.
+@derive(Copy, Eq)
+pub enum Spot { Name, Place }
+
+@derive(std.Json)
+pub struct Recent {
+    pub path: str
+    /// When it was last opened, in seconds since 1970.
+    pub opened: i64 = 0
+}
+
+@derive(std.Json)
+struct RecentFile { projects: Vec<Recent> = [] }
+
+pub struct Home {
+    page: Page = .Projects
+    recents: Vec<Recent> = []
+    /// Paths in `recents` that aren't there any more.
+    missing: Vec<str> = []
+    query: str = ""
+    /// Indexes into `recents` that match the query.
+    picks: Vec<u64> = []
+    at: u64 = 0
+    now: i64 = 0
+
+    name: str = ""
+    place: str = ""
+    kind: ProjectKind = .Program
+    git: bool = true
+    spot: Spot = .Name
+    /// What's wrong with the form, or why something didn't work.
+    trouble: str = ""
+}
+
+const MAX_RECENT: u64 = 30
+
+fn recent_path(config: str) -> str { std.path.join(config, "recent.json") }
+
+pub fn load_recents(config: str) -> Vec<Recent> needs { std.sys.Fs } {
+    if config.is_empty() { return [] }
+    let text = std.sys.Fs.read_text(recent_path(config)) ?? return []
+    match try std.json.decode<RecentFile>(text) {
+        .Ok(f) => f.projects.clone()
+        .Err(_) => []
+    }
+}
+
+/// The list is a convenience, so a failure to keep it isn't worth stopping anyone for.
+fn save_recents(config: str, projects: Vec<Recent>) needs { std.sys.Fs } {
+    if config.is_empty() { return }
+    let text = std.json.encode(RecentFile { projects: projects.clone() })
+    let _ = try {
+        std.sys.Fs.make_dir_all(config)?
+        std.sys.write_text(recent_path(config), text)?
+    }
+}
+
+/// Put a project at the top of the list.
+pub fn remember(config: str, path: str, now: i64) needs { std.sys.Fs } {
+    let list: Vec<Recent> = [Recent { path: path.clone(), opened: now }]
+    for r in load_recents(config) { if r.path != path && list.len() < MAX_RECENT { list.push(r.clone()) } }
+    save_recents(config, list)
+}
+
+pub fn forget(config: str, path: str) needs { std.sys.Fs } {
+    let list = load_recents(config)
+    list.retain { r => r.path != path }
+    save_recents(config, list)
+}
+
+/// How long ago, in the words people use.
+pub fn ago(then: i64, now: i64) -> str {
+    let s = now - then
+    if then <= 0 { return "" }
+    if s < 60 { return "Just now" }
+    let (n, unit): (i64, str) = if s < 3600 { (s / 60, "minute") } else if s < 86_400 { (s / 3600, "hour") } else if s < 604_800 { (s / 86_400, "day") } else if s < 2_629_800 { (s / 604_800, "week") } else if s < 31_557_600 { (s / 2_629_800, "month") } else { (s / 31_557_600, "year") }
+    if n == 1 { "1 $unit ago" } else { "$n ${unit}s ago" }
+}
+
+/// Whether typed text means a place on disk, not something to search for.
+fn is_place(text: str) -> bool {
+    text.starts_with("/") || text.starts_with("~") || text.starts_with("\\\\") || (text.len() > 1 && text.byte(1) == ':')
+}
+
+/// A typed or picked path as the IDE spells it: forward slashes, `~` filled in, no slash at the end.
+pub fn App.tidy_path(a: App, text: str) -> str {
+    let p = slashes(text.trim())
+    if p == "~" || p.starts_with("~/") { p = "${a.user}${p[1..p.len()]}" }
+    while p.len() > 1 && p.ends_with("/") && !p.ends_with(":/") { p = p[0..p.len() - 1].clone() }
+    p
+}
+
+/// A path with the user's own folder shortened to `~`.
+pub fn App.short_path(a: App, path: str) -> str {
+    if !a.user.is_empty() && path == a.user { return "~" }
+    if !a.user.is_empty() && path.starts_with("${a.user}/") { "~${path[a.user.len()..path.len()]}" } else { path.clone() }
+}
+
+fn Home.rank(mut h: Home) {
+    h.picks.clear()
+    h.at = 0
+    if h.query.trim().is_empty() || is_place(h.query) {
+        for i in 0..h.recents.len() { h.picks.push(i) }
+        return
+    }
+    let paths: Vec<str> = []
+    for r in h.recents { paths.push(r.path.clone()) }
+    let m = fuzzy.Matcher.new(.Smart)
+    for r in m.rank_lines(h.query, paths, 0, .Fuzzy) { h.picks.push(r.index) }
+}
+
+/// Show a page of the start screen.
+pub fn App.go_home(mut a: App, page: Page) needs { std.sys.Fs } {
+    a.finder = .None
+    a.typing = ""
+    a.note = ""
+    if a.home is .None {
+        let h = Home { recents: load_recents(a.config), now: a.now }
+        for r in h.recents { if !(std.sys.Fs.exists(r.path) ?? false) { h.missing.push(r.path.clone()) } }
+        // New projects tend to go beside the last one.
+        h.place = if h.recents.len() > 0 { folder_of(h.recents[0].path) } else { a.user.clone() }
+        h.rank()
+        a.home = .Some(move h)
+    }
+    if std.mem.take(mut a.home) is .Some(h) {
+        h.page = page
+        h.trouble = ""
+        a.home = .Some(move h)
+    }
+}
+
+fn folder_of(path: str) -> str {
+    let cut = path.rfind("/") ?? return ""
+    if cut == 0 { "/" } else { path[0..cut].clone() }
+}
+
+/// Back to the project, or to the list of projects when none is open.
+fn App.leave_home(mut a: App) needs { std.sys.Fs } {
+    if a.root.is_empty() { a.go_home(.Projects) } else { a.home = .None }
+}
+
+fn App.complain(mut a: App, why: str) {
+    if std.mem.take(mut a.home) is .Some(h) {
+        h.trouble = why.clone()
+        a.home = .Some(move h)
+    } else { a.note = why.clone() }
+}
+
+/// Ask to open a project. Unsaved work in this one needs a second press.
+fn App.ask_open(mut a: App, path: str, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    let full = a.tidy_path(path)
+    if (try std.sys.Fs.list(full)).is_err() {
+        a.complain("There's no folder at ${a.short_path(full)}")
+        return
+    }
+    if full == a.root {
+        a.home = .None
+        return
+    }
+    let key = "leave:$full"
+    for i in 0..a.docs.len() {
+        if a.docs[i].buf.is_dirty() && a.armed != key {
+            a.armed = move key
+            a.complain("${a.docs[i].name} has unsaved changes. Open it again to discard them.")
+            return
+        }
+    }
+    asks.push(.Project { path: move full, file: "" })
+}
+
+/// What's wrong with a project's name, if anything.
+pub fn name_trouble(name: str) -> str {
+    if name.is_empty() { return "Give the project a name" }
+    let c = name.byte(0)
+    if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { return "Start the name with a letter" }
+    for i in 0..name.len() {
+        let k = name.byte(i)
+        if !(std.text.is_ascii_alnum(k) || k == '-' || k == '_') { return "Use only letters, digits, - and _ in the name" }
+    }
+    ""
+}
+
+/// Check the form, then ask for the project to be made.
+fn App.ask_create(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    let .Some(h) = std.mem.take(mut a.home) else { return }
+    let name = h.name.trim()
+    let place = a.tidy_path(h.place)
+    let path = std.path.join(place, name)
+    let kind = h.kind
+    let git = h.git
+    let why = name_trouble(name)
+    if why.is_empty() && (place.is_empty() || (try std.sys.Fs.list(place)).is_err()) { why = "There's no folder at ${a.short_path(place)}" }
+    if why.is_empty() && (std.sys.Fs.exists(path) ?? false) { why = "There's already something at ${a.short_path(path)}" }
+    a.home = .Some(move h)
+    let key = "leave:$path"
+    if why.is_empty() && a.armed != key {
+        for d in a.docs { if d.buf.is_dirty() { why = "${d.name} has unsaved changes. Create it again to discard them." } }
+        if !why.is_empty() { a.armed = move key }
+    }
+    if !why.is_empty() {
+        a.complain(why)
+        return
+    }
+    asks.push(.Create { place, name, kind, git })
+}
+
+// ---- settings ----
+
+/// Take a panel out of every slot and put it at the end of one.
+pub fn Layout.move_to(mut l: Layout, id: str, slot: Slot) {
+    l.left.retain { p => p != id }
+    l.left_bottom.retain { p => p != id }
+    l.right.retain { p => p != id }
+    l.bottom.retain { p => p != id }
+    l.hidden.retain { p => p != id }
+    match slot {
+        .Left => l.left.push(id.clone())
+        .LeftBottom => l.left_bottom.push(id.clone())
+        .Right => l.right.push(id.clone())
+        .Bottom => l.bottom.push(id.clone())
+        .Hidden => l.hidden.push(id.clone())
+    }
+}
+
+/// Change one setting and keep it: `theme=dark`, `font_size=15`, `panel.git=right` or
+/// `plugin.todos=off`.
+fn App.set_setting(mut a: App, text: str, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    let cut = text.find("=") ?? return
+    let name = text[0..cut].clone()
+    let value = text[(cut + 1)..text.len()].clone()
+    // Writing over a file with a mistake in it would lose what the user meant.
+    let (kept, mistake) = load_settings(a.config)
+    if !mistake.is_empty() {
+        a.complain("settings.json has a mistake in it. Fix that first, so nothing in it gets lost.")
+        return
+    }
+    // The file may have changed since it was read, and this only changes one thing in it.
+    a.settings = kept
+    if name == "theme" {
+        a.settings.theme = value.clone()
+        a.theme = move value
+        a.apply_theme()
+        asks.push(.Theme)
+    } else if name == "font_size" {
+        let size = number(value) ?? return
+        if size < 8 || size > 40 { return }
+        a.settings.font_size = size.to_f64()
+    } else if name.starts_with("panel.") {
+        let slot = Slot.named(value) ?? return
+        a.settings.layout.move_to(name[6..name.len()].clone(), slot)
+    } else if name.starts_with("plugin.") {
+        let who = name[7..name.len()].clone()
+        a.settings.off.retain { p => p != who }
+        if value == "off" { a.settings.off.push(who.clone()) }
+        for i in 0..a.plugins.len() {
+            if a.plugins[i].name != who { continue }
+            a.plugins[i].on = value != "off"
+            a.plugins[i].why = ""
+        }
+        asks.push(.Plugins { fresh: false })
+    } else { return }
+    a.save_settings()
+}
+
+fn App.save_settings(mut a: App) needs { std.sys.Fs } {
+    if a.config.is_empty() { return }
+    let raw = std.json.encode(a.settings)
+    let text = std.json.format_pretty(raw) ?? raw.clone()
+    text.push("\n")
+    let done = try {
+        std.sys.Fs.make_dir_all(a.config)?
+        std.sys.write_text(settings_path(a.config), text)?
+    }
+    if done.is_err() { a.complain("Can't save settings.json in ${a.short_path(a.config)}") }
+    a.reload_files()
+}
+
+/// Every panel the settings can place: the ones here now, then ones the layout names whose plugin
+/// isn't running.
+pub fn App.placeable(a: App) -> Vec<(str, str, Slot)> {
+    let out: Vec<(str, str, Slot)> = []
+    for p in a.panels {
+        let slot = match a.settings.layout.place(p.id) { .Some((s, _)) => s, .None => p.slot }
+        out.push((p.id.clone(), if p.id == "files" { "Files" } else { p.title.clone() }, slot))
+    }
+    let l: view Layout = a.settings.layout
+    for list in [l.left.clone(), l.left_bottom.clone(), l.right.clone(), l.bottom.clone(), l.hidden.clone()] {
+        for id in list {
+            let here = false
+            for o in out { if o.0 == id { here = true } }
+            if here || id.is_empty() { continue }
+            let title = upper_first(id)
+            let slot = match l.place(id) { .Some((s, _)) => s, .None => Slot.Bottom }
+            out.push((id.clone(), move title, slot))
+        }
+    }
+    out
+}
+
+fn upper_first(s: str) -> str {
+    if s.is_empty() || s.byte(0) < 'a' || s.byte(0) > 'z' { return s.clone() }
+    let first = std.text.from_utf8_lossy([s.byte(0) - 32])
+    "$first${s[1..s.len()]}"
+}
+
+// ---- input ----
+
+/// Commands that make sense while the start screen is up.
+fn works_at_home(run: str) -> bool {
+    run.starts_with("project.") || run.starts_with("settings.") || run.starts_with("app.") || run == "view.theme" || run == "view.light" || run == "view.system"
+}
+
+fn home_type(mut a: App, text: str) {
+    let .Some(h) = std.mem.take(mut a.home) else { return }
+    h.trouble = ""
+    match h.page {
+        .Projects => {
+            h.query.push(text)
+            h.rank()
+        }
+        .New => match h.spot {
+            .Name => h.name.push(text)
+            .Place => h.place.push(text)
+        }
+        .Settings => {}
+    }
+    a.home = .Some(move h)
+}
+
+fn home_erase(mut a: App) {
+    let .Some(h) = std.mem.take(mut a.home) else { return }
+    h.trouble = ""
+    match h.page {
+        .Projects => {
+            h.query = drop_last(h.query)
+            h.rank()
+        }
+        .New => match h.spot {
+            .Name => h.name = drop_last(h.name)
+            .Place => h.place = drop_last(h.place)
+        }
+        .Settings => {}
+    }
+    a.home = .Some(move h)
+}
+
+fn home_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if find_binding(a.binds, key, mods) is .Some(run) {
+        if works_at_home(run) { a.act(run, "", .None, mut asks, Extent {}) }
+        else if run == "edit.paste" { asks.push(.ReadClip) }
+        return
+    }
+    let page: Page = .Projects
+    let open: str = ""
+    let empty = true
+    if a.home is .Some(h) {
+        page = h.page
+        empty = h.query.is_empty()
+        if is_place(h.query) { open = h.query.clone() } else if h.at < h.picks.len() { open = h.recents[h.picks[h.at]].path.clone() }
+    }
+    match key {
+        .Space => home_type(mut a, " ")
+        .Backspace => home_erase(mut a)
+        .Escape => {
+            if page is .Projects && !empty {
+                if std.mem.take(mut a.home) is .Some(h) {
+                    h.query = ""
+                    h.trouble = ""
+                    h.rank()
+                    a.home = .Some(move h)
+                }
+            } else { a.leave_home() }
+        }
+        .Enter => match page {
+            .Projects => if !open.is_empty() { a.ask_open(open, mut asks) }
+            .New => a.ask_create(mut asks)
+            .Settings => {}
+        }
+        .Up | .Down | .Tab => {
+            if std.mem.take(mut a.home) is .Some(h) {
+                if h.page is .New { h.spot = if h.spot is .Name { .Place } else { .Name } }
+                let n = h.picks.len()
+                if h.page is .Projects && n > 0 { h.at = if key is .Up { (h.at + n - 1) % n } else { (h.at + 1) % n } }
+                a.home = .Some(move h)
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The start screen's commands. Returns false for one that isn't.
+fn App.home_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool needs { std.sys.Fs } {
+    match run {
+        "project.open" => a.ask_open(arg, mut asks)
+        "project.forget" => {
+            forget(a.config, arg)
+            if std.mem.take(mut a.home) is .Some(h) {
+                h.recents.retain { r => r.path != arg }
+                h.rank()
+                a.home = .Some(move h)
+            }
+        }
+        "project.create" => a.ask_create(mut asks)
+        "project.back" => a.leave_home()
+        "project.kind" => if std.mem.take(mut a.home) is .Some(h) {
+            h.kind = if arg == "library" { .Library } else if arg == "workspace" { .Workspace } else { .Program }
+            a.home = .Some(move h)
+        }
+        "project.git" => if std.mem.take(mut a.home) is .Some(h) {
+            h.git = !h.git
+            a.home = .Some(move h)
+        }
+        "project.field" => if std.mem.take(mut a.home) is .Some(h) {
+            h.spot = if arg == "place" { .Place } else { .Name }
+            a.home = .Some(move h)
+        }
+        "project.place" => asks.push(.Browse { place: true })
+        "settings.set" => a.set_setting(arg, mut asks)
+        _ => return false
+    }
+    true
+}
+
+/// A folder the user picked in the system's own dialog.
+pub fn App.picked(mut a: App, path: str, place: bool, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if !place {
+        a.ask_open(path, mut asks)
+        return
+    }
+    let full = a.tidy_path(path)
+    if std.mem.take(mut a.home) is .Some(h) {
+        h.place = move full
+        h.trouble = ""
+        a.home = .Some(move h)
+    }
+}
+
+/// Whether `blood` has anything to check: a package or workspace here or in a folder above.
+pub fn has_package(root: str) -> bool needs { std.sys.Fs } {
+    let at: str = root.clone()
+    loop {
+        for f in ["package.blood", "workspace.blood"] { if std.sys.Fs.exists(std.path.join(at, f)) ?? false { return true } }
+        let up = folder_of(at)
+        if up.is_empty() || up == at { return false }
+        at = move up
+    }
+}

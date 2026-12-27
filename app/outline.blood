@@ -1,0 +1,115 @@
+/// The definitions in one file, read straight from its text.
+///
+/// This doesn't ask the compiler, so it keeps up with every keystroke and still works while the
+/// file has a syntax error. Declarations start at the margin in Blood, which is all it relies on.
+namespace bide
+
+@derive(Copy, Eq, Show)
+pub enum DefKind { Fn, Struct, Enum, Trait, Impl, Service, Layer, Const, Type, Test }
+
+pub struct Def {
+    kind: DefKind
+    /// As written, such as `Buffer.insert` or a test's title.
+    name: str
+    /// The namespace it belongs to, which is how the compiler reports a test.
+    space: str
+    line: u64
+    public: bool
+}
+
+const MODIFIERS: [str; 5] = ["pub", "priv", "linear", "extern", "shareable"]
+
+/// Whether `words` holds `word`.
+fn has(words: [str], word: str) -> bool {
+    for w in words { if w == word { return true } }
+    false
+}
+
+fn kind_of(word: str) -> Option<DefKind> {
+    match word {
+        "fn" => .Some(.Fn)
+        "struct" => .Some(.Struct)
+        "enum" => .Some(.Enum)
+        "trait" => .Some(.Trait)
+        "impl" => .Some(.Impl)
+        "service" => .Some(.Service)
+        "layer" => .Some(.Layer)
+        "bundle" => .Some(.Layer)
+        "const" => .Some(.Const)
+        "type" => .Some(.Type)
+        "test" => .Some(.Test)
+        _ => .None
+    }
+}
+
+/// The word at `at` and where the next one starts.
+fn next_word(line: str, at: u64) -> (str, u64) {
+    let from = at
+    while from < line.len() && line.byte(from) == ' ' { from += 1 }
+    let to = from
+    while to < line.len() && line.byte(to) != ' ' && line.byte(to) != '(' && line.byte(to) != '{' && line.byte(to) != '<' && line.byte(to) != ':' && line.byte(to) != '"' { to += 1 }
+    (line[from..to].clone(), to)
+}
+
+pub fn outline(lines: [str]) -> Vec<Def> {
+    let out: Vec<Def> = []
+    let space: str = ""
+    let in_text = false
+    for i in 0..lines.len() {
+        let line: view str = lines[i]
+        let was_text = in_text
+        if std.text.count(line, "\"\"\"") % 2 == 1 { in_text = !in_text }
+        if was_text || line.is_empty() { continue }
+        let c = line.byte(0)
+        if c == ' ' || c == '\t' || c == '/' || c == '}' { continue }
+        let public = line.starts_with("pub ") || line.contains(") pub ")
+        let (word, at) = next_word(line, 0)
+        if word == "namespace" {
+            let (name, _) = next_word(line, at)
+            space = name.trim()
+            if space.ends_with(";") { space = space[0..space.len() - 1].clone() }
+            continue
+        }
+        while has(MODIFIERS, word) || word.starts_with("@") {
+            // An attribute may carry arguments: `@derive(Copy) enum Kind`.
+            if at < line.len() && line.byte(at) == '(' { at = (line.find_from(")", at) ?? line.len() - 1) + 1 }
+            let (w, a) = next_word(line, at)
+            word = move w
+            at = a
+        }
+        let .Some(kind) = kind_of(word) else { continue }
+        let name: str = ""
+        if kind is .Test {
+            name = quoted(line, at)
+        } else if kind is .Impl {
+            let end = line.find("{") ?? line.len()
+            name = line[at..end].trim()
+        } else {
+            let (w, _) = next_word(line, at)
+            name = move w
+        }
+        if name.is_empty() { continue }
+        out.push(Def { kind, name: move name, space: space.clone(), line: i, public })
+    }
+    out
+}
+
+fn quoted(line: str, at: u64) -> str {
+    let from = line.find_from("\"", at) ?? return ""
+    let i = from + 1
+    while i < line.len() && line.byte(i) != '"' {
+        if line.byte(i) == '\\' { i += 1 }
+        i += 1
+    }
+    let end = if i < line.len() { i } else { line.len() }
+    line[(from + 1)..end].clone()
+}
+
+/// The definition that holds `line`: the last one that starts at or above it.
+pub fn def_at(defs: Vec<Def>, line: u64) -> Option<u64> {
+    let hit: Option<u64> = .None
+    for i in 0..defs.len() {
+        if defs[i].line <= line { hit = .Some(i) } else { break }
+    }
+    hit
+}

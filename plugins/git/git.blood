@@ -1,0 +1,133 @@
+/// Reading Git's answers. Nothing here runs anything.
+namespace bide.git
+
+/// One changed file, as `git status` sees it on one side of the index.
+pub struct Change {
+    /// From the top of the repository, with `/` between folders.
+    path: str
+    /// `M`, `A`, `D`, `R`, `C`, `T`, `U` or `?`.
+    code: str
+}
+
+pub struct Status {
+    branch: str = ""
+    upstream: str = ""
+    ahead: u64 = 0
+    behind: u64 = 0
+    conflicts: Vec<Change> = []
+    staged: Vec<Change> = []
+    changes: Vec<Change> = []
+    untracked: Vec<Change> = []
+}
+
+pub fn Status.is_clean(s: Status) -> bool { s.conflicts.is_empty() && s.staged.is_empty() && s.changes.is_empty() && s.untracked.is_empty() }
+
+/// What follows the `n`th space.
+fn after_spaces(line: str, n: u64) -> str {
+    let seen: u64 = 0
+    for i in 0..line.len() {
+        if line.byte(i) != ' ' { continue }
+        seen += 1
+        if seen == n { return line[(i + 1)..line.len()].clone() }
+    }
+    ""
+}
+
+/// Read `git status --porcelain=v2 --branch -z`.
+pub fn read_status(text: str) -> Status {
+    let s = Status {}
+    let parts = text.split("\0")
+    let i: u64 = 0
+    while i < parts.len() {
+        let line = parts[i].clone()
+        i += 1
+        if line.len() < 3 { continue }
+        if line.starts_with("# branch.head ") { s.branch = line[14..line.len()].clone() }
+        else if line.starts_with("# branch.upstream ") { s.upstream = line[18..line.len()].clone() }
+        else if line.starts_with("# branch.ab ") {
+            let nums = line[12..line.len()].clone().split(" ")
+            if nums.len() == 2 && nums[0].len() > 1 && nums[1].len() > 1 {
+                s.ahead = std.num.parse_u64(nums[0][1..nums[0].len()]) ?? 0
+                s.behind = std.num.parse_u64(nums[1][1..nums[1].len()]) ?? 0
+            }
+        }
+        else if line.starts_with("? ") { s.untracked.push(Change { path: line[2..line.len()].clone(), code: "?" }) }
+        else if line.starts_with("u ") { s.conflicts.push(Change { path: after_spaces(line, 10), code: "U" }) }
+        else if line.starts_with("1 ") || line.starts_with("2 ") {
+            let renamed = line.starts_with("2 ")
+            let path = after_spaces(line, if renamed { 9 } else { 8 })
+            // A rename is followed by the name it had.
+            if renamed { i += 1 }
+            let x = line[2..3].clone()
+            let y = line[3..4].clone()
+            if x != "." { s.staged.push(Change { path: path.clone(), code: move x }) }
+            if y != "." { s.changes.push(Change { path: move path, code: move y }) }
+        }
+    }
+    s
+}
+
+/// The changed lines in `git diff -U0`: bars beside lines that are new, different, or where some
+/// were taken out.
+pub fn read_hunks(diff: str) -> Vec<bide.plugin.Mark> {
+    let out: Vec<bide.plugin.Mark> = []
+    for line in diff.split("\n") {
+        if !line.starts_with("@@ -") { continue }
+        let plus = line.find(" +") ?? continue
+        let end = line.find_from(" @@", plus) ?? continue
+        let (_, gone) = span_of(line[4..plus].clone())
+        let (at, added) = span_of(line[(plus + 2)..end].clone())
+        if added == 0 {
+            out.push(bide.plugin.Mark { line: if at > 0 { at } else { 1 }, tone: "bad" })
+        } else {
+            out.push(bide.plugin.Mark { line: at, end: at + added - 1, tone: if gone == 0 { "good" } else { "accent" } })
+        }
+    }
+    out
+}
+
+/// `12,3` or `12`, as a start and a length.
+fn span_of(text: str) -> (u64, u64) {
+    let parts = text.split(",")
+    (std.num.parse_u64(parts[0]) ?? 0, if parts.len() > 1 { std.num.parse_u64(parts[1]) ?? 0 } else { 1 })
+}
+
+/// The folder that holds the repository, given an open folder inside it and what
+/// `git rev-parse --show-cdup` says: one `../` for each step up. Going by steps keeps the path
+/// spelled the way the IDE spells it, where Git would follow links.
+pub fn top_of(root: str, cdup: str) -> str {
+    let top: str = root.clone()
+    for _ in 0..std.text.count(cdup, "../") {
+        let cut = top.rfind("/") ?? break
+        top = if cut == 0 { "/" } else { top[0..cut].clone() }
+    }
+    top
+}
+
+fn tone_of(code: str) -> str {
+    match code {
+        "A" => "good"
+        "?" => "good"
+        "D" => "bad"
+        "U" => "bad"
+        _ => "warn"
+    }
+}
+
+fn split_path(path: str) -> (str, str) {
+    let cut = path.rfind("/") ?? return (path.clone(), "")
+    (path[(cut + 1)..path.len()].clone(), path[0..cut].clone())
+}
+
+pub struct Commit { hash: str, subject: str, about: str }
+
+/// Read `git log` lines of hash, subject, author and age, parted by tabs.
+pub fn read_log(text: str) -> Vec<Commit> {
+    let out: Vec<Commit> = []
+    for line in text.split("\n") {
+        let f = line.split("\t")
+        if f.len() < 4 { continue }
+        out.push(Commit { hash: f[0].clone(), subject: f[1].clone(), about: "${f[2]}, ${f[3]}" })
+    }
+    out
+}

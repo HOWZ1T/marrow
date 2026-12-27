@@ -1,0 +1,101 @@
+/// Small symbols, drawn as strokes so that they look the same whatever fonts a system has.
+namespace bide
+
+pub const ICON: f32 = 14.0
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+/// Join the points with lines, and the last to the first when `close` says so.
+fn path(mut c: ui.canvas.Ctx, points: [(f32, f32)], close: bool, st: ui.canvas.StrokeStyle) {
+    for i in 1..points.len() { c.line(pt(points[i - 1].0, points[i - 1].1), pt(points[i].0, points[i].1), st) }
+    if close {
+        let last = points[points.len() - 1]
+        c.line(pt(last.0, last.1), pt(points[0].0, points[0].1), st)
+    }
+}
+
+/// Draw the symbol called `name`, or nothing for a name it doesn't know, in a 14-point square.
+fn draw_icon(mut v: ui.View<Msg>, key: str, name: str, color: ui.Color) {
+    v.canvas_static(key, ui.Size { w: ICON, h: ICON }, { mut c =>
+        let st = ui.canvas.StrokeStyle { width: 1.3, ink: color, caps: ui.CAP_ROUND }
+        let round: f32 = 6.2832
+        match name {
+            // A box with a title bar: fields under a name.
+            "struct" => {
+                path(mut c, [(2.2, 2.2), (11.8, 2.2), (11.8, 11.8), (2.2, 11.8)], true, st)
+                path(mut c, [(2.2, 5.6), (11.8, 5.6)], false, st)
+            }
+            // A list: one of several.
+            "enum" => for y in [3.2f32, 7.0, 10.8] {
+                path(mut c, [(2.2, y), (2.8, y)], false, st)
+                path(mut c, [(5.4, y), (12.0, y)], false, st)
+            }
+            "type" => {
+                path(mut c, [(2.8, 2.8), (11.2, 2.8)], false, st)
+                path(mut c, [(7.0, 2.8), (7.0, 11.6)], false, st)
+            }
+            // An outline to fill, and the same shape filled.
+            "trait" => path(mut c, [(7.0, 1.8), (12.2, 7.0), (7.0, 12.2), (1.8, 7.0)], true, st)
+            "impl" => {
+                path(mut c, [(7.0, 1.8), (12.2, 7.0), (7.0, 12.2), (1.8, 7.0)], true, st)
+                c.tri_solid(pt(7.0, 1.8), pt(12.2, 7.0), pt(1.8, 7.0), color, 0)
+                c.tri_solid(pt(7.0, 12.2), pt(12.2, 7.0), pt(1.8, 7.0), color, 0)
+            }
+            // A socket, and what plugs into it: sheets in a stack.
+            "service" => {
+                c.arc(pt(7.0, 7.0), 5.0, 0.0, round, st)
+                c.arc(pt(7.0, 7.0), 1.6, 0.0, round, st)
+            }
+            "layer" => {
+                path(mut c, [(7.0, 2.2), (12.2, 5.0), (7.0, 7.8), (1.8, 5.0)], true, st)
+                path(mut c, [(1.8, 8.8), (7.0, 11.6), (12.2, 8.8)], false, st)
+            }
+            "const" => {
+                path(mut c, [(5.6, 2.2), (4.4, 11.8)], false, st)
+                path(mut c, [(9.6, 2.2), (8.4, 11.8)], false, st)
+                path(mut c, [(2.6, 5.2), (12.0, 5.2)], false, st)
+                path(mut c, [(2.0, 8.8), (11.4, 8.8)], false, st)
+            }
+            "fn" => {
+                c.quad_bezier(pt(11.0, 2.9), pt(8.3, 0.9), pt(7.6, 4.4), st)
+                path(mut c, [(7.6, 4.4), (6.4, 9.8)], false, st)
+                c.quad_bezier(pt(6.4, 9.8), pt(5.7, 13.0), pt(3.0, 11.3), st)
+                path(mut c, [(4.4, 6.3), (9.8, 6.3)], false, st)
+            }
+            // A test before its first run, then its verdict.
+            "test" => c.arc(pt(7.0, 7.0), 4.4, 0.0, round, st)
+            "check" => path(mut c, [(2.6, 7.4), (5.7, 10.6), (11.6, 3.6)], false, st)
+            "cross" => {
+                path(mut c, [(3.2, 3.2), (10.8, 10.8)], false, st)
+                path(mut c, [(10.8, 3.2), (3.2, 10.8)], false, st)
+            }
+            "folder" => path(mut c, [(1.8, 3.2), (5.4, 3.2), (6.8, 4.8), (12.2, 4.8), (12.2, 11.2), (1.8, 11.2)], true, st)
+            "plus" => {
+                path(mut c, [(7.0, 2.6), (7.0, 11.4)], false, st)
+                path(mut c, [(2.6, 7.0), (11.4, 7.0)], false, st)
+            }
+            "sliders" => {
+                for y in [3.4f32, 7.0, 10.6] { path(mut c, [(2.0, y), (12.0, y)], false, st) }
+                for k in [(4.6f32, 3.4f32), (9.2, 7.0), (5.8, 10.6)] { c.arc(pt(k.0, k.1), 1.2, 0.0, round, ui.canvas.StrokeStyle { width: 2.0, ..st }) }
+            }
+            "back" => path(mut c, [(8.8, 2.8), (4.6, 7.0), (8.8, 11.2)], false, st)
+            _ => {}
+        }
+    })
+}
+
+/// The symbol and the tone for a definition. A test shows how its last run went.
+fn icon_of(k: DefKind, verdict: Option<Verdict>) -> (str, str) {
+    match k {
+        .Struct => ("struct", "kind")
+        .Enum => ("enum", "kind")
+        .Type => ("type", "kind")
+        .Trait => ("trait", "keyword")
+        .Impl => ("impl", "keyword")
+        .Service => ("service", "string")
+        .Layer => ("layer", "string")
+        .Const => ("const", "number")
+        .Fn => ("fn", "call")
+        .Test => match verdict { .Some(.Pass) => ("check", "good"), .Some(_) => ("cross", "bad"), .None => ("test", "faint") }
+    }
+}

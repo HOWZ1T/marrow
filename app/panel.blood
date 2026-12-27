@@ -1,0 +1,175 @@
+/// Panels as data. The IDE's own panels and a plugin's are the same thing: rows in a slot.
+namespace bide
+
+@derive(Copy, Eq, Show)
+pub enum Slot { Left, LeftBottom, Right, Bottom, Hidden }
+
+pub fn Slot.named(name: str) -> Option<Slot> {
+    match name {
+        "left" => .Some(.Left)
+        "left-bottom" => .Some(.LeftBottom)
+        "right" => .Some(.Right)
+        "bottom" => .Some(.Bottom)
+        "hidden" => .Some(.Hidden)
+        _ => .None
+    }
+}
+
+pub struct Panel {
+    id: str
+    title: str
+    /// The plugin it belongs to. The IDE's own have none.
+    owner: Option<u64> = .None
+    slot: Slot
+    rows: Vec<bide.plugin.Row> = []
+    buttons: Vec<bide.plugin.Button> = []
+    field: Option<bide.plugin.Field> = .None
+    /// Said when there are no rows.
+    empty: str = ""
+    badge: str = ""
+    tone: str = ""
+    /// What's in the field.
+    typed: str = ""
+    /// The highlighted row.
+    at: str = ""
+    top: f32 = 0.0
+    /// Indexes of the rows that no fold hides.
+    shown: Vec<u64> = []
+}
+
+/// The key a fold is remembered by.
+fn fold_key(panel: str, row: str) -> str { "$panel/$row" }
+
+/// Work out which rows show. A folded heading hides everything up to the next heading.
+pub fn Panel.lay(mut p: Panel, folded: Set<str>) {
+    p.shown.clear()
+    let hidden = false
+    for i in 0..p.rows.len() {
+        if p.rows[i].heading {
+            hidden = !p.rows[i].id.is_empty() && folded.contains(fold_key(p.id, p.rows[i].id))
+            p.rows[i].open = if p.rows[i].id.is_empty() { .None } else { .Some(!hidden) }
+            p.shown.push(i)
+        } else if !hidden { p.shown.push(i) }
+    }
+    let last = if p.shown.is_empty() { 0 } else { p.shown.len() - 1 }
+    if p.top > last.to_f32() { p.top = last.to_f32() }
+}
+
+/// Scroll just enough to show the highlighted row in a list of `rows`.
+pub fn Panel.follow(mut p: Panel, rows: u64) {
+    if p.at.is_empty() || rows == 0 { return }
+    for i in 0..p.shown.len() {
+        if p.rows[p.shown[i]].id != p.at { continue }
+        let first = p.top.to_u64()
+        if i < first { p.top = i.to_f32() }
+        if i + 1 > first + rows { p.top = (i + 1 - rows).to_f32() }
+        return
+    }
+}
+
+// ---- the panels that come with the IDE ----
+
+const GROUPS: [DefKind; 10] = [.Struct, .Enum, .Type, .Trait, .Impl, .Service, .Layer, .Const, .Fn, .Test]
+
+fn group_name(k: DefKind) -> str {
+    match k {
+        .Struct => "Structs"
+        .Enum => "Enums"
+        .Type => "Types"
+        .Trait => "Traits"
+        .Impl => "Implementations"
+        .Service => "Services"
+        .Layer => "Layers"
+        .Const => "Constants"
+        .Fn => "Functions"
+        .Test => "Tests"
+    }
+}
+
+fn def_id(d: Def) -> str { "${d.line}:${d.name}" }
+
+/// The open file's definitions, grouped by what they are and in file order within a group.
+pub fn defs_rows(defs: Vec<Def>, tests: Vec<TestRow>) -> Vec<bide.plugin.Row> {
+    let out: Vec<bide.plugin.Row> = []
+    for k in GROUPS {
+        let count: u64 = 0
+        for d in defs { if d.kind == k { count += 1 } }
+        if count == 0 { continue }
+        out.push(bide.plugin.Row { id: group_name(k), text: group_name(k), detail: "$count", heading: true })
+        for d in defs {
+            if d.kind != k { continue }
+            let (icon, tone) = icon_of(k, verdict_of(tests, d))
+            out.push(bide.plugin.Row {
+                id: def_id(d), text: d.name.clone(), icon: move icon, tone: move tone, indent: 1
+                run: "go.line", arg: "${d.line + 1}"
+            })
+        }
+    }
+    out
+}
+
+/// The verdict on the test titled `d`, when the last run had it.
+pub fn verdict_of(tests: Vec<TestRow>, d: Def) -> Option<Verdict> {
+    if !(d.kind is .Test) { return .None }
+    for t in tests { if t.name.len() == d.space.len() + d.name.len() + 1 && t.name.ends_with(d.name) && t.name.starts_with(d.space) { return .Some(t.verdict) } }
+    .None
+}
+
+/// Marks a plugin, or the IDE itself, has put on a file.
+pub struct Tag {
+    owner: Option<u64>
+    mark: bide.plugin.Mark
+}
+
+fn tree_rows(tree: Vec<Entry>, paths: Vec<Tag>, problems: Vec<Problem>) -> Vec<bide.plugin.Row> {
+    let out: Vec<bide.plugin.Row> = Vec.with_capacity(tree.len())
+    for e in tree {
+        let tone: str = if e.dir || e.name.ends_with(".blood") { "" } else { "muted" }
+        for t in paths { if e.path == t.mark.path { tone = t.mark.tone.clone() } }
+        if !e.dir { for q in problems { if q.is_in(e.path) { tone = "bad" } } }
+        out.push(bide.plugin.Row {
+            id: e.path.clone(), text: e.name.clone(), indent: e.depth, tone: move tone
+            open: if e.dir { .Some(e.open) } else { .None }
+            run: if e.dir { "files.toggle" } else { "go.file" }, arg: e.path.clone()
+        })
+    }
+    out
+}
+
+fn place_of(q: Problem) -> str { if q.file.is_empty() { "" } else { "${q.file}:${q.line + 1}" } }
+
+fn problem_rows(problems: Vec<Problem>) -> Vec<bide.plugin.Row> {
+    let out: Vec<bide.plugin.Row> = []
+    for q in problems {
+        out.push(bide.plugin.Row {
+            text: q.message.clone(), dot: "bad"
+            detail: if q.code.is_empty() { place_of(q) } else { "${q.code}  ${place_of(q)}" }
+            run: "go.place", arg: "${q.file}:${q.line + 1}:${q.col + 1}"
+        })
+    }
+    out
+}
+
+fn test_rows(tests: Vec<TestRow>) -> Vec<bide.plugin.Row> {
+    let out: Vec<bide.plugin.Row> = []
+    for t in tests {
+        let detail: str = match t.verdict { .Pass => "Passed", .Fail => "Failed", .Refused => "Didn't compile" }
+        if t.why is .Some(q) { detail = "${q.message}  ${place_of(q)}" }
+        out.push(bide.plugin.Row { text: t.name.clone(), detail: move detail, dot: if t.verdict is .Pass { "good" } else { "bad" }, run: "go.test", arg: t.name.clone() })
+    }
+    out
+}
+
+fn plugin_rows(plugins: Vec<Plugin>) -> Vec<bide.plugin.Row> {
+    let out: Vec<bide.plugin.Row> = []
+    for p in plugins {
+        let detail: str = if p.run.is_empty() { "Theme" } else if p.live { "Running" } else if !p.why.is_empty() { "Stopped: ${p.why}" } else { "Off" }
+        let buttons: Vec<bide.plugin.Button> = []
+        if !p.run.is_empty() {
+            buttons.push(bide.plugin.Button { label: if p.live { "Restart" } else { "Start" }, run: "plugins.start", arg: p.name.clone() })
+            if p.live { buttons.push(bide.plugin.Button { label: "Stop", run: "plugins.stop", arg: p.name.clone() }) }
+        }
+        out.push(bide.plugin.Row { text: p.name.clone(), detail: move detail, dot: if p.live || p.run.is_empty() { "good" } else if !p.why.is_empty() { "bad" } else { "faint" }, buttons: move buttons })
+    }
+    out
+}

@@ -1,0 +1,1390 @@
+/// What the IDE knows and how it changes. Nothing here draws: `view.blood` reads this state and
+/// sends the messages below.
+///
+/// Everything a user can press runs a command by name, with an argument. That is one path for the
+/// palette, keys, panel rows, buttons and plugins, so whatever the IDE can do, a plugin can too.
+namespace bide
+
+pub struct Doc {
+    path: str
+    name: str
+    buf: Buffer
+    /// First visible line and cell.
+    top: f32 = 0.0
+    left: f32 = 0.0
+    lang: str
+    /// The highlighter's state at the start of every `MARK_EVERY`th line.
+    marks: Vec<syntax.Lexer> = []
+    defs: Vec<Def> = []
+    /// Shown by a plugin. It isn't a file and can't be changed.
+    read_only: bool = false
+    /// The file as last read or written, to notice when something else changes it.
+    disk: str = ""
+    /// How many lines there were when marks were last placed.
+    tall: u64 = 1
+    /// The revision plugins last heard about.
+    told: u64 = 1
+}
+
+const MARK_EVERY: u64 = 64
+
+@derive(Copy, Eq)
+pub enum Split { Side, Low, Right, Panel }
+
+@derive(Copy, Eq)
+pub enum Stage { Idle, Checking, Testing }
+
+@derive(Copy, Eq)
+pub enum FinderKind { Files, Commands, Symbols, Themes }
+
+pub struct Finder {
+    kind: FinderKind
+    query: str = ""
+    items: Vec<str>
+    /// Indexes into `items`, best match first.
+    picks: Vec<u64> = []
+    at: u64 = 0
+}
+
+pub struct Search {
+    query: str = ""
+    hits: Vec<Caret> = []
+    at: u64 = 0
+}
+
+/// How much of each part the window shows. The view measures it and sends it along with input.
+@derive(Copy, Eq)
+pub struct Extent {
+    rows: u64 = 30
+    cols: u64 = 80
+    /// Rows in the list of definitions.
+    defs: u64 = 10
+}
+
+@derive(Copy, Eq)
+pub enum Cmd {
+    Save, CloseTab, NextTab, PrevTab
+    FindFile, FindCommand, FindSymbol, FindTheme, Search, NextHit, PrevHit
+    Undo, Redo, Cut, Copy, Paste, SelectAll, SelectLine
+    NextMatch, CaretAbove, CaretBelow
+    Comment, LineUp, LineDown
+    ToggleSide, TogglePanel, NextProblem
+    RunChecks, ToggleTheme, FollowTheme, Reload, OpenSettings, ReloadPlugins, Quit
+    ShowProjects, NewProject, BrowseFolder, ShowSettings
+}
+
+pub enum Msg {
+    Key { key: ui.KeyIn, mods: ui.Mods, ext: Extent }
+    Text { text: str, ext: Extent }
+    Press { line: u64, cell: u64, clicks: u32, mods: ui.Mods, gutter: bool }
+    DragTo { line: u64, cell: u64, ext: Extent }
+    Release
+    /// In lines and cells.
+    Wheel { dx: f32, dy: f32 }
+    /// In rows.
+    ListWheel { panel: str, dy: f32 }
+    Resize { split: Split, to: f32 }
+    Tab(u64)
+    CloseAt(u64)
+    Pick(u64)
+    Dismiss
+    /// Run a command by name. `owner` is the plugin whose panel it came from.
+    Act { run: str, arg: str, confirm: str, owner: Option<u64> }
+    Run(Cmd)
+    /// The window came to the front.
+    Focus
+}
+
+/// Something a plugin shows in the status bar.
+pub struct StatusItem { owner: u64, id: str, text: str, tone: str, run: str }
+
+pub struct App {
+    root: str
+    name: str
+    /// The folder with the settings and plugins. Empty in tests.
+    config: str = ""
+    settings: Settings = Settings.new()
+    tree: Vec<Entry>
+    docs: Vec<Doc> = []
+    active: u64 = 0
+
+    light: bool = false
+    /// `system`, `light`, `dark` or a theme's name.
+    theme: str = "system"
+    themes: Vec<ThemeDef> = []
+
+    side_open: bool = true
+    panel_open: bool = true
+    side_w: f32 = 260.0
+    right_w: f32 = 280.0
+    low_h: f32 = 320.0
+    panel_h: f32 = 200.0
+    panels: Vec<Panel> = []
+    /// The panel in front in each slot that has several. The latest one named wins.
+    front: Vec<str> = []
+    folded: Set<str> = Set.new()
+    /// The panel whose field takes the typing, if one does.
+    typing: str = ""
+
+    commands: Vec<Command> = []
+    binds: Vec<Binding> = []
+    plugins: Vec<Plugin> = []
+    plugin_commands: Vec<Command> = []
+    status: Vec<StatusItem> = []
+    marks: Vec<Tag> = []
+    paths: Vec<Tag> = []
+    /// Lines waiting to go to plugins, with who gets them.
+    outbox: Vec<(u64, str)> = []
+
+    problems: Vec<Problem> = []
+    tests: Vec<TestRow> = []
+    checked: bool = false
+    /// The first check has been asked for.
+    started: bool = false
+    stage: Stage = .Idle
+    /// Another save arrived while `blood` was running.
+    again: bool = false
+
+    /// The start screen, when it's up.
+    home: Option<Home> = .None
+    /// The user's own folder, and the time in seconds since 1970.
+    user: str = ""
+    now: i64 = 0
+    /// There's no Blood package here, so there's nothing for `blood` to check.
+    plain: bool = false
+
+    finder: Option<Finder> = .None
+    search: Option<Search> = .None
+    /// One line for the status bar, such as why a save failed.
+    note: str = ""
+    /// The last cut or copy, for when there's no window to ask.
+    clip: str = ""
+    /// The mouse button went down in the code and is still held.
+    selecting: bool = false
+    /// What a second press would go ahead with: discarding a tab, overwriting a file, and so on.
+    armed: str = ""
+}
+
+pub fn App.open(root: str, name: str) -> App needs { std.sys.Fs } { App.with(root, name, "") }
+
+/// Open a folder with the settings and plugins in `config`.
+pub fn App.with(root: str, name: str, config: str) -> App needs { std.sys.Fs } {
+    let a = App { root: root.clone(), name: name.clone(), config: config.clone(), tree: if root.is_empty() { [] } else { open_tree(root) }, panels: own_panels() }
+    a.load_config()
+    a
+}
+
+fn own_panels() -> Vec<Panel> {
+    [
+        Panel { id: "files", title: "Files", slot: .Left }
+        Panel { id: "definitions", title: "Definitions", slot: .LeftBottom }
+        Panel { id: "problems", title: "Problems", slot: .Bottom }
+        Panel { id: "tests", title: "Tests", slot: .Bottom }
+        Panel { id: "plugins", title: "Plugins", slot: .Hidden }
+    ]
+}
+
+/// Read the settings again and put them to work.
+pub fn App.load_config(mut a: App) needs { std.sys.Fs } {
+    let (s, why) = load_settings(a.config)
+    a.settings = move s
+    a.note = move why
+    a.theme = a.settings.theme.clone()
+    a.apply_theme()
+    a.wire()
+    a.rebuild()
+}
+
+/// Settle light or dark for a theme that says which. `system` is the window loop's to answer.
+fn App.apply_theme(mut a: App) {
+    match a.theme {
+        "light" => a.light = true
+        "dark" => a.light = false
+        _ => for t in a.themes { if t.name == a.theme { a.light = t.light } }
+    }
+}
+
+pub fn App.palette(a: App) -> Palette {
+    let p = if a.light { Palette.light() } else { Palette.dark() }
+    for t in a.themes { if t.name == a.theme { p.paint(t.colors) } }
+    p.paint(a.settings.colors)
+    p
+}
+
+pub fn App.has_doc(a: App) -> bool { a.active < a.docs.len() }
+
+/// Things the window or the system does for `update`.
+pub enum Ask {
+    WriteClip(str)
+    ReadClip
+    Check
+    Quit
+    Theme
+    /// Match the running plugins to the list. `fresh` looks for them again first.
+    Plugins { fresh: bool }
+    /// Show the system's folder dialog, to open what's picked or to put a new project in it.
+    Browse { place: bool }
+    /// Open a project in this window, and then a file in it.
+    Project { path: str, file: str }
+    Create { place: str, name: str, kind: ProjectKind, git: bool }
+}
+
+// ---- commands ----
+
+struct Built { cmd: Cmd, id: str, label: str, keys: str }
+
+/// The IDE's own commands. An empty label keeps one out of the palette.
+fn built() -> Vec<Built> {
+    [
+        Built { cmd: .Save, id: "file.save", label: "Save", keys: "Ctrl+S" }
+        Built { cmd: .FindFile, id: "find.file", label: "Go to file", keys: "Ctrl+P" }
+        Built { cmd: .FindCommand, id: "find.command", label: "", keys: "Ctrl+Shift+P F1" }
+        Built { cmd: .FindSymbol, id: "find.definition", label: "Go to definition in this file", keys: "Ctrl+Shift+O" }
+        Built { cmd: .Search, id: "find.text", label: "Find in this file", keys: "Ctrl+F" }
+        Built { cmd: .NextHit, id: "find.next", label: "Find next", keys: "F3" }
+        Built { cmd: .PrevHit, id: "find.previous", label: "Find previous", keys: "Shift+F3" }
+        Built { cmd: .RunChecks, id: "check.run", label: "Run checks and tests", keys: "F5" }
+        Built { cmd: .NextProblem, id: "go.problem", label: "Go to next problem", keys: "F8" }
+        Built { cmd: .TogglePanel, id: "view.bottom", label: "Show or hide the bottom panel", keys: "Ctrl+J" }
+        Built { cmd: .ToggleSide, id: "view.side", label: "Show or hide the sidebar", keys: "Ctrl+B" }
+        Built { cmd: .FindTheme, id: "view.theme", label: "Choose a theme", keys: "" }
+        Built { cmd: .ToggleTheme, id: "view.light", label: "Switch between light and dark", keys: "" }
+        Built { cmd: .FollowTheme, id: "view.system", label: "Follow the system's light or dark setting", keys: "" }
+        Built { cmd: .NextMatch, id: "edit.next-match", label: "Add next match to selection", keys: "Ctrl+D" }
+        Built { cmd: .CaretAbove, id: "edit.cursor-above", label: "Add cursor above", keys: "Ctrl+Alt+Up" }
+        Built { cmd: .CaretBelow, id: "edit.cursor-below", label: "Add cursor below", keys: "Ctrl+Alt+Down" }
+        Built { cmd: .Comment, id: "edit.comment", label: "Comment or uncomment lines", keys: "Ctrl+/" }
+        Built { cmd: .LineUp, id: "edit.line-up", label: "Move line up", keys: "Alt+Up" }
+        Built { cmd: .LineDown, id: "edit.line-down", label: "Move line down", keys: "Alt+Down" }
+        Built { cmd: .SelectLine, id: "edit.select-line", label: "Select line", keys: "Ctrl+L" }
+        Built { cmd: .SelectAll, id: "edit.select-all", label: "Select all", keys: "Ctrl+A" }
+        Built { cmd: .Undo, id: "edit.undo", label: "Undo", keys: "Ctrl+Z" }
+        Built { cmd: .Redo, id: "edit.redo", label: "Redo", keys: "Ctrl+Y Ctrl+Shift+Z" }
+        Built { cmd: .Cut, id: "edit.cut", label: "Cut", keys: "Ctrl+X" }
+        Built { cmd: .Copy, id: "edit.copy", label: "Copy", keys: "Ctrl+C" }
+        Built { cmd: .Paste, id: "edit.paste", label: "Paste", keys: "Ctrl+V" }
+        Built { cmd: .CloseTab, id: "file.close", label: "Close tab", keys: "Ctrl+W" }
+        Built { cmd: .NextTab, id: "view.next-tab", label: "Next tab", keys: "Ctrl+Tab" }
+        Built { cmd: .PrevTab, id: "view.previous-tab", label: "Previous tab", keys: "Ctrl+Shift+Tab" }
+        Built { cmd: .Reload, id: "file.reload", label: "Reload files from disk", keys: "" }
+        Built { cmd: .OpenSettings, id: "settings.open", label: "Edit settings.json", keys: "" }
+        Built { cmd: .ShowSettings, id: "settings.show", label: "Settings", keys: "Ctrl+," }
+        Built { cmd: .ShowProjects, id: "project.recent", label: "Open a recent project", keys: "Ctrl+R" }
+        Built { cmd: .NewProject, id: "project.new", label: "New project", keys: "Ctrl+Shift+N" }
+        Built { cmd: .BrowseFolder, id: "project.browse", label: "Open a folder", keys: "Ctrl+O" }
+        Built { cmd: .ReloadPlugins, id: "plugins.reload", label: "Reload settings and plugins", keys: "" }
+        Built { cmd: .Quit, id: "app.quit", label: "Quit", keys: "Ctrl+Q" }
+    ]
+}
+
+/// Gather every command and key: the IDE's, one to show each panel, then the plugins'.
+pub fn App.wire(mut a: App) {
+    let out: Vec<Command> = []
+    for b in built() { out.push(Command { id: b.id.clone(), label: b.label.clone(), keys: b.keys.clone() }) }
+    for p in a.panels {
+        let keys: str = match p.id { "problems" => "Ctrl+Shift+M", "tests" => "Ctrl+Shift+Y", _ => "" }
+        out.push(Command { id: "show.${p.id}", label: "Show ${p.title}", keys: move keys })
+    }
+    for c in a.plugin_commands { out.push(c.clone()) }
+    a.binds = bind_all(a.settings.keys, out)
+    a.commands = move out
+}
+
+/// Run a command by name. The IDE's come first, then the plugin it came from, then whichever
+/// plugin registered it.
+pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
+    for b in built() {
+        if b.id == run {
+            do_cmd(mut a, b.cmd, mut asks, ext)
+            return
+        }
+    }
+    if a.home_act(run, arg, mut asks) { return }
+    if run.starts_with("show.") {
+        show_panel(mut a, run[5..run.len()].clone())
+        return
+    }
+    match run {
+        "panel.fold" => if a.folded.contains(arg) { let _ = a.folded.remove(arg) } else { let _ = a.folded.insert(arg.clone()) }
+        "panel.type" => {
+            // Typing into a panel nobody can see would be a surprise.
+            for i in 0..a.panels.len() { if a.panels[i].id == arg && !a.is_front(i) { show_panel(mut a, arg) } }
+            a.panel_open = true
+            a.typing = arg.clone()
+            a.search = .None
+        }
+        "files.toggle" => {
+            for i in 0..a.tree.len() {
+                if a.tree[i].path == arg {
+                    toggle_dir(mut a.tree, i)
+                    break
+                }
+            }
+        }
+        "go.file" => { let _ = a.open_file(arg) }
+        "go.line" => if a.has_doc() {
+            let line = less_one(number(arg) ?? 1)
+            center(mut a.docs[a.active], Pos { line, col: 0 })
+        }
+        "go.place" => {
+            let (file, line, col) = read_place(arg)
+            go_to(mut a, file, line, col)
+        }
+        "go.test" => go_to_test(mut a, arg)
+        "theme.use" => use_theme(mut a, arg, mut asks)
+        "plugins.start" => {
+            for i in 0..a.plugins.len() {
+                if a.plugins[i].name != arg { continue }
+                if a.plugins[i].live { a.plugins[i].live = false }
+                a.plugins[i].on = true
+                a.plugins[i].why = ""
+            }
+            asks.push(.Plugins { fresh: false })
+        }
+        "plugins.stop" => {
+            for i in 0..a.plugins.len() { if a.plugins[i].name == arg { a.plugins[i].on = false } }
+            asks.push(.Plugins { fresh: false })
+        }
+        _ => {
+            let to = owner
+            if to is .None { for c in a.commands { if c.id == run { to = c.owner } } }
+            let .Some(i) = to else {
+                a.note = "No command is called $run"
+                return
+            }
+            let e = a.event("run")
+            e.run = run.clone()
+            e.arg = arg.clone()
+            if a.has_doc() {
+                let c = a.docs[a.active].buf.main()
+                e.path = a.docs[a.active].path.clone()
+                e.line = c.head.line + 1
+                e.col = c.head.col + 1
+                if !c.is_empty() { e.text = a.docs[a.active].buf.text_in(c.start(), c.end()) }
+            }
+            a.outbox.push((i, e.encode()))
+        }
+    }
+}
+
+fn App.event(a: App, on: str) -> bide.plugin.Event { bide.plugin.Event { on: on.clone(), root: a.root.clone() } }
+
+/// Tell every running plugin what happened to a file.
+fn App.tell_all(mut a: App, on: str, path: str) {
+    let e = a.event(on)
+    e.path = path.clone()
+    let line = e.encode()
+    for i in 0..a.plugins.len() { if a.plugins[i].live { a.outbox.push((i, line.clone())) } }
+}
+
+/// The first thing a plugin hears.
+pub fn App.greeting(a: App, i: u64) -> str {
+    let e = a.event("start")
+    e.version = bide.plugin.VERSION
+    e.home = a.plugins[i].folder.clone()
+    if a.has_doc() && !a.docs[a.active].read_only { e.path = a.docs[a.active].path.clone() }
+    e.encode()
+}
+
+/// Tell the plugins that asked about an edit, once typing pauses. Returns whether there was one.
+pub fn App.tell_edits(mut a: App) -> bool {
+    if !a.has_doc() || a.docs[a.active].read_only || a.docs[a.active].told == a.docs[a.active].buf.rev { return false }
+    a.docs[a.active].told = a.docs[a.active].buf.rev
+    let any = false
+    for p in a.plugins { if p.live && p.watches { any = true } }
+    if !any { return false }
+    let e = a.event("changed")
+    e.path = a.docs[a.active].path.clone()
+    e.text = a.docs[a.active].buf.to_text()
+    let line = e.encode()
+    for i in 0..a.plugins.len() { if a.plugins[i].live && a.plugins[i].watches { a.outbox.push((i, line.clone())) } }
+    true
+}
+
+// ---- what plugins ask for ----
+
+/// Do what plugin `i` asks.
+pub fn App.take(mut a: App, i: u64, act: bide.plugin.Act, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    match act.verb {
+        "panel" => a.put_panel(i, act)
+        "command" => {
+            let c = Command { id: act.id.clone(), label: act.title.clone(), keys: act.keys.clone(), owner: .Some(i) }
+            let at: Option<u64> = .None
+            for k in 0..a.plugin_commands.len() { if a.plugin_commands[k].id == act.id { at = .Some(k) } }
+            if at is .Some(k) { a.plugin_commands[k] = move c } else { a.plugin_commands.push(move c) }
+            a.wire()
+        }
+        "status" => {
+            a.status.retain { s => !(s.owner == i && s.id == act.id) }
+            if !act.text.is_empty() { a.status.push(StatusItem { owner: i, id: act.id.clone(), text: act.text.clone(), tone: act.tone.clone(), run: act.run.clone() }) }
+        }
+        "marks" => {
+            a.marks.retain { t => !(t.owner == .Some(i) && t.mark.path == act.path) }
+            for m in act.marks {
+                let mine = m.clone()
+                mine.path = act.path.clone()
+                a.marks.push(Tag { owner: .Some(i), mark: move mine })
+            }
+        }
+        "paths" => {
+            a.paths.retain { t => t.owner != .Some(i) }
+            for m in act.marks { a.paths.push(Tag { owner: .Some(i), mark: m.clone() }) }
+        }
+        "open" => go_to(mut a, slashes(act.path), less_one(act.line), less_one(act.col))
+        "show" => show_text(mut a, "show:$i:${act.id}", act)
+        "edit" => {
+            for k in 0..a.docs.len() {
+                if a.docs[k].read_only || a.docs[k].path != slashes(act.path) { continue }
+                let from = Pos { line: less_one(act.line), col: less_one(act.col) }
+                let to = Pos { line: less_one(act.end_line), col: less_one(act.end_col) }
+                a.docs[k].buf.replace_range(from, to, act.text)
+                a.docs[k].refresh()
+                a.armed = ""
+            }
+        }
+        "clear" => for k in 0..a.panels.len() { if a.panels[k].owner == .Some(i) && a.panels[k].id == act.id { a.panels[k].typed = "" } }
+        "reload" => a.reload_files()
+        "note" => a.note = act.text.clone()
+        "run" => a.act(act.run, act.arg, .Some(i), mut asks, Extent {})
+        "watch" => a.plugins[i].watches = true
+        _ => {}
+    }
+    a.rebuild()
+}
+
+fn App.put_panel(mut a: App, i: u64, act: bide.plugin.Act) {
+    let at: Option<u64> = .None
+    for k in 0..a.panels.len() { if a.panels[k].id == act.id { at = .Some(k) } }
+    if at is .Some(k) && a.panels[k].owner != .Some(i) { return }
+    let k = at ?? a.panels.len()
+    if at is .None { a.panels.push(Panel { id: act.id.clone(), title: "", owner: .Some(i), slot: Slot.named(act.slot) ?? .Bottom }) }
+    let renamed = a.panels[k].title != act.title
+    a.panels[k].title = act.title.clone()
+    a.panels[k].rows = act.rows.clone()
+    a.panels[k].buttons = act.buttons.clone()
+    a.panels[k].field = act.field.clone()
+    a.panels[k].badge = act.badge.clone()
+    a.panels[k].tone = act.tone.clone()
+    a.panels[k].empty = act.text.clone()
+    if renamed { a.wire() }
+}
+
+fn show_text(mut a: App, path: str, act: bide.plugin.Act) {
+    let d = Doc.open(path, act.text)
+    d.name = act.title.clone()
+    d.lang = act.lang.clone()
+    d.read_only = true
+    d.marks.clear()
+    d.buf.dirty_from = .Some(0)
+    d.refresh()
+    for k in 0..a.docs.len() {
+        if a.docs[k].path == path {
+            a.docs[k] = move d
+            a.active = k
+            return
+        }
+    }
+    a.docs.push(move d)
+    a.active = a.docs.len() - 1
+}
+
+/// Take away everything plugin `i` added, because it stopped.
+pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
+    a.plugins[i].live = false
+    a.plugins[i].watches = false
+    a.plugins[i].why = why.clone()
+    if !why.is_empty() {
+        a.plugins[i].on = false
+        a.note = "The ${a.plugins[i].name} plugin stopped: $why"
+    }
+    a.panels.retain { p => p.owner != .Some(i) }
+    a.plugin_commands.retain { c => c.owner != .Some(i) }
+    a.status.retain { s => s.owner != i }
+    a.marks.retain { t => t.owner != .Some(i) }
+    a.paths.retain { t => t.owner != .Some(i) }
+    a.outbox.retain { m => m.0 != i }
+    a.typing = ""
+    a.wire()
+    a.rebuild()
+}
+
+// ---- panels ----
+
+/// Bring the IDE's own panels up to date with what they show.
+pub fn App.rebuild(mut a: App) {
+    let failed: u64 = 0
+    for t in a.tests { if !(t.verdict is .Pass) { failed += 1 } }
+    for k in 0..a.panels.len() {
+        if a.panels[k].owner is .None {
+            match a.panels[k].id {
+                "files" => {
+                    a.panels[k].title = a.name.clone()
+                    a.panels[k].rows = tree_rows(a.tree, a.paths, a.problems)
+                    a.panels[k].at = if a.has_doc() { a.docs[a.active].path.clone() } else { "" }
+                }
+                "definitions" => {
+                    a.panels[k].at = ""
+                    if a.has_doc() {
+                        a.panels[k].rows = defs_rows(a.docs[a.active].defs, a.tests)
+                        if def_at(a.docs[a.active].defs, a.docs[a.active].buf.main().head.line) is .Some(d) { a.panels[k].at = def_id(a.docs[a.active].defs[d]) }
+                        a.panels[k].empty = "Nothing defined in this file"
+                    } else {
+                        a.panels[k].rows = []
+                        a.panels[k].empty = "Open a file to see its definitions"
+                    }
+                }
+                "problems" => {
+                    a.panels[k].rows = problem_rows(a.problems)
+                    a.panels[k].badge = count_of(a.problems.len())
+                    a.panels[k].tone = if a.problems.is_empty() { "" } else { "bad" }
+                    a.panels[k].empty = if a.plain { "There's no Blood package here, so there's nothing to check" } else if a.checked { "No problems" } else { "Save a file or press F5 to check the project" }
+                }
+                "tests" => {
+                    a.panels[k].rows = test_rows(a.tests)
+                    a.panels[k].badge = if failed > 0 { "$failed failed" } else { count_of(a.tests.len()) }
+                    a.panels[k].tone = if failed > 0 { "bad" } else { "" }
+                    a.panels[k].empty = if !a.checked { "Save a file or press F5 to check the project" } else if a.problems.len() > 0 { "Tests run once the problems are fixed" } else if a.plain { "There's no Blood package here, so there are no tests" } else { "This project has no tests" }
+                }
+                "plugins" => {
+                    a.panels[k].rows = plugin_rows(a.plugins)
+                    a.panels[k].buttons = [bide.plugin.Button { label: "Reload all", run: "plugins.reload" }]
+                    a.panels[k].empty = "No plugins. Put one in a folder under ${a.config}/plugins"
+                }
+                _ => {}
+            }
+        }
+        a.panels[k].lay(a.folded)
+    }
+}
+
+fn count_of(n: u64) -> str { if n > 0 { "$n" } else { "" } }
+
+/// The panels in a slot, in the order the settings give, then the order they arrived.
+pub fn App.in_slot(a: App, slot: Slot) -> Vec<u64> {
+    let ranked: Vec<(u64, u64)> = []
+    for i in 0..a.panels.len() {
+        match a.settings.layout.place(a.panels[i].id) {
+            .Some((s, at)) => if s == slot { ranked.push((at, i)) }
+            .None => if a.panels[i].slot == slot { ranked.push((1000 + i, i)) }
+        }
+    }
+    ranked.sort_by { x, y => x.0.cmp(y.0) }
+    let out: Vec<u64> = []
+    for r in ranked { out.push(r.1) }
+    out
+}
+
+/// The one in front, of the panels in a slot.
+pub fn App.front_of(a: App, panels: Vec<u64>) -> u64 {
+    let i = a.front.len()
+    while i > 0 {
+        i -= 1
+        for p in panels { if a.panels[p].id == a.front[i] { return p } }
+    }
+    panels[0]
+}
+
+fn App.is_front(a: App, i: u64) -> bool {
+    let slot = match a.settings.layout.place(a.panels[i].id) { .Some((s, _)) => s, .None => a.panels[i].slot }
+    !(slot is .Hidden) && a.front_of(a.in_slot(slot)) == i
+}
+
+/// Bring a panel to the front of its slot. Asking again for one in the bottom panel hides that.
+fn show_panel(mut a: App, id: str) {
+    let found: Option<u64> = .None
+    for i in 0..a.panels.len() { if a.panels[i].id == id { found = .Some(i) } }
+    let .Some(k) = found else { return }
+    let slot = match a.settings.layout.place(id) { .Some((s, _)) => s, .None => a.panels[k].slot }
+    if slot is .Hidden {
+        a.panels[k].slot = .Bottom
+        a.settings.layout.hidden.retain { h => h != id }
+        slot = .Bottom
+    }
+    let was_front = a.front_of(a.in_slot(slot)) == k
+    a.front.retain { f => f != id }
+    a.front.push(id.clone())
+    if slot is .Bottom { a.panel_open = !(a.panel_open && was_front) }
+    if slot is .Left | .LeftBottom { a.side_open = true }
+}
+
+// ---- themes and settings ----
+
+fn use_theme(mut a: App, name: str, mut asks: Vec<Ask>) {
+    a.theme = name.clone()
+    a.apply_theme()
+    asks.push(.Theme)
+}
+
+const FIRST_SETTINGS: str = """
+    {
+        "theme": "system",
+        "font_size": 14,
+        "layout": {
+            "left": ["files"],
+            "left-bottom": ["definitions"],
+            "right": [],
+            "bottom": ["problems", "tests", "git"],
+            "hidden": []
+        },
+        "keys": {},
+        "colors": {},
+        "off": []
+    }
+
+    """
+
+fn open_settings(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if a.config.is_empty() { return }
+    let path = settings_path(a.config)
+    if !(std.sys.Fs.exists(path) ?? false) {
+        try {
+            std.sys.Fs.make_dir_all(a.config)?
+            std.sys.write_text(path, FIRST_SETTINGS)?
+        } catch {
+            std.sys.IoError { .. } => {
+                a.note = "Can't create $path"
+                return
+            }
+        }
+    }
+    if a.root.is_empty() {
+        // With no project open, the settings folder stands in for one.
+        asks.push(.Project { path: a.config.clone(), file: "settings.json" })
+        return
+    }
+    a.home = .None
+    let _ = a.open_file(path)
+}
+
+// ---- documents ----
+
+fn ext_of(name: str) -> str {
+    let dot = name.rfind(".") ?? return ""
+    name[(dot + 1)..name.len()].clone()
+}
+
+pub fn Doc.open(path: str, text: str) -> Doc {
+    let name = leaf(path)
+    let d = Doc { path: path.clone(), lang: ext_of(name), name: move name, buf: Buffer.from_text(text), disk: text.clone() }
+    d.tall = d.buf.lines.len()
+    d.refresh()
+    d
+}
+
+pub fn leaf(path: str) -> str {
+    let cut = path.rfind("/") ?? return path.clone()
+    path[(cut + 1)..path.len()].clone()
+}
+
+/// Bring the outline and the highlighter up to date with the text.
+pub fn Doc.refresh(mut d: Doc) {
+    let .Some(from) = d.buf.dirty_from else { return }
+    d.buf.dirty_from = .None
+    if d.lang == "blood" { d.defs = outline(d.buf.lines) }
+    let keep = from / MARK_EVERY + 1
+    if d.marks.is_empty() { d.marks.push(syntax.start(d.lang)) }
+    if d.marks.len() > keep { d.marks.truncate(keep) }
+    let at = (d.marks.len() - 1) * MARK_EVERY
+    let lexer = d.marks[d.marks.len() - 1]
+    let spans: Vec<syntax.Span> = []
+    while at < d.buf.lines.len() {
+        if at % MARK_EVERY == 0 && at > 0 && at / MARK_EVERY >= d.marks.len() { d.marks.push(lexer) }
+        spans.clear()
+        syntax.lex_line(mut lexer, d.buf.lines[at], mut spans)
+        at += 1
+    }
+}
+
+pub fn App.open_file(mut a: App, path: str) -> bool needs { std.sys.Fs } {
+    a.typing = ""
+    for i in 0..a.docs.len() {
+        if a.docs[i].path == path {
+            a.active = i
+            return true
+        }
+    }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => {
+            a.note = "${leaf(path)} isn't text"
+            return false
+        }
+        std.sys.IoError { .. } => {
+            a.note = "Can't read ${leaf(path)}"
+            return false
+        }
+    }
+    a.docs.push(Doc.open(path, text))
+    a.active = a.docs.len() - 1
+    a.note = ""
+    a.tell_all("opened", path)
+    true
+}
+
+pub fn App.save(mut a: App) -> bool needs { std.sys.Fs } {
+    if !a.has_doc() || a.docs[a.active].read_only { return false }
+    let i = a.active
+    let text = a.docs[i].buf.to_text()
+    let path = a.docs[i].path.clone()
+    if (try std.sys.Fs.read_text(path)).ok() is .Some(now) && now != a.docs[i].disk && now != text && a.armed != "over:$path" {
+        a.armed = "over:$path"
+        a.note = "${leaf(path)} changed on disk since you opened it. Save again to overwrite it."
+        return false
+    }
+    try { std.sys.write_text(path, text)? } catch {
+        std.sys.IoError { .. } => {
+            a.note = "Can't save ${leaf(path)}"
+            return false
+        }
+    }
+    a.docs[i].buf.mark_saved()
+    a.docs[i].disk = move text
+    a.note = ""
+    a.armed = ""
+    a.tell_all("saved", path)
+    true
+}
+
+/// Take in changes that something else made on disk. Files with unsaved work keep it.
+pub fn App.reload_files(mut a: App) needs { std.sys.Fs } {
+    if a.root.is_empty() { return }
+    refresh_tree(mut a.tree, a.root)
+    for i in 0..a.docs.len() {
+        if a.docs[i].read_only || a.docs[i].buf.is_dirty() { continue }
+        let text = std.sys.Fs.read_text(a.docs[i].path) ?? continue
+        if text == a.docs[i].disk { continue }
+        let caret = a.docs[i].buf.main().head
+        a.docs[i].buf = Buffer.from_text(text)
+        a.docs[i].buf.set_caret(caret)
+        a.docs[i].disk = move text
+        a.docs[i].tall = a.docs[i].buf.lines.len()
+        a.docs[i].refresh()
+    }
+}
+
+fn close_tab(mut a: App, i: u64) {
+    if i >= a.docs.len() { return }
+    let key = "close:${a.docs[i].path}"
+    if a.docs[i].buf.is_dirty() && a.armed != key {
+        a.armed = move key
+        a.active = i
+        a.note = "${a.docs[i].name} has unsaved changes. Close it again to discard them."
+        return
+    }
+    a.armed = ""
+    a.note = ""
+    if !a.docs[i].read_only {
+        let path = a.docs[i].path.clone()
+        a.tell_all("closed", path)
+    }
+    let _ = try a.docs.remove(i)
+    if a.active > i || (a.active == a.docs.len() && a.active > 0) { a.active -= 1 }
+}
+
+// ---- cells: a column counted in character widths, with tabs to every fourth ----
+
+fn char_cells(c: u32, at: u64) -> u64 {
+    if c == '\t' { 4 - at % 4 } else if c < 128 { 1 } else { ui.tokens.scalar_width(c) }
+}
+
+pub fn cell_of(line: str, col: u64) -> u64 {
+    let cell: u64 = 0
+    let i: u64 = 0
+    while i < col && i < line.len() {
+        let d = std.text.decode_char(line, i)
+        cell += char_cells(d.c, cell)
+        i += d.len
+    }
+    cell
+}
+
+pub fn col_of(line: str, cell: u64) -> u64 {
+    let at: u64 = 0
+    let i: u64 = 0
+    while i < line.len() {
+        let d = std.text.decode_char(line, i)
+        let w = char_cells(d.c, at)
+        // Land on the nearer side of a wide character.
+        if at + (w + 1) / 2 > cell { return i }
+        at += w
+        i += d.len
+    }
+    line.len()
+}
+
+/// Scroll just enough to show the main caret, with a line to spare.
+fn reveal(mut d: Doc, ext: Extent) {
+    let p = d.buf.main().head
+    let first = d.top.to_u64()
+    let rows = if ext.rows > 3 { ext.rows - 1 } else { 2 }
+    if p.line < first + 1 {
+        d.top = less_one(p.line).to_f32()
+    } else if p.line + 2 > first + rows {
+        d.top = (p.line + 2 - rows).to_f32()
+    }
+    let cell = cell_of(d.buf.lines[p.line], p.col)
+    let left = d.left.to_u64()
+    if cell < left { d.left = (if cell > 8 { cell - 8 } else { 0 }).to_f32() }
+    if cell + 4 > left + ext.cols { d.left = (cell + 4 - ext.cols).to_f32() }
+}
+
+/// Put `p` in the middle of the window, for a jump.
+fn center(mut d: Doc, p: Pos) {
+    d.buf.set_caret(p)
+    let line = d.buf.main().head.line
+    d.top = (if line > 10 { line - 10 } else { 0 }).to_f32()
+    d.left = 0.0
+}
+
+fn clamp_f(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }
+
+fn motion(key: ui.KeyIn, mods: ui.Mods, rows: u64) -> Option<Motion> {
+    let page = if rows > 3 { rows - 2 } else { 1 }
+    match key {
+        .Left => .Some(if mods.cmd { .WordLeft } else { .Left })
+        .Right => .Some(if mods.cmd { .WordRight } else { .Right })
+        .Up if !mods.cmd => .Some(.Up)
+        .Down if !mods.cmd => .Some(.Down)
+        .Home => .Some(if mods.cmd { .FileStart } else { .LineStart })
+        .End => .Some(if mods.cmd { .FileEnd } else { .LineEnd })
+        .PageUp => .Some(.Page { rows: page, down: false })
+        .PageDown => .Some(.Page { rows: page, down: true })
+        _ => .None
+    }
+}
+
+// ---- finder and search ----
+
+/// The commands the palette lists: the ones with a label.
+pub fn App.listed(a: App) -> Vec<Command> {
+    let out: Vec<Command> = []
+    for c in a.commands { if !c.label.is_empty() { out.push(c.clone()) } }
+    out
+}
+
+fn open_finder(mut a: App, kind: FinderKind) needs { std.sys.Fs } {
+    a.typing = ""
+    let items: Vec<str> = []
+    match kind {
+        .Files => items = all_files(a.root)
+        .Commands => for c in a.listed() { items.push(c.label.clone()) }
+        .Symbols => if a.has_doc() { for d in a.docs[a.active].defs { items.push(d.name.clone()) } }
+        .Themes => {
+            items = ["system", "light", "dark"]
+            for t in a.themes { items.push(t.name.clone()) }
+        }
+    }
+    let f = Finder { kind, items: move items }
+    f.rank()
+    a.finder = .Some(move f)
+}
+
+fn Finder.rank(mut f: Finder) {
+    f.picks.clear()
+    f.at = 0
+    if f.query.trim().is_empty() {
+        for i in 0..f.items.len() { f.picks.push(i) }
+        return
+    }
+    let m = fuzzy.Matcher.new(.Smart)
+    for r in m.rank_lines(f.query, f.items, 200, .Fuzzy) { f.picks.push(r.index) }
+}
+
+fn accept(mut a: App, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
+    let .Some(f) = std.mem.take(mut a.finder) else { return }
+    if f.at >= f.picks.len() { return }
+    let pick = f.picks[f.at]
+    match f.kind {
+        .Files => { let _ = a.open_file(std.path.join(a.root, f.items[pick])) }
+        .Commands => {
+            let c = a.listed()[pick].clone()
+            a.act(c.id, "", c.owner, mut asks, ext)
+        }
+        .Symbols => {
+            if a.has_doc() && pick < a.docs[a.active].defs.len() {
+                let line = a.docs[a.active].defs[pick].line
+                center(mut a.docs[a.active], Pos { line, col: 0 })
+            }
+        }
+        .Themes => a.set_setting("theme=${f.items[pick]}", mut asks)
+    }
+}
+
+fn research(mut a: App, jump: bool) {
+    if !a.has_doc() { return }
+    let .Some(s) = std.mem.take(mut a.search) else { return }
+    let exact = false
+    for i in 0..s.query.len() { if s.query.byte(i) >= 'A' && s.query.byte(i) <= 'Z' { exact = true } }
+    s.hits = a.docs[a.active].buf.find_all(s.query, exact)
+    s.at = 0
+    let from = a.docs[a.active].buf.main().start()
+    for i in 0..s.hits.len() {
+        if from <= s.hits[i].start() {
+            s.at = i
+            break
+        }
+    }
+    if jump { show_hit(mut a.docs[a.active], s) }
+    a.search = .Some(move s)
+}
+
+fn show_hit(mut d: Doc, s: Search) {
+    if s.at >= s.hits.len() { return }
+    let hit = s.hits[s.at]
+    let first = d.top.to_u64()
+    if hit.head.line < first + 2 || hit.head.line > first + 20 { center(mut d, hit.head) }
+    d.buf.carets = [hit]
+}
+
+fn step_hit(mut a: App, forward: bool) {
+    let .Some(s) = std.mem.take(mut a.search) else { return }
+    let n = s.hits.len()
+    if n > 0 && a.has_doc() {
+        s.at = if forward { (s.at + 1) % n } else { (s.at + n - 1) % n }
+        show_hit(mut a.docs[a.active], s)
+    }
+    a.search = .Some(move s)
+}
+
+/// Open a file at a place.
+fn go_to(mut a: App, file: str, line: u64, col: u64) needs { std.sys.Fs } {
+    let .Some(path) = a.resolve(file) else {
+        a.note = "Can't find $file"
+        return
+    }
+    if a.open_file(path) { center(mut a.docs[a.active], Pos { line, col }) }
+}
+
+/// The file `blood` means by a name. It names files from the workspace root, which can sit above
+/// the open folder, so drop leading folders until one matches.
+fn App.resolve(a: App, file: str) -> Option<str> needs { std.sys.Fs } {
+    if file.is_empty() { return .None }
+    if file.starts_with("${a.root}/") { return if std.sys.Fs.exists(file) ?? false { .Some(file.clone()) } else { .None } }
+    let rest: str = file.clone()
+    loop {
+        let path = std.path.join(a.root, rest)
+        if std.sys.Fs.exists(path) ?? false { return .Some(path) }
+        let cut = rest.find("/") ?? return .None
+        rest = rest[(cut + 1)..rest.len()].clone()
+    }
+}
+
+/// Take in a list of problems, working out which open or listed file each is in.
+pub fn App.set_problems(mut a: App, move problems: Vec<Problem>) needs { std.sys.Fs } {
+    for i in 0..problems.len() { problems[i].path = a.resolve(problems[i].file) ?? "" }
+    a.problems = move problems
+}
+
+pub fn Problem.is_in(p: Problem, path: str) -> bool { !p.path.is_empty() && p.path == path }
+
+fn next_problem(mut a: App) needs { std.sys.Fs } {
+    if a.problems.is_empty() { return }
+    // Start after the caret when it's already on one, so repeated presses walk the list.
+    let next: u64 = 0
+    if a.has_doc() {
+        let at = a.docs[a.active].buf.main().head.line
+        for i in 0..a.problems.len() {
+            if a.problems[i].is_in(a.docs[a.active].path) && a.problems[i].line == at { next = (i + 1) % a.problems.len() }
+        }
+    }
+    let p = a.problems[next].clone()
+    go_to(mut a, p.file, p.line, p.col)
+}
+
+/// A failed test opens where it failed. A passing one opens at its title.
+fn go_to_test(mut a: App, name: str) needs { std.sys.Fs } {
+    for i in 0..a.tests.len() {
+        if a.tests[i].name != name { continue }
+        if a.tests[i].why is .Some(p) && !p.file.is_empty() {
+            let at = p.clone()
+            go_to(mut a, at.file, at.line, at.col)
+            return
+        }
+    }
+    if a.has_doc() && jump_to_test(mut a.docs[a.active], name) { return }
+    for rel in all_files(a.root) {
+        if !rel.ends_with(".blood") { continue }
+        let path = std.path.join(a.root, rel)
+        let text = std.sys.Fs.read_text(path) ?? continue
+        for d in outline(split_lines(text)) {
+            if d.kind is .Test && name == "${d.space}.${d.name}" {
+                if a.open_file(path) { center(mut a.docs[a.active], Pos { line: d.line, col: 0 }) }
+                return
+            }
+        }
+    }
+}
+
+priv fn jump_to_test(mut d: Doc, full: str) -> bool {
+    for i in 0..d.defs.len() {
+        if d.defs[i].kind is .Test && full == "${d.defs[i].space}.${d.defs[i].name}" {
+            let line = d.defs[i].line
+            center(mut d, Pos { line, col: 0 })
+            return true
+        }
+    }
+    false
+}
+
+// ---- update ----
+
+fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
+    match cmd {
+        .Quit => {
+            for d in a.docs {
+                if d.buf.is_dirty() && a.armed != "quit" {
+                    a.armed = "quit"
+                    a.note = "${d.name} has unsaved changes. Quit again to discard them."
+                    return
+                }
+            }
+            asks.push(.Quit)
+        }
+        .FindFile => open_finder(mut a, .Files)
+        .FindCommand => open_finder(mut a, .Commands)
+        .FindSymbol => open_finder(mut a, .Symbols)
+        .FindTheme => open_finder(mut a, .Themes)
+        .ToggleSide => a.side_open = !a.side_open
+        .TogglePanel => a.panel_open = !a.panel_open
+        .RunChecks => asks.push(.Check)
+        .Reload => a.reload_files()
+        .OpenSettings => open_settings(mut a, mut asks)
+        .ShowSettings => a.go_home(.Settings)
+        .ShowProjects => a.go_home(.Projects)
+        .NewProject => a.go_home(.New)
+        .BrowseFolder => asks.push(.Browse { place: false })
+        .ReloadPlugins => {
+            a.load_config()
+            asks.push(.Plugins { fresh: true })
+            asks.push(.Theme)
+        }
+        .ToggleTheme => {
+            let next: str = if a.light { "dark" } else { "light" }
+            use_theme(mut a, next, mut asks)
+        }
+        .FollowTheme => use_theme(mut a, "system", mut asks)
+        .NextProblem => next_problem(mut a)
+        .Save => if a.save() {
+            asks.push(.Check)
+            if a.docs[a.active].path == settings_path(a.config) {
+                a.load_config()
+                for i in 0..a.plugins.len() { a.plugins[i].on = !a.settings.off.contains(a.plugins[i].name) && a.plugins[i].why.is_empty() }
+                asks.push(.Plugins { fresh: false })
+                asks.push(.Theme)
+            }
+        }
+        .CloseTab => {
+            let i = a.active
+            close_tab(mut a, i)
+        }
+        .NextTab => if a.docs.len() > 0 { a.active = (a.active + 1) % a.docs.len() }
+        .PrevTab => if a.docs.len() > 0 { a.active = (a.active + a.docs.len() - 1) % a.docs.len() }
+        .Search => if a.has_doc() {
+            a.typing = ""
+            let query: str = ""
+            let c = a.docs[a.active].buf.main()
+            if !c.is_empty() && c.anchor.line == c.head.line { query = a.docs[a.active].buf.text_in(c.start(), c.end()) }
+            a.search = .Some(Search { query: move query })
+            research(mut a, false)
+        }
+        .NextHit => step_hit(mut a, true)
+        .PrevHit => step_hit(mut a, false)
+        .Paste => asks.push(.ReadClip)
+        _ => if a.has_doc() {
+            edit(mut a, cmd, mut asks)
+            reveal(mut a.docs[a.active], ext)
+        }
+    }
+}
+
+fn edit(mut a: App, cmd: Cmd, mut asks: Vec<Ask>) {
+    let i = a.active
+    let locked = a.docs[i].read_only
+    match cmd {
+        .Copy => asks.push(.WriteClip(a.docs[i].buf.copy_text()))
+        .SelectAll => a.docs[i].buf.select_all()
+        .SelectLine => {
+            let line = a.docs[i].buf.main().head.line
+            a.docs[i].buf.select_line(line)
+        }
+        .NextMatch => a.docs[i].buf.add_next_match()
+        .CaretAbove => a.docs[i].buf.add_caret_line(false)
+        .CaretBelow => a.docs[i].buf.add_caret_line(true)
+        _ if locked => {}
+        .Undo => { let _ = a.docs[i].buf.undo_step() }
+        .Redo => { let _ = a.docs[i].buf.redo_step() }
+        .Cut => {
+            asks.push(.WriteClip(a.docs[i].buf.copy_text()))
+            a.docs[i].buf.cut()
+        }
+        .Comment => a.docs[i].buf.toggle_comment()
+        .LineUp => a.docs[i].buf.move_lines(false)
+        .LineDown => a.docs[i].buf.move_lines(true)
+        _ => {}
+    }
+}
+
+/// The panel whose field takes the typing.
+fn App.typing_at(a: App) -> Option<u64> {
+    if a.typing.is_empty() { return .None }
+    for i in 0..a.panels.len() { if a.panels[i].id == a.typing && (a.panels[i].field is .Some(_)) { return .Some(i) } }
+    .None
+}
+
+fn type_into(mut a: App, text: str, ext: Extent) {
+    if std.mem.take(mut a.finder) is .Some(f) {
+        f.query.push(text)
+        f.rank()
+        a.finder = .Some(move f)
+        return
+    }
+    if a.home is .Some(_) {
+        home_type(mut a, text)
+        return
+    }
+    if a.typing_at() is .Some(i) {
+        a.note = ""
+        a.panels[i].typed.push(text)
+        return
+    }
+    if std.mem.take(mut a.search) is .Some(s) {
+        s.query.push(text)
+        a.search = .Some(move s)
+        research(mut a, true)
+        return
+    }
+    if !a.has_doc() || a.docs[a.active].read_only { return }
+    a.docs[a.active].buf.type_text(text)
+    reveal(mut a.docs[a.active], ext)
+}
+
+/// Text from the clipboard, wherever typing currently goes.
+pub fn App.paste(mut a: App, text: str) {
+    if (a.finder is .Some(_)) || (a.home is .Some(_)) || (a.search is .Some(_)) || (a.typing_at() is .Some(_)) {
+        type_into(mut a, split_lines(text)[0], Extent {})
+    } else if a.has_doc() && !a.docs[a.active].read_only {
+        a.docs[a.active].buf.insert(text, false)
+        a.docs[a.active].refresh()
+        a.armed = ""
+    }
+}
+
+fn finder_key(mut a: App, key: ui.KeyIn, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
+    if key is .Escape {
+        a.finder = .None
+        return
+    }
+    if key is .Enter {
+        accept(mut a, mut asks, ext)
+        return
+    }
+    let .Some(f) = std.mem.take(mut a.finder) else { return }
+    let n = f.picks.len()
+    match key {
+        .Down => if n > 0 { f.at = (f.at + 1) % n }
+        .Up => if n > 0 { f.at = (f.at + n - 1) % n }
+        .Backspace => {
+            f.query = drop_last(f.query)
+            f.rank()
+        }
+        .Space => {
+            f.query.push(" ")
+            f.rank()
+        }
+        _ => {}
+    }
+    a.finder = .Some(move f)
+}
+
+fn drop_last(s: str) -> str {
+    if s.is_empty() { return "" }
+    s[0..s.floor_char_boundary(s.len() - 1)].clone()
+}
+
+fn search_key(mut a: App, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    match key {
+        .Escape => a.search = .None
+        .Enter => step_hit(mut a, !mods.shift)
+        .Down => step_hit(mut a, true)
+        .Up => step_hit(mut a, false)
+        .Backspace | .Space => {
+            let .Some(s) = std.mem.take(mut a.search) else { return true }
+            if key is .Space { s.query.push(" ") } else { s.query = drop_last(s.query) }
+            a.search = .Some(move s)
+            research(mut a, true)
+        }
+        _ => return false
+    }
+    true
+}
+
+fn field_key(mut a: App, i: u64, key: ui.KeyIn, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
+    match key {
+        .Escape => a.typing = ""
+        .Backspace => a.panels[i].typed = drop_last(a.panels[i].typed)
+        .Space => a.panels[i].typed.push(" ")
+        .Enter => {
+            let run: str = match a.panels[i].field { .Some(f) => f.run.clone(), .None => "" }
+            let arg = a.panels[i].typed.clone()
+            let owner = a.panels[i].owner
+            a.act(run, arg, owner, mut asks, ext)
+        }
+        _ => {}
+    }
+}
+
+fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if a.finder is .Some(_) {
+        finder_key(mut a, key, mut asks, ext)
+        return
+    }
+    if a.home is .Some(_) {
+        home_key(mut a, key, mods, mut asks)
+        return
+    }
+    if find_binding(a.binds, key, mods) is .Some(run) {
+        a.note = ""
+        if !run.is_empty() { a.act(run, "", .None, mut asks, ext) }
+        return
+    }
+    if a.typing_at() is .Some(i) {
+        field_key(mut a, i, key, mut asks, ext)
+        return
+    }
+    if a.search is .Some(_) && search_key(mut a, key, mods) { return }
+    if !a.has_doc() { return }
+    let i = a.active
+    if motion(key, mods, ext.rows) is .Some(m) {
+        a.docs[i].buf.go(m, mods.shift)
+    } else if key is .Escape {
+        a.docs[i].buf.collapse()
+    } else {
+        if a.docs[i].read_only { return }
+        match key {
+            .Enter => a.docs[i].buf.newline()
+            .Backspace => a.docs[i].buf.erase(if mods.cmd { .WordLeft } else { .Left })
+            .Delete => a.docs[i].buf.erase(if mods.cmd { .WordRight } else { .Right })
+            .Space => a.docs[i].buf.type_text(" ")
+            .Tab => if mods.shift { a.docs[i].buf.outdent() } else { a.docs[i].buf.indent() }
+            _ => return
+        }
+    }
+    reveal(mut a.docs[i], ext)
+}
+
+fn App.place_at(a: App, line: u64, cell: u64) -> Pos {
+    let d: view Doc = a.docs[a.active]
+    let row = if line < d.buf.lines.len() { line } else { d.buf.lines.len() - 1 }
+    Pos { line: row, col: col_of(d.buf.lines[row], cell) }
+}
+
+pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    let follow: Option<u64> = .None
+    match move msg {
+        .Key { key, mods, ext } => {
+            press_key(mut a, key, mods, ext, mut asks)
+            follow = .Some(ext.defs)
+        }
+        .Text { text, ext } => type_into(mut a, text, ext)
+        .Press { line, cell, clicks, mods, gutter } => {
+            a.typing = ""
+            if a.has_doc() {
+                let i = a.active
+                let p = a.place_at(line, cell)
+                a.selecting = !gutter && clicks < 2 && !mods.opt
+                if gutter || clicks >= 3 { a.docs[i].buf.select_line(p.line) }
+                else if clicks == 2 { a.docs[i].buf.select_word(p) }
+                else if mods.opt { a.docs[i].buf.toggle_caret(p) }
+                else if mods.shift { a.docs[i].buf.drag_to(p) }
+                else { a.docs[i].buf.set_caret(p) }
+            }
+        }
+        .DragTo { line, cell, ext } => if a.has_doc() {
+            let i = a.active
+            let p = a.place_at(line, cell)
+            a.docs[i].buf.drag_to(p)
+            reveal(mut a.docs[i], ext)
+        }
+        .Release => a.selecting = false
+        .Wheel { dx, dy } => if a.has_doc() {
+            let i = a.active
+            a.docs[i].top = clamp_f(a.docs[i].top + dy, 0.0, less_one(a.docs[i].buf.lines.len()).to_f32())
+            a.docs[i].left = clamp_f(a.docs[i].left + dx, 0.0, 400.0)
+        }
+        .ListWheel { panel, dy } => {
+            for i in 0..a.panels.len() {
+                if a.panels[i].id == panel { a.panels[i].top = clamp_f(a.panels[i].top + dy, 0.0, less_one(a.panels[i].shown.len()).to_f32()) }
+            }
+        }
+        .Resize { split, to } => match split {
+            .Side => a.side_w = clamp_f(to, 160.0, 560.0)
+            .Right => a.right_w = clamp_f(to, 160.0, 640.0)
+            .Low => a.low_h = clamp_f(to, 72.0, 900.0)
+            .Panel => a.panel_h = clamp_f(to, 90.0, 700.0)
+        }
+        .Tab(i) => if i < a.docs.len() {
+            a.active = i
+            a.typing = ""
+        }
+        .CloseAt(i) => close_tab(mut a, i)
+        .Pick(i) => {
+            if std.mem.take(mut a.finder) is .Some(f) {
+                f.at = i
+                a.finder = .Some(move f)
+                accept(mut a, mut asks, Extent {})
+            }
+        }
+        .Dismiss => a.finder = .None
+        .Act { run, arg, confirm, owner } => press_act(mut a, run, arg, confirm, owner, mut asks)
+        .Run(cmd) => do_cmd(mut a, cmd, mut asks, Extent {})
+        .Focus => {
+            if a.root.is_empty() { a.started = true }
+            a.reload_files()
+            a.tell_all("focus", "")
+        }
+    }
+    if a.has_doc() {
+        let stale = a.docs[a.active].buf.dirty_from is .Some(_)
+        if a.docs[a.active].buf.dirty_from is .Some(from) { a.move_marks(from) }
+        a.docs[a.active].refresh()
+        if stale {
+            // New work needs a new warning before anything can discard it.
+            a.armed = ""
+            a.note = ""
+            if a.search is .Some(_) { research(mut a, false) }
+        }
+    }
+    a.rebuild()
+    if follow is .Some(rows) { for i in 0..a.panels.len() { if a.panels[i].id == "definitions" { a.panels[i].follow(rows) } } }
+}
+
+/// Keep marks and problems on their lines when an edit at `from` adds or removes lines above them.
+fn App.move_marks(mut a: App, from: u64) {
+    let now = a.docs[a.active].buf.lines.len()
+    let was = a.docs[a.active].tall
+    a.docs[a.active].tall = now
+    if now == was { return }
+    let path = a.docs[a.active].path.clone()
+    for i in 0..a.marks.len() {
+        if a.marks[i].mark.path != path || a.marks[i].mark.line <= from + 1 { continue }
+        a.marks[i].mark.line = moved(a.marks[i].mark.line, was, now)
+        if a.marks[i].mark.end > 0 { a.marks[i].mark.end = moved(a.marks[i].mark.end, was, now) }
+    }
+    for i in 0..a.problems.len() { if a.problems[i].is_in(path) && a.problems[i].line > from { a.problems[i].line = moved(a.problems[i].line, was, now) } }
+}
+
+fn moved(line: u64, was: u64, now: u64) -> u64 { if now > was { line + (now - was) } else if line > was - now { line - (was - now) } else { 0 } }
+
+/// A press on a row, a button or a field. One that asks for confirmation needs a second press.
+fn press_act(mut a: App, run: str, arg: str, confirm: str, owner: Option<u64>, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if !confirm.is_empty() {
+        let key = "act:$run:$arg"
+        if a.armed != key {
+            a.armed = move key
+            a.note = confirm.clone()
+            return
+        }
+    }
+    a.note = ""
+    a.armed = ""
+    a.act(run, arg, owner, mut asks, Extent {})
+}

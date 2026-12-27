@@ -1,0 +1,50 @@
+/// The plugin's end of the pipe. A plugin is a loop:
+///
+/// ```blood
+/// let port = bide.plugin.Port.new()
+/// while port.next() is .Some(e) {
+///     if e.on == "saved" { bide.plugin.send(bide.plugin.Act { verb: "note", text: "Saved" }) }
+/// }
+/// ```
+namespace bide.plugin
+
+pub struct Port {
+    priv held: std.bytes.Bytes
+    priv at: u64 = 0
+}
+
+pub fn Port.new() -> Port { Port { held: std.bytes.Bytes.new() } }
+
+/// The next event, waiting for one. Nothing once the IDE has gone, which is the time to stop.
+/// Lines that aren't events are skipped.
+pub fn Port.next(mut p: Port) -> Option<Event> needs { std.sys.Stdio } {
+    loop {
+        let all: [u8] = p.held.view_of()
+        let cut: Option<u64> = .None
+        for i in p.at..all.len() {
+            if all[i] == '\n' {
+                cut = .Some(i)
+                break
+            }
+        }
+        if cut is .Some(end) {
+            let line = std.text.from_utf8_lossy(all[p.at..end])
+            p.at = end + 1
+            if (try Event.decode(line)).ok() is .Some(e) { return .Some(e) }
+            continue
+        }
+        let rest = p.held.view_of()[p.at..].to_vec()
+        p.held.clear()
+        p.held.push_bytes(rest)
+        p.at = 0
+        let n = std.sys.Stdio.read_in(mut p.held) ?? 0
+        if n == 0 { return .None }
+    }
+}
+
+/// Ask the IDE for something. A failure means the IDE has gone, and `next` reports that.
+pub fn send(a: Act) needs { std.sys.Stdio } {
+    let line = a.encode()
+    line.push("\n")
+    if (try std.sys.Stdio.write_out(line)).is_err() { return }
+}

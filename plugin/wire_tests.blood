@@ -1,0 +1,15 @@
+namespace bide.plugin
+
+test "messages keep their meaning across the pipe and stay short" {
+    let a = Act { verb: "panel", id: "x", rows: [Row { text: "One", open: .Some(true), buttons: [Button { label: "Go", run: "x.go" }] }] }
+    let back = Act.decode(a.encode())?
+    assert back.verb == "panel" && back.rows.len() == 1
+    assert back.rows[0].open == .Some(true)
+    assert back.rows[0].buttons[0].run == "x.go"
+    assert !a.encode().contains("title")
+}
+
+test "a newer message with fields this version doesn't know still reads" {
+    let e = Event.decode("{\"on\":\"saved\",\"path\":\"/a\",\"mood\":{\"x\":[1]}}")?
+    assert e.on == "saved" && e.path == "/a"
+}

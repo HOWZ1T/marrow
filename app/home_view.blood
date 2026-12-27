@@ -1,0 +1,284 @@
+/// How the start screen looks: a rail to move between pages, and one page beside it.
+namespace bide
+
+const RAIL_W: f32 = 232.0
+const PROJECT_H: f32 = 50.0
+
+fn press(run: str, arg: str) -> Msg { .Act { run: run.clone(), arg: arg.clone(), confirm: "", owner: .None } }
+
+fn draw_home(a: App, h: Home, p: Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
+    let base = v.style(ui.Style { bg: .Some(p.code_bg), clip_children: true })
+    let rail = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
+    let page_w = w - RAIL_W
+    let room = page_w - 96.0
+    let wide = if room > 640.0 { 640.0 } else { room }
+    v.row("home", ui.Box { style: base, ..ui.Box.fixed(w, tall) }) { mut v =>
+        v.col("rail", ui.Box { style: rail, pad: ui.Insets { left: 12.0, top: 44.0, right: 12.0, bottom: 16.0 }, gap: 2.0, ..ui.Box.fixed(RAIL_W, tall) }) { mut v =>
+            let name = ink(mut v, p.text, strong(22.0))
+            v.row("name", ui.Box { pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 18.0 } }) { mut v => v.text("t", "bide", name) }
+            rail_item(p, "projects", "folder", "Projects", h.page is .Projects, "project.recent", mut v)
+            rail_item(p, "new", "plus", "New project", h.page is .New, "project.new", mut v)
+            rail_item(p, "settings", "sliders", "Settings", h.page is .Settings, "settings.show", mut v)
+            v.space()
+            if !a.root.is_empty() { rail_item(p, "back", "back", "Back to ${a.name}", false, "project.back", mut v) }
+        }
+        v.col("page", ui.Box { pad: ui.Insets { left: 48.0, top: 44.0, right: 48.0, bottom: 0.0 }, ..ui.Box.fixed(page_w, tall) }) { mut v =>
+            match h.page {
+                .Projects => page_projects(a, h, p, wide, tall - 44.0, mut v)
+                .New => page_new(a, h, p, wide, mut v)
+                .Settings => page_settings(a, h, p, wide, tall - 44.0, mut v)
+            }
+        }
+    }
+    v.on_input({ move e =>
+        match e.kind {
+            .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods, ext: Extent {} })
+            .Text { text } => .Send(Msg.Text { text: text.clone(), ext: Extent {} })
+            _ => .Pass
+        }
+    })
+}
+
+fn rail_item(p: Palette, key: str, icon: str, label: str, on: bool, run: str, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: if on { .Some(p.raised) } else { .None }, hover_bg: .Some(if on { p.raised } else { p.hover }), radius: 6.0, clip_children: true })
+    let name = ink(mut v, if on { p.text } else { p.muted }, face(14.0))
+    v.row(key, ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
+        v.on_click(press(run, ""))
+        draw_icon(mut v, "i", icon, if on { p.accent } else { p.muted })
+        v.text("t", label, name)
+    }
+}
+
+fn page_title(p: Palette, text: str, mut v: ui.View<Msg>) {
+    let title = ink(mut v, p.text, strong(22.0))
+    v.row("title", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 18.0 } }) { mut v => v.text("t", text, title) }
+}
+
+/// A button. The main one on a page is filled.
+fn push_button(p: Palette, key: str, label: str, main: bool, run: str, arg: str, mut v: ui.View<Msg>) {
+    let fill = if main { p.accent } else { p.raised }
+    let style = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(ui.Color.over_srgb(fill, p.text, 0.1)), border: .Some(if main { p.accent } else { p.line }), border_w: 1.0, radius: 6.0 })
+    let text = ink(mut v, if main { p.code_bg } else { p.text }, face(13.5))
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style }) { mut v =>
+        v.on_click(press(run, arg))
+        v.text("t", label, text)
+    }
+}
+
+/// A box with typed text in it, or a hint when there's none. It fills its row when `width` is zero.
+fn text_box(p: Palette, key: str, text: str, hint: str, on: bool, width: f32, run: str, arg: str, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(p.side_bg), border: .Some(if on { p.accent } else { p.line }), border_w: 1.0, radius: 6.0, clip_children: true })
+    v.row(key, ui.Box { align: .Center, gap: 1.0, pad: ui.Insets.xy(11.0, 0.0), style, w: if width > 0.0 { .Fixed { pt: width } } else { .Fill }, h: .Fixed { pt: 36.0 } }) { mut v =>
+        if !run.is_empty() { v.on_click(press(run, arg)) }
+        let typed = ink(mut v, p.text, face(14.0))
+        let faint = ink(mut v, p.faint, face(14.0))
+        if !text.is_empty() { v.text("q", text, typed) }
+        if on {
+            let bar = v.style(ui.Style { bg: .Some(p.accent) })
+            v.rect("caret", ui.Box { style: bar, ..ui.Box.fixed(1.5, 17.0) })
+        }
+        if text.is_empty() { v.text("h", hint, faint) }
+    }
+}
+
+fn trouble_line(p: Palette, text: str, mut v: ui.View<Msg>) {
+    if text.is_empty() { return }
+    let bad = ink(mut v, p.bad, face(13.5))
+    v.row("trouble", ui.Box { pad: ui.Insets.xy(0.0, 10.0) }) { mut v => v.text("t", text, bad) }
+}
+
+// ---- projects ----
+
+fn page_projects(a: App, h: Home, p: Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
+    page_title(p, "Projects", mut v)
+    v.row("find", ui.Box { w: .Fixed { pt: w }, gap: 10.0, align: .Center }) { mut v =>
+        text_box(p, "box", h.query, "Search, or type a folder's path", true, 0.0, "", "", mut v)
+        push_button(p, "browse", "Open folder", false, "project.browse", "", mut v)
+    }
+    trouble_line(p, h.trouble, mut v)
+    let soft = ink(mut v, p.muted, face(13.5))
+    let list_h = tall - 150.0
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("list", ui.Box { style: clip, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 0.0 }, gap: 2.0, ..ui.Box.fixed(w, list_h) }) { mut v =>
+        if is_place(h.query) {
+            v.text("place", "Press Enter to open ${h.query.trim()}", soft)
+            return
+        }
+        if h.recents.is_empty() {
+            v.text("none", "Projects you open show up here.", soft)
+            v.spacer("s", .Fixed { pt: 1.0 }, .Fixed { pt: 10.0 })
+            push_button(p, "make", "New project", true, "project.new", "", mut v)
+            return
+        }
+        if h.picks.is_empty() {
+            v.text("none", "No project matches. To open one that isn't listed, type its path.", soft)
+            return
+        }
+        let rows = ((list_h - 14.0) / (PROJECT_H + 2.0)).to_u64()
+        if rows == 0 { rows = 1 }
+        let first = if h.at >= rows { h.at + 1 - rows } else { 0 }
+        let last = if first + rows < h.picks.len() { first + rows } else { h.picks.len() }
+        for i in first..last { project_row(a, h, p, i, mut v) }
+    }
+}
+
+fn project_row(a: App, h: Home, p: Palette, i: u64, mut v: ui.View<Msg>) {
+    let r: view Recent = h.recents[h.picks[i]]
+    let gone = h.missing.contains(r.path)
+    let on = i == h.at
+    let style = v.style(ui.Style { bg: if on { .Some(p.raised) } else { .None }, hover_bg: .Some(if on { p.raised } else { p.hover }), radius: 7.0, clip_children: true })
+    let clip = v.style(ui.Style { clip_children: true })
+    let name = ink(mut v, if gone { p.faint } else { p.text }, strong(14.0))
+    let soft = ink(mut v, p.muted, face(12.5))
+    let bad = ink(mut v, p.warn, face(12.5))
+    v.row_ix(i, ui.Box { h: .Fixed { pt: PROJECT_H }, align: .Center, gap: 12.0, pad: ui.Insets.xy(12.0, 0.0), style }) { mut v =>
+        v.on_click(press("project.open", r.path))
+        draw_icon(mut v, "i", "folder", if gone { p.faint } else { p.accent })
+        v.col("w", ui.Box { w: .Fill, gap: 2.0, style: clip }) { mut v =>
+            v.text("n", leaf(r.path), name)
+            v.text("p", a.short_path(folder_of(r.path)), soft)
+        }
+        if gone { v.text("g", "Not found", bad) } else { v.text("t", ago(r.opened, h.now), soft) }
+        draw_button(p, bide.plugin.Button { label: "Remove", run: "project.forget", arg: r.path.clone() }, .None, 0, mut v)
+    }
+}
+
+// ---- a new project ----
+
+fn label(p: Palette, key: str, text: str, mut v: ui.View<Msg>) {
+    let style = ink(mut v, p.muted, face(13.0))
+    v.row(key, ui.Box { pad: ui.Insets { left: 0.0, top: 16.0, right: 0.0, bottom: 6.0 } }) { mut v => v.text("t", text, style) }
+}
+
+/// One of a few choices, side by side. The chosen one is filled.
+fn choice(p: Palette, key: str, text: str, on: bool, run: str, arg: str, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: if on { .Some(p.select) } else { .None }, hover_bg: .Some(if on { p.select } else { p.hover }), radius: 5.0 })
+    let name = ink(mut v, if on { p.text } else { p.muted }, face(13.0))
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style }) { mut v =>
+        if !on { v.on_click(press(run, arg)) }
+        v.text("t", text, name)
+    }
+}
+
+fn choices_box(p: Palette, mut v: ui.View<Msg>) -> ui.Box {
+    let style = v.style(ui.Style { bg: .Some(p.side_bg), border: .Some(p.line), border_w: 1.0, radius: 7.0 })
+    ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, gap: 2.0, pad: ui.Insets.xy(3.0, 0.0), style }
+}
+
+fn page_new(a: App, h: Home, p: Palette, w: f32, mut v: ui.View<Msg>) {
+    let soft = ink(mut v, p.muted, face(13.0))
+    page_title(p, "New project", mut v)
+    label(p, "l-name", "Name", mut v)
+    text_box(p, "name", h.name, "my-project", h.spot is .Name, w, "project.field", "name", mut v)
+    label(p, "l-place", "Location", mut v)
+    v.row("place", ui.Box { w: .Fixed { pt: w }, gap: 10.0, align: .Center }) { mut v =>
+        text_box(p, "box", h.place, "The folder to put it in", h.spot is .Place, 0.0, "project.field", "place", mut v)
+        push_button(p, "browse", "Browse", false, "project.place", "", mut v)
+    }
+    label(p, "l-kind", "Kind", mut v)
+    let box = choices_box(p, mut v)
+    v.row("kind", box) { mut v =>
+        choice(p, "program", "Program", h.kind is .Program, "project.kind", "program", mut v)
+        choice(p, "library", "Library", h.kind is .Library, "project.kind", "library", mut v)
+        choice(p, "workspace", "Workspace", h.kind is .Workspace, "project.kind", "workspace", mut v)
+    }
+    let about: str = match h.kind {
+        .Program => "Something you run, with a main function and a first test."
+        .Library => "Code for other packages to use."
+        .Workspace => "A folder that holds several packages. It starts empty."
+    }
+    v.row("about", ui.Box { pad: ui.Insets.xy(0.0, 8.0) }) { mut v => v.text("t", about, soft) }
+    tick(p, "git", "Start a Git repository", h.git, "project.git", "", mut v)
+    v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 18.0 })
+    let named = h.name.trim()
+    if !named.is_empty() && !h.place.is_empty() && name_trouble(named).is_empty() {
+        v.row("where", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 14.0 } }) { mut v => v.text("t", "Creates ${a.short_path(std.path.join(a.tidy_path(h.place), named))}", soft) }
+    }
+    push_button(p, "create", "Create project", true, "project.create", "", mut v)
+    trouble_line(p, h.trouble, mut v)
+}
+
+fn tick(p: Palette, key: str, text: str, on: bool, run: str, arg: str, mut v: ui.View<Msg>) {
+    let row = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 6.0 })
+    let box = v.style(ui.Style { bg: .Some(if on { p.accent } else { p.side_bg }), border: .Some(if on { p.accent } else { p.faint }), border_w: 1.0, radius: 4.0 })
+    let name = ink(mut v, p.text, face(13.5))
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, gap: 9.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 10.0, bottom: 0.0 }, style: row }) { mut v =>
+        v.on_click(press(run, arg))
+        v.stack("b", ui.Box { style: box, pad: ui.Insets.all(2.0), ..ui.Box.fixed(18.0, 18.0) }) { mut v => if on { draw_icon(mut v, "i", "check", p.code_bg) } }
+        v.text("t", text, name)
+    }
+}
+
+// ---- settings ----
+
+fn section(p: Palette, key: str, text: str, mut v: ui.View<Msg>) {
+    let head = ink(mut v, p.text, strong(15.0))
+    v.row(key, ui.Box { pad: ui.Insets { left: 0.0, top: 20.0, right: 0.0, bottom: 6.0 } }) { mut v => v.text("t", text, head) }
+}
+
+const SLOTS: [(str, str); 5] = [("left", "Left"), ("left-bottom", "Below left"), ("right", "Right"), ("bottom", "Bottom"), ("hidden", "Hidden")]
+
+fn page_settings(a: App, h: Home, p: Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
+    let name = ink(mut v, p.text, face(13.5))
+    let soft = ink(mut v, p.muted, face(13.0))
+    let line = ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 42.0 }, align: .Center, gap: 10.0 }
+    v.scroll("scroll", ui.Box.fixed(w + 40.0, tall)) { mut v =>
+        page_title(p, "Settings", mut v)
+        trouble_line(p, h.trouble, mut v)
+        section(p, "s-look", "Appearance", mut v)
+        v.row("theme", line) { mut v =>
+            v.text("l", "Theme", name)
+            v.space()
+            let box = choices_box(p, mut v)
+            v.row("c", box) { mut v =>
+                choice(p, "system", "System", a.settings.theme == "system", "settings.set", "theme=system", mut v)
+                choice(p, "light", "Light", a.settings.theme == "light", "settings.set", "theme=light", mut v)
+                choice(p, "dark", "Dark", a.settings.theme == "dark", "settings.set", "theme=dark", mut v)
+                // The palette lists every theme, so a long list doesn't have to fit here.
+                for i in 0..(if a.themes.len() > 2 { 2 } else { a.themes.len() }) {
+                    let t = a.themes[i].name.clone()
+                    choice(p, "t-$t", t, a.settings.theme == t, "settings.set", "theme=$t", mut v)
+                }
+                if a.themes.len() > 2 { choice(p, "more", "More", false, "view.theme", "", mut v) }
+            }
+        }
+        v.row("size", line) { mut v =>
+            let size = a.settings.font_size.to_u64()
+            v.text("l", "Code size", name)
+            v.space()
+            push_button(p, "less", "Smaller", false, "settings.set", "font_size=${size - 1}", mut v)
+            v.row("n", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v => v.text("t", "$size", name) }
+            push_button(p, "more", "Larger", false, "settings.set", "font_size=${size + 1}", mut v)
+        }
+        section(p, "s-panels", "Panels", mut v)
+        for q in a.placeable() {
+            v.row("p-${q.0}", line) { mut v =>
+                v.text("l", q.1, name)
+                v.space()
+                let box = choices_box(p, mut v)
+                v.row("c", box) { mut v =>
+                    for s in SLOTS { choice(p, s.0, s.1, Slot.named(s.0) == .Some(q.2), "settings.set", "panel.${q.0}=${s.0}", mut v) }
+                }
+            }
+        }
+        section(p, "s-plugins", "Plugins", mut v)
+        for g in a.plugins {
+            let off = a.settings.off.contains(g.name)
+            v.row("g-${g.name}", line) { mut v =>
+                v.text("l", g.name, name)
+                v.text("d", if g.run.is_empty() { "Theme" } else if !g.why.is_empty() { "Stopped: ${g.why}" } else if g.live { "Running" } else if off { "Off" } else { "Runs when a project is open" }, soft)
+                v.space()
+                if !g.run.is_empty() {
+                    let box = choices_box(p, mut v)
+                    v.row("c", box) { mut v =>
+                        choice(p, "on", "On", !off, "settings.set", "plugin.${g.name}=on", mut v)
+                        choice(p, "off", "Off", off, "settings.set", "plugin.${g.name}=off", mut v)
+                    }
+                }
+            }
+        }
+        section(p, "s-more", "Keys, colors and the rest", mut v)
+        v.row("about", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } }) { mut v => v.text("t", "Everything here is kept in ${a.short_path(settings_path(a.config))}", soft) }
+        v.row("edit", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 40.0 } }) { mut v => push_button(p, "file", "Edit settings.json", false, "settings.open", "", mut v) }
+    }
+}

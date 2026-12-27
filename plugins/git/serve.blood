@@ -1,0 +1,297 @@
+/// The plugin itself: hears what happens in the IDE, runs `git`, and says what to show.
+namespace bide.git
+
+/// More rows than this in one group would only slow things down.
+const MANY: u64 = 500
+const QUICK: u64 = 20_000_000_000
+const SLOW: u64 = 180_000_000_000
+
+struct Ran { ok: bool, out: str, err: str }
+
+struct Repo {
+    /// The folder that's open, and the one that holds the repository.
+    root: str = ""
+    top: str = ""
+    found: bool = false
+    /// Why Git can't be used here, when it can't.
+    trouble: str = ""
+    status: Status = Status {}
+    log: Vec<Commit> = []
+    /// The open file, by full path.
+    file: str = ""
+}
+
+fn git(dir: str, args: [str], budget: u64) -> Ran needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "--no-optional-locks")
+    // A file name is only ever a file name, whatever characters it has.
+    std.sys.arg(mut cmd, "--literal-pathspecs")
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, dir)
+    std.sys.timeout(mut cmd, budget)
+    try {
+        let o = std.sys.Process.run_status(cmd)?
+        Ran { ok: o.status == std.sys.Exit.Code { code: 0 }, out: o.stdout.clone(), err: o.stderr.clone() }
+    } catch {
+        std.sys.IoError { kind, .. } => Ran { ok: false, out: "", err: if kind is .TimedOut { "git took too long, so it was stopped" } else { "Can't run git. Install it, or add it to your PATH." } }
+    }
+}
+
+fn Repo.git(r: Repo, args: [str]) -> Ran needs { std.sys.Process } { git(r.top, args, QUICK) }
+
+fn tell(a: bide.plugin.Act) needs { std.sys.Stdio } { bide.plugin.send(a) }
+fn note(text: str) needs { std.sys.Stdio } { tell(bide.plugin.Act { verb: "note", text: text.clone() }) }
+
+/// Answer the IDE until it closes the pipe.
+pub fn serve() needs { std.sys.Stdio, std.sys.Process, std.sys.Fs } {
+    let port = bide.plugin.Port.new()
+    let r = Repo {}
+    while port.next() is .Some(e) {
+        match e.on {
+            "start" => {
+                r.root = e.root.clone()
+                r.file = e.path.clone()
+                add_commands()
+                r.find()
+                r.refresh()
+                r.mark_file()
+            }
+            "opened" => {
+                r.file = e.path.clone()
+                r.mark_file()
+            }
+            "saved" | "focus" => {
+                if !e.path.is_empty() { r.file = e.path.clone() }
+                if !r.found { r.find() }
+                r.refresh()
+                r.mark_file()
+            }
+            "run" => r.obey(e)
+            _ => {}
+        }
+    }
+}
+
+fn add_commands() needs { std.sys.Stdio } {
+    let list: [(str, str, str); 9] = [
+        ("git.commit", "Git: Commit staged changes", "Ctrl+Shift+K")
+        ("git.stage-all", "Git: Stage all changes", "")
+        ("git.stage-file", "Git: Stage this file", "")
+        ("git.diff-file", "Git: Show changes to this file", "Ctrl+Shift+D")
+        ("git.pull", "Git: Pull", "")
+        ("git.push", "Git: Push", "")
+        ("git.fetch", "Git: Fetch", "")
+        ("git.refresh", "Git: Refresh", "")
+        ("git.init", "Git: Create a repository here", "")
+    ]
+    for c in list { tell(bide.plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone() }) }
+}
+
+fn Repo.find(mut r: Repo) needs { std.sys.Process } {
+    let got = git(r.root, ["rev-parse", "--show-cdup"], QUICK)
+    r.found = got.ok
+    r.top = if got.ok { top_of(r.root, got.out.trim()) } else { r.root.clone() }
+    r.trouble = if got.ok { "" } else if got.err.starts_with("Can't run") { got.err.clone() } else { "This folder isn't in a Git repository" }
+}
+
+fn Repo.full(r: Repo, path: str) -> str { std.path.join(r.top, path) }
+
+/// Ask Git where things stand and show it.
+fn Repo.refresh(mut r: Repo) needs { std.sys.Stdio, std.sys.Process } {
+    if !r.found {
+        r.status = Status {}
+        r.log = []
+        tell(bide.plugin.Act { verb: "panel", id: "git", title: "Git", slot: "bottom", text: r.trouble.clone()
+            buttons: if r.trouble.starts_with("Can't") { [] } else { [bide.plugin.Button { label: "Create repository", run: "git.init" }] } })
+        tell(bide.plugin.Act { verb: "status", id: "branch" })
+        tell(bide.plugin.Act { verb: "paths" })
+        return
+    }
+    let got = r.git(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"])
+    if !got.ok {
+        note(first_line(got.err))
+        return
+    }
+    r.status = read_status(got.out)
+    r.log = read_log(r.git(["log", "-20", "--format=%h%x09%s%x09%an%x09%ar"]).out)
+    r.show()
+}
+
+fn Repo.show(r: Repo) needs { std.sys.Stdio } {
+    let s: view Status = r.status
+    let rows: Vec<bide.plugin.Row> = []
+    add_group(mut rows, "Conflicts", s.conflicts, "w", [("Mark resolved", "git.stage", "")])
+    add_group(mut rows, "Staged", s.staged, "s", [("Unstage", "git.unstage", "")])
+    add_group(mut rows, "Changes", s.changes, "w", [("Discard", "git.discard", "Discard your changes to this file? This can't be undone. Press Discard again to go ahead."), ("Stage", "git.stage", "")])
+    add_group(mut rows, "Untracked", s.untracked, "n", [("Delete", "git.delete", "Delete this file? Git has no copy of it. Press Delete again to go ahead."), ("Stage", "git.stage", "")])
+    if r.log.len() > 0 {
+        rows.push(bide.plugin.Row { id: "log", text: "Recent commits", heading: true })
+        for c in r.log { rows.push(bide.plugin.Row { text: c.subject.clone(), mark: c.hash.clone(), tone: "faint", detail: c.about.clone(), indent: 1, run: "git.show", arg: c.hash.clone() }) }
+    }
+    let count = s.conflicts.len() + s.staged.len() + s.changes.len() + s.untracked.len()
+    let buttons: Vec<bide.plugin.Button> = []
+    if s.changes.len() + s.untracked.len() > 0 { buttons.push(bide.plugin.Button { label: "Stage all", run: "git.stage-all" }) }
+    buttons.push(bide.plugin.Button { label: "Pull", run: "git.pull" })
+    buttons.push(bide.plugin.Button { label: "Push", run: "git.push" })
+    let n = s.staged.len()
+    let hint: str = if n == 0 { "Stage changes, then type a message here to commit them" } else if n == 1 { "Message, then Enter to commit 1 staged file" } else { "Message, then Enter to commit $n staged files" }
+    tell(bide.plugin.Act {
+        verb: "panel", id: "git", title: "Git", slot: "bottom", rows: move rows, buttons: move buttons
+        badge: if count > 0 { "$count" } else { "" }, tone: if s.conflicts.len() > 0 { "bad" } else { "" }
+        field: .Some(bide.plugin.Field { hint: move hint, run: "git.commit" }), text: "Nothing has changed"
+    })
+    let branch: str = if s.branch == "(detached)" { "No branch" } else { s.branch.clone() }
+    if s.ahead > 0 { branch.push(" ↑${s.ahead}") }
+    if s.behind > 0 { branch.push(" ↓${s.behind}") }
+    tell(bide.plugin.Act { verb: "status", id: "branch", text: move branch, run: "show.git" })
+    let paths: Vec<bide.plugin.Mark> = []
+    for list in [s.staged.clone(), s.changes.clone(), s.untracked.clone(), s.conflicts.clone()] {
+        for c in list { paths.push(bide.plugin.Mark { path: r.full(c.path), tone: tone_of(c.code) }) }
+    }
+    tell(bide.plugin.Act { verb: "paths", marks: move paths })
+}
+
+fn add_group(mut rows: Vec<bide.plugin.Row>, name: str, list: Vec<Change>, side: str, buttons: [(str, str, str)]) {
+    if list.is_empty() { return }
+    rows.push(bide.plugin.Row { id: name.clone(), text: name.clone(), detail: "${list.len()}", heading: true })
+    let shown: u64 = 0
+    for c in list {
+        if shown == MANY {
+            rows.push(bide.plugin.Row { text: "and ${list.len() - MANY} more", tone: "muted", indent: 1 })
+            break
+        }
+        shown += 1
+        let (file, folder) = split_path(c.path)
+        let own: Vec<bide.plugin.Button> = []
+        for b in buttons { own.push(bide.plugin.Button { label: b.0.clone(), run: b.1.clone(), arg: c.path.clone(), confirm: b.2.clone() }) }
+        rows.push(bide.plugin.Row {
+            text: move file, detail: move folder, mark: c.code.clone(), tone: tone_of(c.code), indent: 1
+            run: if side == "n" { "git.open" } else { "git.diff" }, arg: if side == "n" { c.path.clone() } else { "$side${c.path}" }, buttons: move own
+        })
+    }
+}
+
+/// Bars beside the open file's changed lines.
+fn Repo.mark_file(r: Repo) needs { std.sys.Stdio, std.sys.Process } {
+    if r.file.is_empty() || !r.found || !r.file.starts_with(r.top) { return }
+    let got = r.git(["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--", r.file.clone()])
+    tell(bide.plugin.Act { verb: "marks", path: r.file.clone(), marks: read_hunks(got.out) })
+}
+
+fn first_line(text: str) -> str {
+    for line in text.split("\n") { if !line.trim().is_empty() { return line.trim() } }
+    "git failed and didn't say why"
+}
+
+/// Run something that changes the repository, say how it went, and show where that leaves it.
+fn Repo.change(mut r: Repo, args: [str], done: str) -> bool needs { std.sys.Stdio, std.sys.Process } {
+    let got = git(r.top, args, SLOW)
+    if got.ok { if !done.is_empty() { note(done) } } else {
+        let said = if got.err.trim().is_empty() { got.out.clone() } else { got.err.clone() }
+        note(first_line(said))
+        // One line can't hold what a hook or a refused push has to say.
+        if said.trim().split("\n").len() > 1 { tell(bide.plugin.Act { verb: "show", id: "output", title: "git ${args[0]}", text: move said }) }
+    }
+    r.refresh()
+    r.mark_file()
+    got.ok
+}
+
+fn Repo.diff(r: Repo, path: str, staged: bool) needs { std.sys.Stdio, std.sys.Process } {
+    let (file, _) = split_path(path)
+    let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv"]
+    if staged { args.push("--cached") }
+    args.push("--")
+    args.push(path.clone())
+    let got = r.git(args)
+    if got.out.is_empty() {
+        note("$file has no changes")
+        return
+    }
+    tell(bide.plugin.Act { verb: "show", id: "diff:$staged:$path", title: if staged { "$file (staged)" } else { "$file (changes)" }, lang: "diff", text: got.out.clone() })
+}
+
+/// The open file from the top of the repository, if it's in there.
+fn Repo.here(r: Repo, full: str) -> Option<str> {
+    if full.is_empty() || !full.starts_with("${r.top}/") { return .None }
+    .Some(full[(r.top.len() + 1)..full.len()].clone())
+}
+
+fn Repo.obey(mut r: Repo, e: bide.plugin.Event) needs { std.sys.Stdio, std.sys.Process, std.sys.Fs } {
+    if e.run == "git.init" {
+        if r.found {
+            note("There's already a repository here")
+            return
+        }
+        let got = git(r.root, ["init"], QUICK)
+        note(if got.ok { "Created a repository" } else { first_line(got.err) })
+        r.find()
+        r.refresh()
+        return
+    }
+    if !r.found {
+        note(r.trouble)
+        return
+    }
+    match e.run {
+        "git.refresh" => {
+            r.refresh()
+            r.mark_file()
+        }
+        "git.stage" => { let _ = r.change(["add", "-A", "--", e.arg.clone()], "") }
+        "git.unstage" => {
+            // Before the first commit there's nothing to restore from.
+            if r.log.is_empty() { let _ = r.change(["rm", "--cached", "-q", "--", e.arg.clone()], "") }
+            else { let _ = r.change(["restore", "--staged", "--", e.arg.clone()], "") }
+        }
+        "git.stage-all" => { let _ = r.change(["add", "-A"], "") }
+        "git.stage-file" => match r.here(e.path) {
+            .Some(path) => { let _ = r.change(["add", "-A", "--", path.clone()], "Staged $path") }
+            .None => note("Open a file from this repository first")
+        }
+        "git.discard" => if r.change(["restore", "--", e.arg.clone()], "Discarded changes to ${e.arg}") { tell(bide.plugin.Act { verb: "reload" }) }
+        "git.delete" => if r.change(["clean", "-f", "-q", "--", e.arg.clone()], "Deleted ${e.arg}") { tell(bide.plugin.Act { verb: "reload" }) }
+        "git.open" => tell(bide.plugin.Act { verb: "run", run: "go.file", arg: r.full(e.arg) })
+        "git.diff" => if e.arg.len() > 1 { r.diff(e.arg[1..e.arg.len()].clone(), e.arg.starts_with("s")) }
+        "git.diff-file" => match r.here(e.path) {
+            .Some(path) => r.diff(path, false)
+            .None => note("Open a file from this repository first")
+        }
+        "git.show" => {
+            let got = r.git(["show", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", "-p", e.arg.clone()])
+            tell(bide.plugin.Act { verb: "show", id: "commit:${e.arg}", title: e.arg.clone(), lang: "diff", text: got.out.clone() })
+        }
+        "git.commit" => r.commit(e.arg.trim())
+        "git.pull" => {
+            note("Pulling")
+            if r.change(["pull", "--ff-only"], "Pulled") { tell(bide.plugin.Act { verb: "reload" }) }
+        }
+        "git.push" => {
+            note("Pushing")
+            // The first push of a branch also has to say where it goes.
+            if r.status.upstream.is_empty() { let _ = r.change(["push", "-u", "origin", r.status.branch.clone()], "Pushed") }
+            else { let _ = r.change(["push"], "Pushed") }
+        }
+        "git.fetch" => { let _ = r.change(["fetch"], "Fetched") }
+        _ => {}
+    }
+}
+
+fn Repo.commit(mut r: Repo, message: str) needs { std.sys.Stdio, std.sys.Process } {
+    if message.is_empty() {
+        tell(bide.plugin.Act { verb: "run", run: "panel.type", arg: "git" })
+        note("Type a message, then press Enter to commit")
+        return
+    }
+    if r.status.staged.is_empty() {
+        note("Nothing is staged. Stage the changes you want to commit first.")
+        return
+    }
+    let (line, _) = split_first(message)
+    if r.change(["commit", "-m", message.clone()], "Committed: $line") { tell(bide.plugin.Act { verb: "clear", id: "git" }) }
+}
+
+fn split_first(text: str) -> (str, str) {
+    let cut = text.find("\n") ?? return (text.clone(), "")
+    (text[0..cut].clone(), text[(cut + 1)..text.len()].clone())
+}

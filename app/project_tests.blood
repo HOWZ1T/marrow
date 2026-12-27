@@ -1,0 +1,87 @@
+namespace bide
+
+test "the outline names definitions, tests and their namespace" {
+    let src: str = """
+        namespace shop.cart
+
+        /// A line.
+        pub struct Line { sku: str }
+        @derive(Copy) enum Kind { A }
+        const MAX: u64 = 1
+        pub fn Line.total(l: Line) -> u64 {
+            let fn_like = 1
+        }
+        linear struct Handle {}
+        impl std.Show for Line {
+        }
+        test "adds \\"up\\"" (seed: u64) {}
+        """
+    let defs = outline(split_lines(src))
+    let names: Vec<str> = []
+    for d in defs { names.push(d.name.clone()) }
+    assert names == ["Line", "Kind", "MAX", "Line.total", "Handle", "std.Show for Line", "adds \\\"up\\\""]
+    assert defs[0].public && !defs[2].public
+    assert defs[3].space == "shop.cart"
+    assert def_at(defs, 7) == .Some(3)
+    assert def_at(defs, 0) is .None
+}
+
+test "a compiler error becomes a code, a message and a place" {
+    let p = read_diagnostic("[check] rejected type_mismatch: expected `u64`, found `str` (smoke.a) at src/broken.blood:2:17 (expr 0)\n --> src/broken.blood:2:17\n  |\n2 | fn a()")
+    assert p.file == "src/broken.blood"
+    assert p.line == 1 && p.col == 16
+    assert p.code == "type_mismatch"
+    assert p.message == "expected `u64`, found `str` (smoke.a)"
+}
+
+test "Windows paths keep their drive and gain forward slashes" {
+    let p = read_diagnostic("[load] rejected x: y at C:\\a\\b.blood:3:4\n --> C:\\a\\b.blood:3:4")
+    assert p.file == "C:/a/b.blood"
+    assert p.line == 2 && p.col == 3
+}
+
+test "test reports give verdicts, reasons and places" {
+    let json: str = r#"{"route":"query-v2","choices":[
+        {"name":"smoke.greets","refusal":"","cached":true,"observation":{"stop":"Complete","detail":""}},
+        {"name":"smoke.halves","refusal":"","cached":false,"observation":{"stop":"Failed","detail":"blood failure: assert failed in smoke:smoke.halves#9d (broken.blood:5)\n2 != 3\n"}},
+        {"name":"smoke.traps","refusal":"","cached":false,"observation":{"stop":"Failed","detail":"blood trap: bounds_check in smoke:smoke.traps at broken.blood:9: index 2 out of bounds for len 0\nbacktrace:"}},
+        {"name":"smoke.odd","refusal":"[check] rejected untyped_literal: no type (smoke.odd) at b.blood:4:23\n --> b.blood:4:23","cached":false,"observation":null}
+    ],"refusals":[],"passed":1}"#
+    let (rows, problems) = read_tests(json)
+    assert problems.is_empty()
+    assert rows.len() == 4
+    assert rows[0].verdict is .Pass && rows[0].cached
+    let .Some(half) = rows[1].why else { fail std.NotFound {} }
+    assert half.file == "broken.blood" && half.line == 4
+    assert half.message == "assert failed: 2 != 3"
+    let .Some(trap) = rows[2].why else { fail std.NotFound {} }
+    assert trap.line == 8
+    assert trap.message == "index 2 out of bounds for len 0"
+    assert rows[3].verdict is .Refused
+}
+
+test "a report that isn't JSON still explains itself" {
+    assert read_check("error: no project here\nmore")[0].message == "error: no project here"
+    assert read_check("{\"ok\":true,\"diagnostics\":[]}").is_empty()
+}
+
+test "the tree lists folders first and remembers what's open" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/src/deep")?
+        std.sys.Fs.make_dir_all("/p/.git")?
+        std.sys.write_text("/p/a.blood", "")?
+        std.sys.write_text("/p/src/b.blood", "")?
+        let tree = open_tree("/p")
+        assert tree.len() == 2
+        assert tree[0].name == "src" && tree[0].dir
+        toggle_dir(mut tree, 0)
+        assert tree.len() == 4
+        assert tree[1].name == "deep" && tree[1].depth == 1
+        std.sys.write_text("/p/src/c.blood", "")?
+        refresh_tree(mut tree, "/p")
+        assert tree.len() == 5
+        toggle_dir(mut tree, 0)
+        assert tree.len() == 2 && tree[1].name == "a.blood"
+        assert all_files("/p") == ["a.blood", "src/b.blood", "src/c.blood"]
+    }
+}

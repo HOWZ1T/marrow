@@ -1,0 +1,109 @@
+/// What the user can change without touching code: `settings.json`, and the plugins beside it.
+namespace bide
+
+@derive(std.Json)
+pub struct Settings {
+    /// `system`, `light`, `dark`, or a theme that a plugin brings.
+    pub theme: str = "system"
+    pub font_size: f64 = 14.0
+    /// Which panels go where, in order. One that isn't listed goes where it asks to.
+    pub layout: Layout = Layout {}
+    /// A key such as `ctrl+k`, and the command it runs. An empty command frees the key.
+    pub keys: Map<str, str> = Map.new()
+    /// Colors that replace the theme's, by name, as `#rrggbb`.
+    pub colors: Map<str, str> = Map.new()
+    /// Plugins to leave off, by name.
+    pub off: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Layout {
+    pub left: Vec<str> = ["files"]
+    @std.Json(rename: "left-bottom") pub left_bottom: Vec<str> = ["definitions"]
+    pub right: Vec<str> = []
+    pub bottom: Vec<str> = ["problems", "tests", "git"]
+    pub hidden: Vec<str> = []
+}
+
+fn Settings.new() -> Settings { Settings {} }
+
+/// The slot the settings give a panel, and its place in it.
+pub fn Layout.place(l: Layout, id: str) -> Option<(Slot, u64)> {
+    for i in 0..l.left.len() { if l.left[i] == id { return .Some((Slot.Left, i)) } }
+    for i in 0..l.left_bottom.len() { if l.left_bottom[i] == id { return .Some((Slot.LeftBottom, i)) } }
+    for i in 0..l.right.len() { if l.right[i] == id { return .Some((Slot.Right, i)) } }
+    for i in 0..l.bottom.len() { if l.bottom[i] == id { return .Some((Slot.Bottom, i)) } }
+    for i in 0..l.hidden.len() { if l.hidden[i] == id { return .Some((Slot.Hidden, i)) } }
+    .None
+}
+
+@derive(std.Json)
+pub struct ThemeDef {
+    pub name: str
+    /// Whether it starts from the light theme or the dark one.
+    pub light: bool = false
+    pub colors: Map<str, str> = Map.new()
+}
+
+/// `plugin.json`, in a folder of its own under `plugins`.
+@derive(std.Json)
+pub struct Manifest {
+    pub name: str
+    /// The program and its arguments. A plugin that only brings themes has none.
+    pub run: Vec<str> = []
+    pub themes: Vec<ThemeDef> = []
+}
+
+pub struct Plugin {
+    name: str
+    folder: str = ""
+    run: Vec<str> = []
+    /// Whether it should be running, and whether it is.
+    on: bool = true
+    live: bool = false
+    /// Why it stopped, when it wasn't asked to.
+    why: str = ""
+    watches: bool = false
+}
+
+pub fn settings_path(config: str) -> str { std.path.join(config, "settings.json") }
+
+/// Read the settings, and say what's wrong with them when they can't be read.
+pub fn load_settings(config: str) -> (Settings, str) needs { std.sys.Fs } {
+    let path = settings_path(config)
+    if config.is_empty() || !(std.sys.Fs.exists(path) ?? false) { return (Settings.new(), "") }
+    let text = std.sys.Fs.read_text(path) ?? return (Settings.new(), "Can't read settings.json")
+    match try std.json.decode<Settings>(text) {
+        .Ok(s) => (s.clone(), "")
+        .Err(_) => (Settings.new(), "settings.json isn't valid, so the defaults are in use")
+    }
+}
+
+/// Every plugin folder under `config`, and the themes they bring.
+pub fn find_plugins(config: str) -> (Vec<Plugin>, Vec<ThemeDef>) needs { std.sys.Fs } {
+    let plugins: Vec<Plugin> = []
+    let themes: Vec<ThemeDef> = []
+    let home = std.path.join(config, "plugins")
+    if config.is_empty() { return (move plugins, move themes) }
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(home) ?? [] { if e.kind is .Dir { names.push(e.name.clone()) } }
+    names.sort()
+    for n in names {
+        let folder = std.path.join(home, n)
+        let text = std.sys.Fs.read_text(std.path.join(folder, "plugin.json")) ?? continue
+        match try std.json.decode<Manifest>(text) {
+            .Ok(m) => {
+                let run = m.run.clone()
+                if !run.is_empty() {
+                    // A program inside the folder wins over one on the PATH.
+                    let own = std.path.join(folder, run[0])
+                    if std.sys.Fs.exists(own) ?? false { run[0] = move own }
+                }
+                for t in m.themes { themes.push(t.clone()) }
+                plugins.push(Plugin { name: m.name.clone(), folder: move folder, run: move run })
+            }
+            .Err(_) => plugins.push(Plugin { name: n.clone(), folder: move folder, run: ["?"], on: false, why: "plugin.json isn't valid" })
+        }
+    }
+    (move plugins, move themes)
+}

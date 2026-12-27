@@ -1,0 +1,176 @@
+# Changing and extending bide
+
+Two things live in one folder: `settings.json` and a `plugins` folder. `bide --config` prints where
+that is. On Windows it's `%APPDATA%\bide`; elsewhere it's `~/.config/bide`.
+
+## Settings
+
+Press Ctrl+, for the settings page, which covers the theme, code size, where panels go and which
+plugins run. **Edit settings.json** at the bottom opens the file itself, for keys and colors too. Saving
+it applies it.
+
+```json
+{
+    "theme": "system",
+    "font_size": 14,
+    "layout": {
+        "left": ["files"],
+        "left-bottom": ["definitions"],
+        "right": ["git"],
+        "bottom": ["problems", "tests"],
+        "hidden": []
+    },
+    "keys": { "ctrl+g": "show.git", "f5": "" },
+    "colors": { "accent": "#e08e5a" },
+    "off": ["todos"]
+}
+```
+
+- **`theme`** is `system`, `light`, `dark`, or the name of a theme that a plugin brings.
+- **`layout`** puts panels in slots, in order. Several in one slot become tabs. A panel you don't list
+  goes where it asks to.
+- **`keys`** runs any command by name. An empty name frees the key. Your keys come first, then bide's,
+  then plugins'.
+- **`colors`** replaces the theme's: `code`, `side`, `raised`, `line`, `text`, `muted`, `faint`,
+  `accent`, `select`, `current`, `hover`, `match`, `good`, `bad`, `warn`, `keyword`, `string`,
+  `number`, `kind`, `call` and `comment`.
+- **`off`** leaves plugins off, by name. Even `git`.
+
+## Plugins
+
+A plugin is a program that bide starts and talks to in lines of JSON. It can be written in any
+language. It runs apart from the editor, so if it's slow or crashes, bide carries on without it.
+**Show Plugins** in the command palette lists them, with buttons to stop and restart each one.
+
+> A plugin is an ordinary program with all of your access: your files, your network, everything. Only
+> install one you trust. bide never runs plugins from a project you open, only from your own folder.
+
+Give each one a folder under `plugins`, with a `plugin.json`:
+
+```json
+{ "name": "todos", "run": ["todos.exe"] }
+```
+
+`run` is the program and its arguments. A program inside the plugin's folder is found first, then your
+`PATH`. It starts in the open project's folder.
+
+### A theme needs no program
+
+```json
+{
+    "name": "rust-belt",
+    "themes": [
+        { "name": "Rust belt", "light": false, "colors": { "accent": "#e08e5a", "code": "#1d1815" } }
+    ]
+}
+```
+
+Colors you leave out come from bide's own light or dark theme.
+
+### Writing one in Blood
+
+`examples/todos` is a whole plugin in about 70 lines. This one greets you:
+
+```blood
+namespace hello
+
+pub fn main() needs { std.sys.Stdio } {
+    let port = bide.plugin.Port.new()
+    while port.next() is .Some(e) {
+        if e.on == "start" { bide.plugin.send(bide.plugin.Act { verb: "command", id: "hello.greet", title: "Say hello", keys: "Ctrl+H" }) }
+        if e.on == "run" { bide.plugin.send(bide.plugin.Act { verb: "note", text: "Hello from ${e.path}" }) }
+    }
+}
+```
+
+To install the sample on Windows, from this folder:
+
+```powershell
+$to = "$env:APPDATA\bide\plugins\todos"
+mkdir $to
+blood build todos.main -o "$to\todos.exe"
+copy examples\todos\plugin.json $to
+```
+
+Then run **Reload settings and plugins** from the palette.
+
+### Writing one in anything else
+
+Read a line, act on it, write lines back, and flush after each. Stop when the input ends. In Python:
+
+```python
+import sys, json
+for line in sys.stdin:
+    event = json.loads(line)
+    if event["on"] == "saved":
+        print(json.dumps({"do": "note", "text": "Saved " + event["path"]}), flush=True)
+```
+
+## What bide tells a plugin
+
+| `on` | When | Fields |
+|---|---|---|
+| `start` | first, once | `root`, `home` (the plugin's folder), `version`, `path` of the open file |
+| `opened`, `saved`, `closed` | to a file | `path` |
+| `focus` | the window came back to the front | |
+| `changed` | the open file was edited, once typing pauses, if the plugin sent `watch` | `path`, `text` |
+| `run` | someone used a command, row, button or field | `run`, `arg`, and the open file's `path`, `line`, `col` and selected `text` |
+
+## What a plugin can ask for
+
+| `do` | Does | Fields |
+|---|---|---|
+| `panel` | adds or replaces a panel | `id`, `title`, `slot`, `rows`, `buttons`, `field`, `badge`, `tone`, and `text` to show when it's empty |
+| `command` | adds a command | `id`, `title`, `keys` |
+| `status` | sets an item in the status bar, or removes it when `text` is empty | `id`, `text`, `tone`, `run` |
+| `marks` | replaces this plugin's marks on one file | `path`, `marks` |
+| `paths` | replaces this plugin's colors on file names | `marks` |
+| `open` | opens a file | `path`, `line`, `col` |
+| `show` | opens a read-only tab | `id`, `title`, `text`, `lang` |
+| `edit` | changes an open file, as one undo step | `path`, `line`, `col`, `end_line`, `end_col`, `text` |
+| `clear` | empties a panel's field | `id` |
+| `reload` | rereads files from disk | |
+| `note` | says something in the status bar | `text` |
+| `run` | runs any command | `run`, `arg` |
+| `watch` | asks for `changed` | |
+
+Paths are full, with `/` between folders. Lines and columns count from 1, and columns count bytes, as
+`blood` does.
+
+- **A row** has `text`, `detail`, `icon`, `mark` (a letter or two), `dot` and `tone` for color,
+  `indent`, `open` for an arrow, `run` and `arg` for a click, and `buttons`. With `heading: true` and an `id` it
+  starts a group that folds.
+- **An icon** is a small symbol before the text: `struct`, `enum`, `type`, `trait`, `impl`, `service`,
+  `layer`, `const`, `fn`, `test`, `check`, `cross`, `folder`, `plus`, `sliders` or `back`.
+- **A button** has `label`, `run`, `arg`, and `confirm`: a warning to show first, so that only a second
+  press goes ahead.
+- **A field** has `hint` and `run`. Enter sends what's typed as `arg`.
+- **A mark** has `line`, `end`, `tone` and `text`. With `text` it's a note after the code. Without, it's
+  a bar beside the line number.
+- **A slot** is `left`, `left-bottom`, `right` or `bottom`.
+- **A tone** is `muted`, `faint`, `accent`, `good`, `bad`, `warn`, `keyword`, `string`, `number`,
+  `kind` or `call`.
+
+`plugin/wire.blood` is the full definition.
+
+## Commands
+
+Any of these work in `keys`, in a row or button, and in a plugin's `run`. The ones with an argument need
+one, so they don't suit keys.
+
+- **Files:** `file.save`, `file.close`, `file.reload`, `files.toggle` (folder)
+- **Find:** `find.file`, `find.command`, `find.definition`, `find.text`, `find.next`, `find.previous`
+- **Go:** `go.problem`, `go.file` (path), `go.line` (line), `go.place` (`file:line:col`), `go.test` (name)
+- **Edit:** `edit.undo`, `edit.redo`, `edit.cut`, `edit.copy`, `edit.paste`, `edit.comment`,
+  `edit.line-up`, `edit.line-down`, `edit.select-line`, `edit.select-all`, `edit.next-match`,
+  `edit.cursor-above`, `edit.cursor-below`
+- **View:** `view.side`, `view.bottom`, `view.theme`, `view.light`, `view.system`, `view.next-tab`,
+  `view.previous-tab`, `theme.use` (name), `show.` and a panel's id, `panel.type` (panel)
+- **Projects:** `project.recent`, `project.new`, `project.browse`, `project.open` (path),
+  `project.forget` (path)
+- **Settings:** `settings.show`, `settings.open` (the file), `settings.set` with one of `theme=dark`,
+  `font_size=15`, `panel.git=right` or `plugin.todos=off`
+- **The rest:** `check.run`, `plugins.reload`, `plugins.start` (name),
+  `plugins.stop` (name), `app.quit`
+- **Git:** `git.commit`, `git.stage-all`, `git.stage-file`, `git.diff-file`, `git.pull`, `git.push`,
+  `git.fetch`, `git.refresh`, `git.init`

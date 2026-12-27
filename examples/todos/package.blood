@@ -1,0 +1,7 @@
+/// A sample plugin: lists the TODO and FIXME comments in a project.
+Package {
+    name: "todos"
+    version: "0.1.0"
+    entry: "todos.main"
+    deps: [Dep { name: "bide.plugin", source: .Path { path: "../../plugin" } }]
+}

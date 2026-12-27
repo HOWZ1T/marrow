@@ -1,0 +1,198 @@
+/// The whole window without a window: `ui` lays out real frames and routes real input to them.
+namespace bide
+
+/// `ui` hands messages to callbacks that can't reach files, so they queue in `sent` first.
+priv struct Held { app: App, sent: Vec<Msg> = [] }
+
+priv struct Rig { held: Held, scene: ui.Scene<Msg>, shell: ui.FakeShell }
+
+priv fn Rig.open(text: str) -> Rig needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all("/p/src")?
+        std.sys.write_text("/p/main.blood", text)?
+        std.sys.write_text("/p/src/other.blood", "fn other() {}")?
+    } catch { _ => {} }
+    let app = App.open("/p", "p")
+    let r = Rig { held: Held { app: move app }, scene: ui.Scene.open<Msg>(512, 1000.0, 700.0), shell: ui.FakeShell {} }
+    r.frame()
+    r
+}
+
+fn Rig.frame(mut r: Rig) { let _ = r.scene.step_with(r.held, mut r.shell, ui.OutlineText {}, { h, mut v => draw(h.app, mut v) }) }
+
+fn Rig.send(mut r: Rig, move i: ui.Input) needs { std.sys.Fs } {
+    r.scene.input_with(mut r.held, i, { h, mut v => draw(h.app, mut v) }, { mut h, move m, move c =>
+        h.sent.push(move m)
+        move c
+    })
+    let asks: Vec<Ask> = []
+    for m in move std.mem.take(mut r.held.sent) { update(mut r.held.app, move m, mut asks) }
+    ui.dispatch_with(mut r.scene, mut r.held, .Release, { h, mut v => draw(h.app, mut v) }, { mut h, move _m, move c =>
+        c.focus(focus_id(h.app))
+        move c
+    })
+    r.scene.invalidate()
+    r.frame()
+}
+
+fn Rig.click(mut r: Rig, id: ui.Id, dx: f32, dy: f32) needs { std.sys.Fs } {
+    let at = r.scene.rect_of(id) ?? ui.Rect.zero()
+    r.send(.Down { x: at.x + dx, y: at.y + dy })
+    r.send(.Up { x: at.x + dx, y: at.y + dy })
+}
+
+fn row(list: str, i: u64) -> ui.Id { ui.key("root").child("body").child("side").child(if list == "files" { "left" } else { "low" }).child(list).index(i) }
+
+test "clicking a file opens it, and typing goes straight to the code" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("fn a() {}\nfn b() {}")
+        r.click(row("files", 1), 30.0, 10.0)
+        assert r.held.app.docs.len() == 1
+        assert r.held.app.docs[0].name == "main.blood"
+        r.send(.Commit { text: "x" })
+        assert r.held.app.docs[0].buf.to_text() == "xfn a() {}\nfn b() {}"
+        r.send(.Key { key: .Enter })
+        assert r.held.app.docs[0].buf.lines.len() == 3
+    }
+}
+
+test "clicking a definition jumps to it" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("fn a() {}\n\nfn b() {}")
+        r.click(row("files", 1), 30.0, 10.0)
+        r.click(row("definitions", 2), 30.0, 10.0)
+        assert r.held.app.docs[0].buf.main().head == Pos { line: 2, col: 0 }
+    }
+}
+
+test "a click lands on the character under it and a drag selects" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("hello world\nsecond")
+        r.click(row("files", 1), 30.0, 10.0)
+        let at = r.scene.rect_of(code_id()) ?? ui.Rect.zero()
+        let cw = r.scene.draft.measure_text("MMMMMMMMMM", mono(14.0)) / 10.0
+        let x0 = at.x + 3.0 * cw + 34.0
+        r.send(.Down { x: x0 + 6.0 * cw, y: at.y + 10.0 })
+        assert r.held.app.docs[0].buf.main().head == Pos { line: 0, col: 6 }
+        r.send(.Move { x: x0 + 11.0 * cw, y: at.y + 10.0 })
+        r.send(.Up { x: x0 + 11.0 * cw, y: at.y + 10.0 })
+        assert r.held.app.docs[0].buf.copy_text() == "world"
+        r.send(.Move { x: x0, y: at.y + 40.0 })
+        assert r.held.app.docs[0].buf.copy_text() == "world"
+    }
+}
+
+test "folders open in place" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("")
+        r.click(row("files", 0), 30.0, 10.0)
+        assert r.held.app.tree.len() == 3
+        assert r.scene.rect_of(row("files", 2)) is .Some(_)
+    }
+}
+
+test "the finder hears the keyboard, picks by click, and closes on a press outside" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("fn a() {}")
+        r.click(row("files", 1), 30.0, 10.0)
+        r.send(.Key { key: .Char { ch: 'p' }, mods: ui.Mods { cmd: true } })
+        assert r.held.app.finder is .Some(_)
+        r.send(.Commit { text: "oth" })
+        r.send(.Key { key: .Enter })
+        assert r.held.app.finder is .None
+        assert r.held.app.docs[1].name == "other.blood"
+        assert !r.held.app.docs[0].buf.is_dirty()
+
+        r.send(.Key { key: .Char { ch: 'p' }, mods: ui.Mods { cmd: true } })
+        let box = ui.key("root").child("veil").child("finder")
+        r.click(box.child("query"), 60.0, 15.0)
+        assert r.held.app.finder is .Some(_)
+        r.click(box.index(0), 60.0, 10.0)
+        assert r.held.app.finder is .None
+        assert r.held.app.docs[r.held.app.active].name == "main.blood"
+
+        r.send(.Key { key: .Char { ch: 'p' }, mods: ui.Mods { cmd: true } })
+        r.click(ui.key("root").child("veil"), 5.0, 600.0)
+        assert r.held.app.finder is .None
+        r.send(.Commit { text: "z" })
+        assert r.held.app.docs[0].buf.is_dirty()
+    }
+}
+
+test "typing in find leaves the code alone" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("fn a() {}\nfn b() {}")
+        r.click(row("files", 1), 30.0, 10.0)
+        r.send(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
+        r.send(.Commit { text: "fn b" })
+        assert r.held.app.docs[0].buf.copy_text() == "fn b"
+        assert !r.held.app.docs[0].buf.is_dirty()
+        r.send(.Key { key: .Escape })
+        r.send(.Commit { text: "x" })
+        assert r.held.app.docs[0].buf.to_text() == "fn a() {}\nx() {}"
+    }
+}
+
+test "folding a group hides its rows and a second press brings them back" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("struct A {}\nfn a() {}\nfn b() {}")
+        r.click(row("files", 1), 30.0, 10.0)
+        assert r.scene.rect_of(row("definitions", 4)) is .Some(_)
+        r.click(row("definitions", 2), 30.0, 10.0)
+        assert r.scene.rect_of(row("definitions", 4)) is .None
+        assert r.scene.rect_of(row("definitions", 1)) is .Some(_)
+        r.click(row("definitions", 2), 30.0, 10.0)
+        assert r.scene.rect_of(row("definitions", 4)) is .Some(_)
+    }
+}
+
+test "a plugin's panel takes presses and typing like any other" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("fn a() {}")
+        r.held.app.plugins = [Plugin { name: "x", run: ["x"], live: true }]
+        let asks: Vec<Ask> = []
+        r.held.app.take(0, bide.plugin.Act { verb: "panel", id: "todo", title: "To do", slot: "right", field: .Some(bide.plugin.Field { hint: "Add", run: "todo.add" })
+            rows: [bide.plugin.Row { text: "One", run: "todo.open", arg: "1", buttons: [bide.plugin.Button { label: "Done", run: "todo.done", arg: "1", confirm: "Sure?" }] }] }, mut asks)
+        r.scene.invalidate()
+        r.frame()
+        let slot = ui.key("root").child("body").child("right")
+        r.click(slot.child("field").child("box"), 40.0, 10.0)
+        r.send(.Commit { text: "milk" })
+        r.send(.Key { key: .Enter })
+        let sent = bide.plugin.Event.decode(r.held.app.outbox[0].1)?
+        assert sent.run == "todo.add" && sent.arg == "milk"
+
+        r.click(slot.child("todo").index(0), 40.0, 10.0)
+        assert bide.plugin.Event.decode(r.held.app.outbox[1].1)?.run == "todo.open"
+        r.click(slot.child("todo").index(0).index(0), 8.0, 8.0)
+        assert r.held.app.outbox.len() == 2 && r.held.app.note == "Sure?"
+        r.click(slot.child("todo").index(0).index(0), 8.0, 8.0)
+        assert bide.plugin.Event.decode(r.held.app.outbox[2].1)?.run == "todo.done"
+    }
+}
+
+test "the start screen hears the keyboard, and Remove doesn't open the project" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("fn a() {}")
+        remember("/cfg", "/p", 5)
+        r.held.app.config = "/cfg"
+        let asks: Vec<Ask> = []
+        r.held.app.act("project.recent", "", .None, mut asks, Extent {})
+        r.scene.invalidate()
+        r.frame()
+        let home = ui.key("root").child("home")
+        r.click(home, 600.0, 500.0)
+        r.send(.Commit { text: "p" })
+        if r.held.app.home is .Some(h) { assert h.query == "p" } else { assert false }
+        let line = r.scene.rect_of(home.child("page").child("list").index(0)) ?? ui.Rect.zero()
+        assert line.h > 0.0
+        r.send(.Down { x: line.x + line.w - 30.0, y: line.y + 25.0 })
+        r.send(.Up { x: line.x + line.w - 30.0, y: line.y + 25.0 })
+        assert load_recents("/cfg").is_empty()
+        assert r.held.app.home is .Some(_)
+        r.click(home.child("rail").child("back"), 20.0, 15.0)
+        assert r.held.app.home is .None
+        r.send(.Commit { text: "x" })
+        assert r.held.app.docs.is_empty()
+    }
+}

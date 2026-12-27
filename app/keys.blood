@@ -1,0 +1,110 @@
+/// Commands by name, and the keys that run them.
+namespace bide
+
+/// A command anyone can run by its `id`: from the palette, a key, a button or a plugin.
+pub struct Command {
+    id: str
+    label: str
+    /// Keys as the palette shows them, separated by spaces. The first one is the one it teaches.
+    keys: str = ""
+    owner: Option<u64> = .None
+}
+
+pub struct Binding {
+    key: ui.KeyIn
+    mods: ui.Mods
+    run: str
+}
+
+/// `Ctrl+Shift+P` as a key and what's held with it. On a Mac, Ctrl means Cmd.
+pub fn parse_key(text: str) -> Option<(ui.KeyIn, ui.Mods)> {
+    let mods = ui.Mods {}
+    let parts = text.trim().split("+")
+    let n = parts.len()
+    for i in 0..(n - 1) {
+        match lower_all(parts[i]) {
+            "ctrl" | "cmd" => mods.cmd = true
+            "shift" => mods.shift = true
+            "alt" | "option" => mods.opt = true
+            "win" | "control" => mods.ctrl = true
+            _ => return .None
+        }
+    }
+    let name = lower_all(parts[n - 1])
+    let key: ui.KeyIn = match name {
+        "enter" => .Enter
+        "escape" => .Escape
+        "tab" => .Tab
+        "space" => .Space
+        "backspace" => .Backspace
+        "delete" => .Delete
+        "insert" => .Insert
+        "home" => .Home
+        "end" => .End
+        "pageup" => .PageUp
+        "pagedown" => .PageDown
+        "left" => .Left
+        "right" => .Right
+        "up" => .Up
+        "down" => .Down
+        _ => {
+            if name.len() == 1 { return .Some((ui.KeyIn.Char { ch: name.byte(0).to_u32() }, mods)) }
+            if !name.starts_with("f") { return .None }
+            let f = number(name[1..name.len()]) ?? return .None
+            if f == 0 || f > 24 { return .None }
+            ui.KeyIn.F { n: f.to_u8() }
+        }
+    }
+    .Some((key, mods))
+}
+
+fn lower_all(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 'A' && c <= 'Z' { out.push(std.text.from_utf8_lossy([c + 32])) } else { out.push(std.text.from_utf8_lossy([c])) }
+    }
+    out
+}
+
+/// The same key whichever case the system reports it in.
+fn plain_key(k: ui.KeyIn) -> ui.KeyIn {
+    match k {
+        .Char { ch } if ch >= 'A' && ch <= 'Z' => ui.KeyIn.Char { ch: ch + 32 }
+        _ => k
+    }
+}
+
+pub fn find_binding(binds: Vec<Binding>, key: ui.KeyIn, mods: ui.Mods) -> Option<str> {
+    let k = plain_key(key)
+    for b in binds { if b.key == k && b.mods == mods { return .Some(b.run.clone()) } }
+    .None
+}
+
+/// Every key in effect. The user's come first, then the IDE's, then plugins', and the first wins.
+pub fn bind_all(keys: Map<str, str>, commands: Vec<Command>) -> Vec<Binding> {
+    let out: Vec<Binding> = []
+    for k in keys.keys_view() {
+        let run = keys.get_view(k)
+        if parse_key(k) is .Some((key, mods)) && run is .Some(r) { out.push(Binding { key, mods, run: r.to_owned() }) }
+    }
+    for plugins in [false, true] {
+        for c in commands {
+            if (c.owner is .Some(_)) != plugins { continue }
+            for one in c.keys.split(" ") {
+                if one.is_empty() { continue }
+                if parse_key(one) is .Some((key, mods)) { out.push(Binding { key, mods, run: c.id.clone() }) }
+            }
+        }
+    }
+    out
+}
+
+/// The key to show for a command: the user's own when there is one.
+pub fn key_for(c: Command, keys: Map<str, str>) -> str {
+    for k in keys.keys_view() { if keys.get_view(k) is .Some(run) && run == c.id { return k.clone() } }
+    let first = c.keys.split(" ")[0].clone()
+    // A key the user gave to something else no longer runs this.
+    if keys.contains(first) || keys.contains(lower_all(first)) { return "" }
+    first
+}

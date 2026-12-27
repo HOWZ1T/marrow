@@ -1,0 +1,375 @@
+/// The program: reads the command line, opens the window and keeps `blood` and the plugins going.
+namespace bide
+
+const USAGE: str = "bide [FOLDER] [--open FILE]... [--light | --dark] [--shot FILE.png]\n\nOpens FOLDER, or the start screen without one. --shot draws one frame to a PNG instead of opening a window.\nSettings and plugins live in the folder that --config prints.\n"
+
+pub struct Options {
+    /// Empty for the start screen.
+    folder: str = ""
+    theme: Option<bool> = .None
+    /// Render one frame to this file and stop, without opening a window.
+    shot: str = ""
+    help: bool = false
+    config: bool = false
+    /// Files to open at the start.
+    files: Vec<str> = []
+}
+
+pub fn Options.read(args: [str]) -> Options {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        match args[i] {
+            "--light" => o.theme = .Some(true)
+            "--dark" => o.theme = .Some(false)
+            "--help" => o.help = true
+            "--config" => o.config = true
+            "--shot" => {
+                i += 1
+                if i < args.len() { o.shot = args[i].clone() }
+            }
+            "--open" => {
+                i += 1
+                if i < args.len() { o.files.push(args[i].clone()) }
+            }
+            _ => if args[i].starts_with("--") { o.help = true } else { o.folder = slashes(args[i]) }
+        }
+        i += 1
+    }
+    o
+}
+
+/// Where this person's settings and plugins are.
+fn config_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("BIDE_CONFIG") is .Some(d) && !d.is_empty() { return slashes(d) }
+    if std.os.target() is .Windows { return std.path.join(slashes(std.sys.Env.var("APPDATA") ?? "."), "bide") }
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(d) && !d.is_empty() { return std.path.join(d, "bide") }
+    std.path.join(std.sys.Env.var("HOME") ?? ".", ".config/bide")
+}
+
+/// The user's own folder.
+fn user_dir() -> str needs { std.sys.Env } {
+    slashes(std.sys.Env.var(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }) ?? "")
+}
+
+fn seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
+
+/// Look for plugins again: the ones that ship with the IDE, then the user's.
+fn plan_plugins(mut a: App) needs { std.sys.Fs, std.sys.Process } {
+    let me = std.sys.Process.self_path() ?? ""
+    let list: Vec<Plugin> = []
+    if !me.is_empty() { list.push(Plugin { name: "git", run: [move me, "--plugin", "git"] }) }
+    let (found, themes) = find_plugins(a.config)
+    list.append_move(move found)
+    for i in 0..list.len() { if a.settings.off.contains(list[i].name) { list[i].on = false } }
+    a.plugins = move list
+    a.themes = move themes
+    a.apply_theme()
+}
+
+fn begin(mut a: App, mut c: Crew, stage: Stage) needs { std.sys.Process } {
+    if c.start_job(a.root, if stage is .Testing { "test" } else { "check" }) {
+        a.stage = stage
+    } else {
+        a.stage = .Idle
+        a.checked = true
+        a.problems = [Problem { message: "Can't run blood. Install it, or add it to your PATH, then press F5." }]
+    }
+}
+
+/// Take in a finished report and start what comes next: tests after a clean check, or another
+/// check when a save arrived meanwhile.
+fn advance(mut a: App, mut c: Crew, report: str) needs { std.sys.Process, std.sys.Fs } {
+    if a.again {
+        a.again = false
+        begin(mut a, mut c, .Checking)
+        return
+    }
+    if a.stage is .Checking {
+        a.set_problems(read_check(report))
+        if a.problems.is_empty() {
+            begin(mut a, mut c, .Testing)
+            return
+        }
+        // The code no longer builds, so the last run's verdicts say nothing about it.
+        a.tests = []
+    } else {
+        let (rows, problems) = read_tests(report)
+        a.tests = move rows
+        // A failed assert is a problem in the code too, so it shows beside its line.
+        for t in a.tests { if t.why is .Some(q) { problems.push(q.clone()) } }
+        a.set_problems(move problems)
+    }
+    a.stage = .Idle
+    a.checked = true
+    refresh_tree(mut a.tree, a.root)
+}
+
+/// Close this project and open another in the same window.
+fn switch_to(mut a: App, mut c: Crew, path: str, file: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    c.stop_all(a)
+    let next = App.with(path, leaf(path), a.config)
+    // What belongs to the window stays: its colors, its sizes and the clipboard.
+    next.light = a.light
+    next.side_w = a.side_w
+    next.right_w = a.right_w
+    next.low_h = a.low_h
+    next.panel_h = a.panel_h
+    next.clip = a.clip.clone()
+    next.user = a.user.clone()
+    next.now = seconds()
+    a = move next
+    plan_plugins(mut a)
+    if a.theme == "system" { a.light = system_is_light() }
+    if path != a.config { remember(a.config, path, a.now) }
+    if !file.is_empty() { let _ = a.open_file(std.path.join(path, file)) }
+    c.sync(mut a)
+}
+
+/// Make a project with `blood new`. Returns what went wrong, or nothing.
+fn create(place: str, name: str, kind: ProjectKind, git: bool) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("blood")
+    for w in ["--json", "new", name.clone()] { std.sys.arg(mut cmd, w) }
+    if kind is .Library { std.sys.arg(mut cmd, "--lib") }
+    if kind is .Workspace { std.sys.arg(mut cmd, "--workspace") }
+    std.sys.in_dir(mut cmd, place)
+    std.sys.timeout(mut cmd, 60_000_000_000)
+    let done = try std.sys.Process.run_status(cmd)
+    match done {
+        .Err(_) => return "Can't run blood. Install it, or add it to your PATH."
+        .Ok(o) => if o.status != (std.sys.Exit.Code { code: 0 }) {
+            let said = o.stderr.trim()
+            return if said.is_empty() { "blood new didn't work" } else { split_lines(said)[0].clone() }
+        }
+    }
+    if git {
+        // A project without a repository is still a project, and the Git panel can make one later.
+        let init = std.sys.command("git")
+        for w in ["init", "-q"] { std.sys.arg(mut init, w) }
+        std.sys.in_dir(mut init, std.path.join(place, name))
+        std.sys.timeout(mut init, 60_000_000_000)
+        let _ = try std.sys.Process.run_status(init)
+    }
+    ""
+}
+
+/// Do what `update` or a plugin asked of the world outside.
+fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
+    let quit = false
+    for ask in asks {
+        match ask {
+            .WriteClip(text) => {
+                a.clip = text.clone()
+                let _ = ui.engine.host_clipboard_write(host, text)
+            }
+            .ReadClip => {
+                let text = ui.engine.host_clipboard_read(host) ?? a.clip.clone()
+                a.paste(text)
+            }
+            .Check => {
+                a.started = true
+                a.plain = !has_package(a.root)
+                if a.plain {
+                    a.checked = true
+                    a.problems = []
+                    a.tests = []
+                } else if a.stage is .Idle { begin(mut a, mut c, .Checking) } else { a.again = true }
+            }
+            .Theme => if a.theme == "system" { a.light = system_is_light() }
+            .Plugins { fresh } => {
+                if fresh {
+                    for i in 0..a.plugins.len() {
+                        c.dismiss(i)
+                        a.drop_plugin(i, "")
+                    }
+                    plan_plugins(mut a)
+                }
+                c.sync(mut a)
+            }
+            .Browse { place } => {
+                let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions {
+                    title: .Some(if place { "Where should the project go?" } else { "Open a folder" })
+                    can_choose_files: false, can_choose_directories: true
+                }) catch {
+                    ui.desktop.Error.Unsupported => {
+                        a.go_home(if place { .New } else { .Projects })
+                        a.complain("This system has no folder dialog for bide to use. Type the folder's path instead.")
+                        .None
+                    }
+                    _ => {
+                        a.complain("The folder dialog didn't open. Type the folder's path instead.")
+                        .None
+                    }
+                }
+                if picked is .Some(list) && list.len() > 0 {
+                    let more: Vec<Ask> = []
+                    a.picked(list[0], place, mut more)
+                    if settle(mut a, mut c, more, host) { quit = true }
+                }
+            }
+            .Project { path, file } => switch_to(mut a, mut c, path, file)
+            .Create { place, name, kind, git } => {
+                let why = create(place, name, kind, git)
+                if why.is_empty() { switch_to(mut a, mut c, std.path.join(place, name), if kind is .Library { "lib.blood" } else if kind is .Workspace { "workspace.blood" } else { "main.blood" }) }
+                else { a.complain(why) }
+            }
+            .Quit => quit = true
+        }
+    }
+    a.rebuild()
+    quit
+}
+
+/// Between frames: finished reports, plugin messages, and edits to tell plugins about.
+/// Returns whether the window needs drawing again.
+fn turn(mut a: App, mut c: Crew, host: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
+    let changed = false
+    if !(a.stage is .Idle) && c.poll_job() is .Some(report) {
+        advance(mut a, mut c, report)
+        changed = true
+    }
+    let _ = a.tell_edits()
+    let asks: Vec<Ask> = []
+    if c.pump(mut a, mut asks) { changed = true }
+    if asks.len() > 0 { let _ = settle(mut a, mut c, asks, host) }
+    if changed { a.rebuild() }
+    changed
+}
+
+const THEME_POLL: i64 = 5000
+
+fn title_of(a: App) -> str { if a.root.is_empty() { "bide" } else { "${a.name} - bide" } }
+
+/// What the window needs besides its drawing: a title, a theme and a few timers.
+fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let kind = ui.app.WindowKind.Standard { initial_size: ui.app.Size { w: 1280.0, h: 820.0 }, min: .Some(ui.app.Size { w: 640.0, h: 420.0 }) }
+    sh.window_with(ui.app.MAIN, title_of(a), ui.app.WindowSpec { kind, theme: if a.light { .Light } else { .Dark }, capacity: 512 })
+    sh.on_close(.Run(.Quit))
+    // The first message also puts the keyboard where it belongs, so typing works before any click.
+    if !a.started { sh.every("start", std.time.millis(20), if a.root.is_empty() { .Focus } else { .Run(.RunChecks) }) }
+    if a.theme == "system" { sh.every("theme", std.time.millis(THEME_POLL), .Run(.FollowTheme)) }
+}
+
+fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>, crew: Mutex<Crew>, host: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
+    let quiet = msg is .Run(.FollowTheme)
+    let asks: Vec<Ask> = []
+    update(mut a, move msg, mut asks)
+    if asks.len() > 0 && crew.with({ mut c => settle(mut a, mut c, asks, host) }) { cmds.quit() }
+    if !quiet { cmds.focus(focus_id(a)) }
+}
+
+/// A path as typed on the command line, in full.
+fn full_path(folder: str) -> str needs { std.sys.FsSys } {
+    let p = slashes(folder)
+    if p.starts_with("/") || (p.len() > 1 && p.byte(1) == ':') { return std.path.normalize(p) }
+    std.path.normalize(std.path.join(slashes(std.sys.cwd() ?? "."), p))
+}
+
+fn open_app(o: Options, config: str) -> App needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let asked = if o.folder.is_empty() { "" } else { full_path(o.folder) }
+    let full = asked.clone()
+    let first: Vec<str> = []
+    if !asked.is_empty() && (try std.sys.Fs.list(asked)).is_err() {
+        // A file opens in its own folder. Something that isn't there leaves the start screen to say so.
+        full = if std.sys.Fs.exists(asked) ?? false { folder_of(asked) } else { "" }
+        if !full.is_empty() { first.push(asked.clone()) }
+    }
+    let a = App.with(full, leaf(full), config)
+    a.user = user_dir()
+    a.now = seconds()
+    plan_plugins(mut a)
+    if o.theme is .Some(light) { a.theme = if light { "light" } else { "dark" } }
+    a.apply_theme()
+    if a.theme == "system" { a.light = system_is_light() }
+    if full.is_empty() {
+        a.go_home(.Projects)
+        if !asked.is_empty() { a.complain("There's nothing at ${a.short_path(asked)}") }
+    } else {
+        remember(config, full, a.now)
+        for f in first { let _ = a.open_file(f) }
+        for f in o.files { let _ = a.open_file(std.path.join(full, f)) }
+        a.active = 0
+    }
+    a.rebuild()
+    a
+}
+
+/// Run the window until it closes.
+fn live(mut a: App, crew: Mutex<Crew>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    let opened = true
+    let focused = true
+    crew.with { mut c => c.sync(mut a) }
+    loop {
+        let host = r.window_handle(ui.app.MAIN)
+        r.set_idle_wait_ms(if crew.with({ mut c => c.busy() }) { 40 } else { 500 })
+        let more = r.next(mut a, shell, { _, s, mut v => draw(s, mut v) }, { mut s, move m, mut cmds => on(mut s, move m, mut cmds, crew, host) })
+        if r.has_open_error(ui.app.MAIN) { opened = false }
+        if !more || !opened { break }
+        // Coming back from another program is when files on disk may have changed.
+        if r.window(ui.app.MAIN) is .Some(info) {
+            if info.focused && !focused {
+                let none: Vec<Ask> = []
+                update(mut a, .Focus, mut none)
+                r.invalidate(ui.app.MAIN)
+            }
+            focused = info.focused
+        }
+        if crew.with({ mut c => turn(mut a, mut c, host) }) { r.invalidate(ui.app.MAIN) }
+    }
+    r.close()
+    opened
+}
+
+/// Draw one frame to a PNG, after a whole check and test run and once plugins have settled, so
+/// that it shows real results.
+fn capture(mut a: App, crew: Mutex<Crew>, path: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
+    crew.with { mut c =>
+        c.sync(mut a)
+        if !a.root.is_empty() { let _ = settle(mut a, mut c, [.Check], 0) }
+    }
+    let calm: u64 = 0
+    while calm < 60 {
+        let busy = crew.with({ mut c => turn(mut a, mut c, 0) }) || !(a.stage is .Idle)
+        calm = if busy { 0 } else { calm + 1 }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    let sh = ui.Window.open(1280.0, 820.0, title_of(a), if a.light { .Light } else { .Dark }, .Headless { scale: .Retina2x })
+    if !sh.is_open() { return false }
+    let scene = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+    scene.prefer(.Instant)
+    let kind = scene.step_host_with(a, mut sh, draw)
+    if !(kind is .Idle) { let _ = sh.present_offscreen(mut scene, kind, false) }
+    let ok = sh.screenshot(path)
+    sh.close()
+    ok
+}
+
+fn start(o: Options, config: str) -> bool needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Env, ui.desktop.Host, ui.WindowHost } {
+    let a = open_app(o, config)
+    // The runner lends its callbacks nothing of ours to change, so the processes sit behind a
+    // lock. Only this thread ever takes it.
+    let crew = Mutex.new(Crew.new())
+    let ok = if o.shot.is_empty() { live(mut a, crew) } else { capture(mut a, crew, o.shot) }
+    Crew.close(Mutex.into_inner(move crew))
+    ok
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio, std.sys.Clock.Live, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.WindowHost } {
+        let args = std.os.args()
+        if args.len() > 1 && args[0] == "--plugin" && args[1] == "git" {
+            // The IDE runs itself as its Git plugin, so there's one program to build and install.
+            bide.git.serve()
+            return 0
+        }
+        let o = Options.read(args)
+        if o.help || o.config {
+            let _ = try std.sys.Stdio.write_out(if o.help { USAGE } else { "${config_dir()}\n" })
+            return 0
+        }
+        if start(o, config_dir()) { return 0 }
+        std.sys.Stdio.eprintln("bide: can't open a window")
+        2
+    }
+}

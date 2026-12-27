@@ -1,0 +1,61 @@
+/// Lists the TODO and FIXME comments in a project, and marks the ones in the open file.
+namespace todos
+
+struct Found { path: str, line: u64, text: str }
+
+/// The comment's words after `TODO` or `FIXME`, if a line has one.
+fn read_line(line: str) -> Option<str> {
+    let at = line.find("//") ?? return .None
+    let said = line[(at + 2)..line.len()].clone().trim()
+    for word in ["TODO", "FIXME"] {
+        if said.starts_with(word) {
+            let rest = said[word.len()..said.len()].clone().trim()
+            return .Some(if rest.starts_with(":") { rest[1..rest.len()].clone().trim() } else { rest })
+        }
+    }
+    .None
+}
+
+fn scan(folder: str, mut out: Vec<Found>) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(folder) ?? [] {
+        let path = std.path.join(folder, e.name)
+        if e.kind is .Dir && !e.name.starts_with(".") && e.name != "target" { scan(path, mut out) }
+        if !e.name.ends_with(".blood") { continue }
+        let text = std.sys.Fs.read_text(path) ?? continue
+        let n: u64 = 0
+        for line in text.lines() {
+            n += 1
+            if read_line(line) is .Some(said) { out.push(Found { path: path.clone(), line: n, text: move said }) }
+        }
+    }
+}
+
+fn show(root: str, open: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let all: Vec<Found> = []
+    scan(root, mut all)
+    let rows: Vec<bide.plugin.Row> = []
+    let marks: Vec<bide.plugin.Mark> = []
+    for f in all {
+        let short = f.path[(root.len() + 1)..f.path.len()].clone()
+        rows.push(bide.plugin.Row { text: f.text.clone(), detail: "$short:${f.line}", dot: "warn", run: "go.place", arg: "$short:${f.line}" })
+        if f.path == open { marks.push(bide.plugin.Mark { line: f.line, tone: "warn" }) }
+    }
+    let badge: str = if all.len() > 0 { "${all.len()}" } else { "" }
+    bide.plugin.send(bide.plugin.Act { verb: "panel", id: "todos", title: "To do", slot: "bottom", rows: move rows, badge: move badge, text: "Nothing left to do" })
+    if !open.is_empty() { bide.plugin.send(bide.plugin.Act { verb: "marks", path: open.clone(), marks: move marks }) }
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } {
+    let port = bide.plugin.Port.new()
+    let root: str = ""
+    while port.next() is .Some(e) {
+        if e.on == "start" { root = e.root.clone() }
+        if e.on == "start" || e.on == "saved" || e.on == "opened" { show(root, e.path) }
+    }
+}
+
+test "a comment gives its words, and other lines give nothing" {
+    assert read_line("    // TODO: tidy this") == .Some("tidy this")
+    assert read_line("x() // FIXME soon") == .Some("soon")
+    assert read_line("let todo = 1") is .None
+}

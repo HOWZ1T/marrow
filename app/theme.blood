@@ -1,0 +1,159 @@
+/// The two palettes, and which one the system asks for.
+///
+/// Red means an error or a failed test and nothing else, so the accent is blue.
+namespace bide
+
+pub struct Palette {
+    code_bg: ui.Color
+    side_bg: ui.Color
+    raised: ui.Color
+    line: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    faint: ui.Color
+    accent: ui.Color
+    select: ui.Color
+    current: ui.Color
+    hover: ui.Color
+    match_bg: ui.Color
+    good: ui.Color
+    bad: ui.Color
+    warn: ui.Color
+    keyword: ui.Color
+    string: ui.Color
+    number: ui.Color
+    kind: ui.Color
+    call: ui.Color
+    comment: ui.Color
+}
+
+fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+pub fn Palette.dark() -> Palette {
+    Palette {
+        code_bg: rgb(0x1a1c22), side_bg: rgb(0x15171c), raised: rgb(0x23262e), line: rgb(0x2b2e37)
+        text: rgb(0xd9dce3), muted: rgb(0x9aa1af), faint: rgb(0x767d8c)
+        accent: rgb(0x6ea2ff), select: rgb(0x2c4270), current: rgb(0x20232a), hover: rgb(0x1f2229), match_bg: rgb(0x4d4423)
+        good: rgb(0x68bd82), bad: rgb(0xf0696b), warn: rgb(0xe0a656)
+        keyword: rgb(0xcf96e6), string: rgb(0x9bcb84), number: rgb(0xe3ab74), kind: rgb(0x6cc7d6), call: rgb(0x86b4ff), comment: rgb(0x878f9f)
+    }
+}
+
+pub fn Palette.light() -> Palette {
+    Palette {
+        code_bg: rgb(0xffffff), side_bg: rgb(0xf4f5f7), raised: rgb(0xffffff), line: rgb(0xdde0e6)
+        text: rgb(0x20242e), muted: rgb(0x5a6170), faint: rgb(0x737a88)
+        accent: rgb(0x2b62d1), select: rgb(0xc9dafb), current: rgb(0xf5f7fa), hover: rgb(0xe9ebef), match_bg: rgb(0xfbe9a8)
+        good: rgb(0x23823f), bad: rgb(0xc9313a), warn: rgb(0x9a6207)
+        keyword: rgb(0x9031ac), string: rgb(0x3a7420), number: rgb(0xa3530a), kind: rgb(0x0a6d80), call: rgb(0x2453bd), comment: rgb(0x6b7382)
+    }
+}
+
+/// The names a theme or the settings can give colors to.
+fn Palette.set(mut p: Palette, name: str, c: ui.Color) {
+    match name {
+        "code" => p.code_bg = c
+        "side" => p.side_bg = c
+        "raised" => p.raised = c
+        "line" => p.line = c
+        "text" => p.text = c
+        "muted" => p.muted = c
+        "faint" => p.faint = c
+        "accent" => p.accent = c
+        "select" => p.select = c
+        "current" => p.current = c
+        "hover" => p.hover = c
+        "match" => p.match_bg = c
+        "good" => p.good = c
+        "bad" => p.bad = c
+        "warn" => p.warn = c
+        "keyword" => p.keyword = c
+        "string" => p.string = c
+        "number" => p.number = c
+        "kind" => p.kind = c
+        "call" => p.call = c
+        "comment" => p.comment = c
+        _ => {}
+    }
+}
+
+/// Lay `colors` over the palette. A name or a color it doesn't know changes nothing.
+pub fn Palette.paint(mut p: Palette, colors: Map<str, str>) {
+    for name in colors.keys_view() {
+        if colors.get_view(name) is .Some(hex) && parse_color(hex) is .Some(c) { p.set(name, c) }
+    }
+}
+
+/// `#rrggbb`.
+pub fn parse_color(text: str) -> Option<ui.Color> {
+    if text.len() != 7 || text.byte(0) != '#' { return .None }
+    let n: u32 = 0
+    for i in 1..7u64 {
+        let c = text.byte(i)
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        n = n * 16 + d.to_u32()
+    }
+    .Some(rgb(n))
+}
+
+/// The color of a tone that a panel or a plugin names. An unknown one reads as plain text.
+pub fn Palette.named(p: Palette, tone: str) -> ui.Color {
+    match tone {
+        "muted" => p.muted
+        "faint" => p.faint
+        "accent" => p.accent
+        "good" => p.good
+        "bad" => p.bad
+        "warn" => p.warn
+        "keyword" => p.keyword
+        "string" => p.string
+        "number" => p.number
+        "kind" => p.kind
+        "call" => p.call
+        _ => p.text
+    }
+}
+
+pub fn Palette.tone(p: Palette, t: syntax.Tone) -> ui.Color {
+    match t {
+        .Keyword => p.keyword
+        .StringLit => p.string
+        .Comment => p.comment
+        .Number | .Constant => p.number
+        .Type => p.kind
+        .Function => p.call
+        .Operator | .Punctuation => p.muted
+        .Addition => p.good
+        .Deletion => p.bad
+        .Info => p.accent
+        _ => p.text
+    }
+}
+
+/// Whether the system prefers light windows. The answer comes from the settings tool of each
+/// system, because the UI library can set a window's theme but can't report the system's.
+pub fn system_is_light() -> bool needs { std.sys.Process } {
+    match std.os.target() {
+        .Windows => {
+            let cmd = std.sys.command("reg.exe")
+            for a in ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "/v", "AppsUseLightTheme"] { std.sys.arg(mut cmd, a) }
+            answer(cmd).contains("0x1")
+        }
+        .MacOs => {
+            let cmd = std.sys.command("defaults")
+            for a in ["read", "-g", "AppleInterfaceStyle"] { std.sys.arg(mut cmd, a) }
+            !answer(cmd).contains("Dark")
+        }
+        _ => {
+            let cmd = std.sys.command("gsettings")
+            for a in ["get", "org.gnome.desktop.interface", "color-scheme"] { std.sys.arg(mut cmd, a) }
+            answer(cmd).contains("light")
+        }
+    }
+}
+
+priv fn answer(cmd: std.sys.Command) -> str needs { std.sys.Process } {
+    let bounded = cmd.clone()
+    std.sys.timeout(mut bounded, 2_000_000_000)
+    try { std.sys.Process.run_status(bounded)?.stdout } catch { std.sys.IoError { .. } => "" }
+}
