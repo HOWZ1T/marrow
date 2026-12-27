@@ -4,7 +4,7 @@
     python brand/shapes.py
 
 Change the outlines and cells here, or the letters in name.svg, then run it. It writes logo.svg,
-slice.svg, app/marrow.ico and app/logo_shapes.blood.
+slice.svg, app/marrow.ico and parts/look/logo_shapes.blood.
 """
 import io, math, re
 from pathlib import Path
@@ -153,7 +153,7 @@ def main():
     smooth = lambda d: outline(d, lambda n: 24)[0]
     cells = lambda cs: [f"{v:.2f}" for c in cs for v in (*c, 9.0)[:4]]
     tail = " Center, radius, and the tilt of one seen from the side, or 9."
-    text = "/// Shapes for the logo, as triangles and circles. `brand/shapes.py` writes this file.\nnamespace marrow\n\n"
+    text = "/// Shapes for the logo, as triangles and circles. `brand/shapes.py` writes this file.\nnamespace look\n\n"
     text += table("WORD_TRIS", flat, "Three corners and a flag for the edges inside a letter, seven numbers each. A capital is 1 tall.")
     text += f"/// Where each letter ends in `WORD_TRIS`, counted in triangles.\nconst WORD_ENDS: [u64; {len(ends)}] = {ends}\n\nconst WORD_W: f32 = {width / 1400:.4f}\n\n"
     text += table("SLICE_RIM", round_(grown(smooth(OUTER), 1.1)), "The bone's rim, on a 64-point square.")
@@ -161,7 +161,7 @@ def main():
     text += table("SLICE_CORE", round_(smooth(INNER)), "The marrow.")
     text += table("CELLS", cells(CELLS), "The logo's blood cells." + tail)
     text += table("CELLS_ART", cells(MANY_CELLS), "The cells in the large slice." + tail)
-    (APP / "logo_shapes.blood").write_text(text.rstrip() + "\n", newline="\n")
+    (APP.parent / "parts" / "look" / "logo_shapes.blood").write_text(text.rstrip() + "\n", newline="\n")
 
 
 main()

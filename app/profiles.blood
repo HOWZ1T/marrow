@@ -2,8 +2,6 @@
 /// `profiles`.
 namespace marrow
 
-// ---- commands ----
-
 /// Change the set in use and keep it. It reads the file again first, as every settings change does.
 fn App.change_keys(mut a: App, f: |mut Map<str, str>|) needs { std.sys.Fs } {
     let (kept, mistake) = load_settings(a.config)

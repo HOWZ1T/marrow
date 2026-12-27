@@ -1,0 +1,22 @@
+namespace marrow
+
+test "the tree lists folders first and remembers what's open" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/src/deep")?
+        std.sys.Fs.make_dir_all("/p/.git")?
+        std.sys.write_text("/p/a.blood", "")?
+        std.sys.write_text("/p/src/b.blood", "")?
+        let tree = open_tree("/p")
+        assert tree.len() == 2
+        assert tree[0].name == "src" && tree[0].dir
+        toggle_dir(mut tree, 0)
+        assert tree.len() == 4
+        assert tree[1].name == "deep" && tree[1].depth == 1
+        std.sys.write_text("/p/src/c.blood", "")?
+        refresh_tree(mut tree, "/p")
+        assert tree.len() == 5
+        toggle_dir(mut tree, 0)
+        assert tree.len() == 2 && tree[1].name == "a.blood"
+        assert all_files("/p") == ["a.blood", "src/b.blood", "src/c.blood"]
+    }
+}

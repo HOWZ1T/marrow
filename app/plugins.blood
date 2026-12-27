@@ -1,0 +1,186 @@
+/// Plugins, as the IDE sees them: finding them, telling them what happened, and doing what they ask. `crew.blood` runs
+/// their programs.
+namespace marrow
+
+/// `plugin.json`, in a folder of its own under `plugins`.
+@derive(std.Json)
+pub struct Manifest {
+    pub name: str
+    /// The program and its arguments. A plugin that only brings themes has none.
+    pub run: Vec<str> = []
+    pub themes: Vec<settings.ThemeDef> = []
+}
+
+pub struct Plugin {
+    name: str
+    folder: str = ""
+    run: Vec<str> = []
+    /// Whether it should be running, and whether it is.
+    on: bool = true
+    live: bool = false
+    /// Why it stopped, when it wasn't asked to.
+    why: str = ""
+    watches: bool = false
+    ticks: bool = false
+}
+
+/// Every plugin folder under `config`, and the themes they bring.
+pub fn find_plugins(config: str) -> (Vec<Plugin>, Vec<settings.ThemeDef>) needs { std.sys.Fs } {
+    let plugins: Vec<Plugin> = []
+    let themes: Vec<settings.ThemeDef> = []
+    let home = std.path.join(config, "plugins")
+    if config.is_empty() { return (move plugins, move themes) }
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(home) ?? [] { if e.kind is .Dir { names.push(e.name.clone()) } }
+    names.sort()
+    for n in names {
+        let folder = std.path.join(home, n)
+        let text = std.sys.Fs.read_text(std.path.join(folder, "plugin.json")) ?? continue
+        match try std.json.decode<Manifest>(text) {
+            .Ok(m) => {
+                let run = m.run.clone()
+                if !run.is_empty() {
+                    // A program inside the folder wins over one on the PATH.
+                    let own = std.path.join(folder, run[0])
+                    if std.sys.Fs.exists(own) ?? false { run[0] = move own }
+                }
+                for t in m.themes { themes.push(t.clone()) }
+                plugins.push(Plugin { name: m.name.clone(), folder: move folder, run: move run })
+            }
+            .Err(_) => plugins.push(Plugin { name: n.clone(), folder: move folder, run: ["?"], on: false, why: "plugin.json isn't valid" })
+        }
+    }
+    (move plugins, move themes)
+}
+
+/// Something a plugin shows in the status bar.
+pub struct StatusItem { owner: u64, id: str, text: str, tone: str, run: str }
+
+fn App.event(a: App, on: str) -> marrow_plugin.Event { marrow_plugin.Event { on: on.clone(), root: a.project.root.clone() } }
+
+/// Tell every running plugin what happened to a file.
+fn App.tell_all(mut a: App, on: str, path: str) {
+    let e = a.event(on)
+    e.path = path.clone()
+    let line = e.encode()
+    for i in 0..a.plugins.len() { if a.plugins[i].live { a.outbox.push((i, line.clone())) } }
+}
+
+/// Tell the plugins that asked that time has passed.
+pub fn App.tell_time(mut a: App) {
+    let line = a.event("tick").encode()
+    for i in 0..a.plugins.len() { if a.plugins[i].live && a.plugins[i].ticks { a.outbox.push((i, line.clone())) } }
+}
+
+/// The first thing a plugin hears.
+pub fn App.greeting(a: App, i: u64) -> str {
+    let e = a.event("start")
+    e.version = marrow_plugin.VERSION
+    e.home = a.plugins[i].folder.clone()
+    if a.editor.has_doc() && !a.editor.docs[a.editor.active].read_only { e.path = a.editor.docs[a.editor.active].path.clone() }
+    e.encode()
+}
+
+/// Tell plugins when another file comes to the front.
+pub fn App.tell_front(mut a: App) -> bool {
+    let path: str = if a.editor.has_doc() { a.editor.docs[a.editor.active].path.clone() } else { "" }
+    if path == a.front_path { return false }
+    a.front_path = path.clone()
+    if a.editor.on_page() { a.editor.search = .None }
+    if !a.editor.has_doc() || a.editor.docs[a.editor.active].read_only { return false }
+    a.tell_all("active", path)
+    if a.editor.docs[a.editor.active].buf.is_dirty() { a.editor.docs[a.editor.active].told = 0 }
+    true
+}
+
+/// Tell the plugins that asked about an edit, once typing pauses. Returns whether there was one.
+pub fn App.tell_edits(mut a: App) -> bool {
+    if !a.editor.has_doc() || a.editor.docs[a.editor.active].read_only || a.editor.docs[a.editor.active].told == a.editor.docs[a.editor.active].buf.rev { return false }
+    a.editor.docs[a.editor.active].told = a.editor.docs[a.editor.active].buf.rev
+    let any = false
+    for p in a.plugins { if p.live && p.watches { any = true } }
+    if !any { return false }
+    let e = a.event("changed")
+    e.path = a.editor.docs[a.editor.active].path.clone()
+    e.text = a.editor.docs[a.editor.active].buf.to_text()
+    let line = e.encode()
+    for i in 0..a.plugins.len() { if a.plugins[i].live && a.plugins[i].watches { a.outbox.push((i, line.clone())) } }
+    true
+}
+
+/// Do what plugin `i` asks.
+pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if a.editor.take(i, act) {
+        if act.verb == "edit" { a.armed = "" }
+        a.rebuild()
+        return
+    }
+    if a.panels.take(i, act) is .Some(changed) {
+        if changed { a.wire() }
+        a.rebuild()
+        return
+    }
+    match act.verb {
+        "command" => {
+            let c = commands.Command { id: act.id.clone(), label: act.title.clone(), keys: act.keys.clone(), menu: act.menu.clone(), owner: .Some(i) }
+            let at: Option<u64> = .None
+            for k in 0..a.plugin_commands.len() { if a.plugin_commands[k].id == act.id { at = .Some(k) } }
+            if at is .Some(k) { a.plugin_commands[k] = move c } else { a.plugin_commands.push(move c) }
+            a.wire()
+        }
+        "status" => {
+            a.status.retain { s => !(s.owner == i && s.id == act.id) }
+            if !act.text.is_empty() { a.status.push(StatusItem { owner: i, id: act.id.clone(), text: act.text.clone(), tone: act.tone.clone(), run: act.run.clone() }) }
+        }
+        "paths" => {
+            a.project.paths.retain { t => t.0 != i }
+            for m in act.marks { a.project.paths.push((i, m.clone())) }
+        }
+        "open" => go_to(mut a, words.slashes(act.path), words.less_one(act.line), words.less_one(act.col))
+        "reload" => a.reload_files()
+        "note" => a.note = act.text.clone()
+        "run" => a.act(act.run, act.arg, .Some(i), mut asks, Extent {})
+        "watch" => {
+            a.plugins[i].watches = true
+            // Work that isn't saved yet can't be read from disk, so tell it now.
+            for k in 0..a.editor.docs.len() { if a.editor.docs[k].buf.is_dirty() { a.editor.docs[k].told = 0 } }
+        }
+        "tick" => a.plugins[i].ticks = true
+        _ => {}
+    }
+    a.rebuild()
+}
+
+/// Take away everything plugin `i` added, because it stopped.
+pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
+    a.plugins[i].live = false
+    a.plugins[i].watches = false
+    a.plugins[i].ticks = false
+    a.plugins[i].why = why.clone()
+    if !why.is_empty() {
+        a.plugins[i].on = false
+        a.note = "The ${a.plugins[i].name} plugin stopped: $why"
+    }
+    a.panels.drop_owner(i)
+    a.plugin_commands.retain { c => c.owner != .Some(i) }
+    a.status.retain { s => s.owner != i }
+    a.editor.drop_owner(i)
+    a.project.paths.retain { t => t.0 != i }
+    a.outbox.retain { m => m.0 != i }
+    a.wire()
+    a.rebuild()
+}
+
+fn plugin_rows(plugins: Vec<Plugin>) -> Vec<marrow_plugin.Row> {
+    let out: Vec<marrow_plugin.Row> = []
+    for p in plugins {
+        let detail: str = if p.run.is_empty() { "Theme" } else if p.live { "Running" } else if !p.why.is_empty() { "Stopped: ${p.why}" } else { "Off" }
+        let buttons: Vec<marrow_plugin.Button> = []
+        if !p.run.is_empty() {
+            buttons.push(marrow_plugin.Button { label: if p.live { "Restart" } else { "Start" }, run: "plugins.start", arg: p.name.clone() })
+            if p.live { buttons.push(marrow_plugin.Button { label: "Stop", run: "plugins.stop", arg: p.name.clone() }) }
+        }
+        out.push(marrow_plugin.Row { text: p.name.clone(), detail: move detail, dot: if p.live || p.run.is_empty() { "good" } else if !p.why.is_empty() { "bad" } else { "faint" }, buttons: move buttons })
+    }
+    out
+}

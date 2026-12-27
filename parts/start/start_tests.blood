@@ -1,0 +1,17 @@
+namespace start
+
+test "names that blood would refuse are caught" {
+    assert name_trouble("shop-tools").is_empty()
+    assert name_trouble("a_1").is_empty()
+    assert !name_trouble("1a").is_empty()
+    assert !name_trouble("my project").is_empty()
+    assert !name_trouble("../up").is_empty()
+}
+
+test "times read the way people say them" {
+    assert ago(1000, 1030) == "Just now"
+    assert ago(1000, 1060) == "1 minute ago"
+    assert ago(1000, 1000 + 7200) == "2 hours ago"
+    assert ago(1000, 1000 + 86_400 * 15) == "2 weeks ago"
+    assert ago(0, 1000).is_empty()
+}

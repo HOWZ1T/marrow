@@ -127,14 +127,6 @@ test "the form says what's wrong before anything is made" {
     }
 }
 
-test "names that blood would refuse are caught" {
-    assert start.name_trouble("shop-tools").is_empty()
-    assert start.name_trouble("a_1").is_empty()
-    assert !start.name_trouble("1a").is_empty()
-    assert !start.name_trouble("my project").is_empty()
-    assert !start.name_trouble("../up").is_empty()
-}
-
 test "a changed setting is kept, and the others with it" {
     provide { std.sys.MemFs } {
         let _ = try {
@@ -190,14 +182,6 @@ test "code keys do nothing while the start screen is up" {
         let _ = tap(mut a, .Escape)
         assert a.home is .None
     }
-}
-
-test "times read the way people say them" {
-    assert start.ago(1000, 1030) == "Just now"
-    assert start.ago(1000, 1060) == "1 minute ago"
-    assert start.ago(1000, 1000 + 7200) == "2 hours ago"
-    assert start.ago(1000, 1000 + 86_400 * 15) == "2 weeks ago"
-    assert start.ago(0, 1000).is_empty()
 }
 
 test "a folder counts as a Blood project when it's inside one" {

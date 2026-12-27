@@ -21,8 +21,10 @@ pub struct MenuItem {
 pub struct Menu { title: str, items: Vec<MenuItem> }
 
 /// The menu that's open, and the item the keyboard is on.
+@derive(Copy)
 pub struct MenuAt { pub menu: u64, pub item: Option<u64> = .None }
 
+@derive(Copy)
 pub enum MenuMsg {
     /// Open a menu, or close the one that's open.
     Open(Option<u64>)
@@ -104,10 +106,10 @@ fn title_at(places: Vec<(f32, f32)>, x: f32) -> Option<u64> {
     .None
 }
 
-pub fn draw_menubar(list: Vec<Menu>, open: Option<MenuAt>, p: look.Palette, width: f32, mut v: ui.View<MenuMsg>) {
+pub fn draw_menubar(list: Vec<Menu>, at: Option<MenuAt>, p: look.Palette, width: f32, mut v: ui.View<MenuMsg>) {
     let places = title_places(list, mut v)
     let base = v.style(ui.Style { bg: .Some(p.side_bg), hover_bg: .Some(p.side_bg), pressed_bg: .Some(p.side_bg), clip_children: true })
-    let open: Option<u64> = if open is .Some(m) { .Some(m.menu) } else { .None }
+    let open: Option<u64> = if at is .Some(m) { .Some(m.menu) } else { .None }
     let font = ui.Font { line_height: 22.0, trim_line_height: false, ..look.face(MENU_FONT) }
     v.stack("menubar", ui.Box { style: base, ..ui.Box.fixed(width, MENU_H) }) { mut v =>
         for i in 0..list.len() {

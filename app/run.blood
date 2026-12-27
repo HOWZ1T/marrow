@@ -1,0 +1,245 @@
+/// Commands: what they are, and what each one does.
+///
+/// Everything a user can press runs a command by name, with an argument. That's one path for the palette, keys,
+/// menus, panel rows, buttons and plugins, so whatever the IDE can do, a plugin can too.
+namespace marrow
+
+@derive(Copy, Eq)
+pub enum Cmd {
+    Save, CloseTab, NextTab, PrevTab
+    FindFile, FindCommand, FindSymbol, FindTheme, Search, NextHit, PrevHit
+    /// A change to the text or the carets in the front tab.
+    Edit(editor.Edit)
+    Paste
+    ToggleSide, TogglePanel, NextProblem
+    RunChecks, ToggleTheme, FollowTheme, Reload, OpenSettings, ReloadPlugins, Quit
+    ShowProjects, NewProject, BrowseFolder, ShowSettings
+    ShowKeys
+}
+
+struct Built { cmd: Cmd, id: str, label: str, keys: str }
+
+/// The IDE's own commands. An empty label keeps one out of the palette.
+fn built() -> Vec<Built> {
+    [
+        Built { cmd: .Save, id: "file.save", label: "Save", keys: "Ctrl+S" }
+        Built { cmd: .FindFile, id: "find.file", label: "Go to file", keys: "Ctrl+P" }
+        Built { cmd: .FindCommand, id: "find.command", label: "", keys: "Ctrl+Shift+P F1" }
+        Built { cmd: .FindSymbol, id: "find.definition", label: "Go to definition in this file", keys: "Ctrl+Shift+O" }
+        Built { cmd: .Search, id: "find.text", label: "Find in this file", keys: "Ctrl+F" }
+        Built { cmd: .NextHit, id: "find.next", label: "Find next", keys: "F3" }
+        Built { cmd: .PrevHit, id: "find.previous", label: "Find previous", keys: "Shift+F3" }
+        Built { cmd: .RunChecks, id: "check.run", label: "Run checks and tests", keys: "F5" }
+        Built { cmd: .NextProblem, id: "go.problem", label: "Go to next problem", keys: "F8" }
+        Built { cmd: .TogglePanel, id: "view.bottom", label: "Show or hide the bottom panel", keys: "Ctrl+J" }
+        Built { cmd: .ToggleSide, id: "view.side", label: "Show or hide the sidebar", keys: "Ctrl+B" }
+        Built { cmd: .FindTheme, id: "view.theme", label: "Choose a theme", keys: "" }
+        Built { cmd: .ToggleTheme, id: "view.light", label: "Switch between light and dark", keys: "" }
+        Built { cmd: .FollowTheme, id: "view.system", label: "Follow the system's light or dark setting", keys: "" }
+        Built { cmd: .Edit(.NextMatch), id: "edit.next-match", label: "Add next match to selection", keys: "Ctrl+D" }
+        Built { cmd: .Edit(.CaretAbove), id: "edit.cursor-above", label: "Add cursor above", keys: "Ctrl+Alt+Up" }
+        Built { cmd: .Edit(.CaretBelow), id: "edit.cursor-below", label: "Add cursor below", keys: "Ctrl+Alt+Down" }
+        Built { cmd: .Edit(.Comment), id: "edit.comment", label: "Comment or uncomment lines", keys: "Ctrl+/" }
+        Built { cmd: .Edit(.LineUp), id: "edit.line-up", label: "Move line up", keys: "Alt+Up" }
+        Built { cmd: .Edit(.LineDown), id: "edit.line-down", label: "Move line down", keys: "Alt+Down" }
+        Built { cmd: .Edit(.SelectLine), id: "edit.select-line", label: "Select line", keys: "Ctrl+L" }
+        Built { cmd: .Edit(.SelectAll), id: "edit.select-all", label: "Select all", keys: "Ctrl+A" }
+        Built { cmd: .Edit(.Undo), id: "edit.undo", label: "Undo", keys: "Ctrl+Z" }
+        Built { cmd: .Edit(.Redo), id: "edit.redo", label: "Redo", keys: "Ctrl+Y Ctrl+Shift+Z" }
+        Built { cmd: .Edit(.Cut), id: "edit.cut", label: "Cut", keys: "Ctrl+X" }
+        Built { cmd: .Edit(.Copy), id: "edit.copy", label: "Copy", keys: "Ctrl+C" }
+        Built { cmd: .Paste, id: "edit.paste", label: "Paste", keys: "Ctrl+V" }
+        Built { cmd: .CloseTab, id: "file.close", label: "Close tab", keys: "Ctrl+W" }
+        Built { cmd: .NextTab, id: "view.next-tab", label: "Next tab", keys: "Ctrl+Tab" }
+        Built { cmd: .PrevTab, id: "view.previous-tab", label: "Previous tab", keys: "Ctrl+Shift+Tab" }
+        Built { cmd: .Reload, id: "file.reload", label: "Reload files from disk", keys: "" }
+        Built { cmd: .OpenSettings, id: "settings.open", label: "Edit settings.json", keys: "" }
+        Built { cmd: .ShowSettings, id: "settings.show", label: "Settings", keys: "Ctrl+," }
+        Built { cmd: .ShowKeys, id: "settings.keys", label: "Change shortcuts", keys: "" }
+        Built { cmd: .ShowProjects, id: "project.recent", label: "Open a recent project", keys: "Ctrl+R" }
+        Built { cmd: .NewProject, id: "project.new", label: "New project", keys: "Ctrl+Shift+N" }
+        Built { cmd: .BrowseFolder, id: "project.browse", label: "Open a folder", keys: "Ctrl+O" }
+        Built { cmd: .ReloadPlugins, id: "plugins.reload", label: "Reload settings and plugins", keys: "" }
+        Built { cmd: .Quit, id: "app.quit", label: "Quit", keys: "Ctrl+Q" }
+    ]
+}
+
+/// Gather every command and key: the IDE's, one to show each panel, then the plugins'.
+pub fn App.wire(mut a: App) {
+    let out: Vec<commands.Command> = []
+    for b in built() { out.push(commands.Command { id: b.id.clone(), label: b.label.clone(), keys: b.keys.clone() }) }
+    for p in a.panels.list {
+        let keys: str = match p.id { "problems" => "Ctrl+Shift+M", "tests" => "Ctrl+Shift+Y", _ => "" }
+        out.push(commands.Command { id: "show.${p.id}", label: "Show ${p.title}", keys: move keys })
+    }
+    for c in a.plugin_commands { out.push(c.clone()) }
+    a.binds = commands.bind_all(a.settings.chosen(), out)
+    a.commands = move out
+}
+
+/// Run a command by name. The IDE's come first, then the plugin it came from, then whichever
+/// plugin registered it.
+pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
+    for b in built() {
+        if b.id == run {
+            do_cmd(mut a, b.cmd, mut asks, ext)
+            return
+        }
+    }
+    if a.home_act(run, arg, mut asks) { return }
+    if run.starts_with("show.") {
+        a.panels.show(mut a.settings.layout, run[5..run.len()].clone())
+        return
+    }
+    match run {
+        "panel.fold" => a.panels.fold(arg)
+        "panel.type" => {
+            a.panels.type_in(mut a.settings.layout, arg)
+            a.editor.search = .None
+        }
+        "files.toggle" => {
+            for i in 0..a.project.tree.len() {
+                if a.project.tree[i].path == arg {
+                    toggle_dir(mut a.project.tree, i)
+                    break
+                }
+            }
+        }
+        "go.file" => { let _ = a.open_file(arg) }
+        "clip.copy" => {
+            asks.push(.WriteClip(arg.clone()))
+            a.note = "Copied"
+        }
+        "app.browse" => asks.push(.Url(arg.clone()))
+        "app.about" => a.note = "Marrow $VERSION, an IDE for Blood written in Blood"
+        "window.open" => asks.push(.Window(arg.clone()))
+        "go.line" => if a.editor.has_doc() {
+            let line = words.less_one(words.number(arg) ?? 1)
+            a.editor.go(line, 0)
+        }
+        "go.place" => {
+            let (file, line, col) = project.read_place(arg)
+            go_to(mut a, file, line, col)
+        }
+        "go.test" => go_to_test(mut a, arg)
+        "theme.use" => use_theme(mut a, arg, mut asks)
+        "plugins.start" => {
+            for i in 0..a.plugins.len() {
+                if a.plugins[i].name != arg { continue }
+                if a.plugins[i].live { a.plugins[i].live = false }
+                a.plugins[i].on = true
+                a.plugins[i].why = ""
+            }
+            asks.push(.Plugins { fresh: false })
+        }
+        "plugins.stop" => {
+            for i in 0..a.plugins.len() { if a.plugins[i].name == arg { a.plugins[i].on = false } }
+            asks.push(.Plugins { fresh: false })
+        }
+        _ => {
+            let to = owner
+            if to is .None { for c in a.commands { if c.id == run { to = c.owner } } }
+            let .Some(i) = to else {
+                a.note = "No command is called $run"
+                return
+            }
+            let e = a.event("run")
+            e.run = run.clone()
+            e.arg = arg.clone()
+            if a.editor.has_doc() {
+                let c = a.editor.docs[a.editor.active].buf.main()
+                e.path = a.editor.docs[a.editor.active].path.clone()
+                e.line = c.head.line + 1
+                e.col = c.head.col + 1
+                if !c.is_empty() { e.text = a.editor.docs[a.editor.active].buf.text_in(c.start(), c.end()) }
+            }
+            a.outbox.push((i, e.encode()))
+        }
+    }
+}
+
+fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
+    match cmd {
+        .Quit => {
+            let _ = a.save_all()
+            for d in a.editor.docs {
+                if d.buf.is_dirty() && a.armed != "quit" {
+                    a.armed = "quit"
+                    a.note = "${d.name} has unsaved changes. Quit again to discard them."
+                    return
+                }
+            }
+            asks.push(.Quit)
+        }
+        .FindFile => open_finder(mut a, .Files)
+        .FindCommand => open_finder(mut a, .Commands)
+        .FindSymbol => open_finder(mut a, .Symbols)
+        .FindTheme => open_finder(mut a, .Themes)
+        .ToggleSide => a.panels.side_open = !a.panels.side_open
+        .TogglePanel => a.panels.panel_open = !a.panels.panel_open
+        .RunChecks => asks.push(.Check)
+        .Reload => a.reload_files()
+        .OpenSettings => open_settings(mut a, mut asks)
+        .ShowSettings => a.go_home(.Settings)
+        .ShowKeys => a.go_home(.Keys)
+        .ShowProjects => a.go_home(.Projects)
+        .NewProject => a.go_home(.New)
+        .BrowseFolder => asks.push(.Browse { place: false })
+        .ReloadPlugins => {
+            a.load_config()
+            asks.push(.Plugins { fresh: true })
+            asks.push(.Theme)
+        }
+        .ToggleTheme => {
+            let next: str = if a.light { "dark" } else { "light" }
+            use_theme(mut a, next, mut asks)
+        }
+        .FollowTheme => use_theme(mut a, "system", mut asks)
+        .NextProblem => next_problem(mut a)
+        .Save => if a.save() {
+            asks.push(.Check)
+            if a.editor.docs[a.editor.active].path == settings_path(a.config) {
+                a.load_config()
+                for i in 0..a.plugins.len() { a.plugins[i].on = !a.settings.off.contains(a.plugins[i].name) && a.plugins[i].why.is_empty() }
+                asks.push(.Plugins { fresh: false })
+                asks.push(.Theme)
+            }
+        }
+        .CloseTab => {
+            let i = a.editor.active
+            let _ = a.save_all()
+            close_tab(mut a, i)
+        }
+        .NextTab => a.editor.step(true)
+        .PrevTab => a.editor.step(false)
+        .Search => if a.editor.on_page() { a.note = "Find works in code, not in a preview" } else if a.editor.has_doc() {
+            a.panels.typing = ""
+            a.editor.find()
+        }
+        .NextHit => a.editor.step_hit(true)
+        .PrevHit => a.editor.step_hit(false)
+        .Paste => asks.push(.ReadClip)
+        .Edit(what) => if a.editor.run(what, ext.edit) is .Some(text) { asks.push(.WriteClip(text)) }
+    }
+}
+
+/// A press on a row, a button or a field. One that asks for confirmation needs a second press.
+fn press_act(mut a: App, run: str, arg: str, confirm: str, owner: Option<u64>, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if !confirm.is_empty() {
+        let key = "act:$run:$arg"
+        if a.armed != key {
+            a.armed = move key
+            a.note = confirm.clone()
+            return
+        }
+    }
+    a.note = ""
+    a.armed = ""
+    a.act(run, arg, owner, mut asks, Extent {})
+}
+
+fn use_theme(mut a: App, name: str, mut asks: Vec<Ask>) {
+    a.theme = name.clone()
+    a.apply_theme()
+    asks.push(.Theme)
+}

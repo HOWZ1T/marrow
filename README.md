@@ -75,8 +75,9 @@ committed.
 
 | Folder | Holds |
 |---|---|
-| `app/` | The IDE. `app.blood` is its state and commands, `view.blood` draws it, `home.blood` is the start screen, `crew.blood` runs plugins |
-| `plugin/` | The small library that plugins are written with |
+| `app/` | The shell: it holds the state, passes messages around, and does everything with files and programs |
+| `parts/` | The modules, each with its own state, messages and view: `editor`, `panels`, `start`, `commands`, `project`, and `look` for the drawing they share |
+| `libs/` | Libraries that don't need Marrow, also in [Blood Bank](https://github.com/HOWZ1T/bloodbank). `marrow_plugin` is what plugins are written with |
 | `plugins/markdown/` | The Markdown preview. Built in and run the same way as Git |
 | `plugins/review/` | Proposals: copies for agents to work in, and what changed in them |
 | `plugins/git/` | The Git plugin. It's built into the program, and runs as a process of its own |

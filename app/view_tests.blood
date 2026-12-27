@@ -151,7 +151,6 @@ test "a plugin's panel takes presses and typing like any other" {
         let r = Rig.open("fn a() {}")
         r.held.app.plugins = [Plugin { name: "x", run: ["x"], live: true }]
         let asks: Vec<Ask> = []
-        let asks: Vec<Ask> = []
         r.held.app.take(0, marrow_plugin.Act { verb: "panel", id: "todo", title: "To do", slot: "right", field: .Some(marrow_plugin.Field { hint: "Add", run: "todo.add" })
             rows: [marrow_plugin.Row { text: "One", run: "todo.open", arg: "1", buttons: [marrow_plugin.Button { label: "Done", run: "todo.done", arg: "1", confirm: "Sure?" }] }] }, mut asks)
         r.scene.invalidate()

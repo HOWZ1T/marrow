@@ -1,5 +1,5 @@
-/// The menu bar: common commands by subject. Every item is a command that already has a name, so a menu is only a
-/// list. A plugin puts a command in one by naming the menu.
+/// What the menus and the palette offer. Every item is a command that already has a name, so a menu is only a list.
+/// A plugin puts a command in one by naming the menu.
 namespace marrow
 
 /// The IDE's own menus: a command and what to call it there. `-` draws a line, and `panels` lists them.
@@ -80,4 +80,62 @@ fn App.on_menu(mut a: App, move m: commands.MenuMsg, mut asks: Vec<Ask>, ext: Ex
     let i: view commands.MenuItem = list[menu].items[item]
     a.note = ""
     a.act(i.run, i.arg, i.owner, mut asks, ext)
+}
+
+// ---- the palette ----
+
+/// The commands the palette lists: the ones with a label.
+pub fn App.listed(a: App) -> Vec<commands.Command> {
+    let out: Vec<commands.Command> = []
+    for c in a.commands { if !c.label.is_empty() { out.push(c.clone()) } }
+    out
+}
+
+fn open_finder(mut a: App, kind: commands.FinderKind) needs { std.sys.Fs } {
+    a.panels.typing = ""
+    let items: Vec<str> = []
+    let more: Vec<commands.Extra> = []
+    match kind {
+        .Files => items = all_files(a.project.root)
+        .Commands => {
+            let keys = a.settings.chosen()
+            for c in a.listed() {
+                items.push(c.label.clone())
+                more.push(commands.Extra { keys: commands.key_for(c, keys) })
+            }
+        }
+        .Symbols => if a.editor.has_doc() {
+            for d in a.editor.docs[a.editor.active].defs {
+                let (icon, tone) = project.icon_of(d.kind, project.verdict_of(a.project.tests, d))
+                items.push(d.name.clone())
+                more.push(commands.Extra { icon, tone })
+            }
+        }
+        .Themes => {
+            items = ["system", "light", "dark"]
+            for t in a.themes { items.push(t.name.clone()) }
+        }
+    }
+    a.finder = .Some(commands.Finder.new(kind, move items, move more))
+}
+
+/// Pass a message to the open list, and act on what was picked.
+fn App.on_finder(mut a: App, move m: commands.FinderMsg, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
+    let .Some(f) = std.mem.take(mut a.finder) else { return }
+    match f.update(move m) {
+        .None => a.finder = .Some(move f)
+        .Some(.Closed) => {}
+        .Some(.Picked(pick)) => match f.kind {
+            .Files => { let _ = a.open_file(std.path.join(a.project.root, f.items[pick])) }
+            .Commands => {
+                let c = a.listed()[pick].clone()
+                a.act(c.id, "", c.owner, mut asks, ext)
+            }
+            .Symbols => if a.editor.has_doc() && pick < a.editor.docs[a.editor.active].defs.len() {
+                let line = a.editor.docs[a.editor.active].defs[pick].line
+                a.editor.go(line, 0)
+            }
+            .Themes => a.set_setting("theme=${f.items[pick]}", mut asks)
+        }
+    }
 }

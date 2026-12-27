@@ -1,0 +1,46 @@
+namespace marrow
+
+priv fn press_at(mut a: App, text: str) needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    if commands.parse_key(text) is .Some((key, mods)) { update(mut a, .Key { key, mods, ext: Extent {} }, mut asks) }
+}
+
+priv fn run_at(mut a: App, run: str, arg: str) needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    update(mut a, .Act { run: run.clone(), arg: arg.clone(), confirm: "", owner: .None }, mut asks)
+}
+
+test "recording asks before it takes another command's keys, and profiles keep sets apart" {
+    provide { std.sys.MemFs } {
+        let a = App.with("/p", "p", "/cfg")
+        a.go_home(.Keys)
+        run_at(mut a, "keys.change", "edit.comment")
+        // Keys go to the page now, not to what they usually do.
+        press_at(mut a, "Alt+F")
+        assert a.menu is .None
+        assert a.settings.chosen().get_view("Alt+F") is .Some(_)
+        run_at(mut a, "keys.change", "edit.comment")
+        press_at(mut a, "Ctrl+S")
+        assert a.home is .Some(h) && h.trouble.contains("Save") && h.short.recording == "edit.comment"
+        press_at(mut a, "Ctrl+S")
+        assert a.home is .Some(h) && h.short.recording == ""
+        assert a.settings.chosen().get_view("Ctrl+S") is .Some(run) && run == "edit.comment"
+
+        // A new profile starts as a copy, and changes in it stay there.
+        run_at(mut a, "keys.name", "")
+        let asks: Vec<Ask> = []
+        update(mut a, .Text { text: "Mine", ext: Extent {} }, mut asks)
+        press_at(mut a, "Enter")
+        assert a.settings.profile == "Mine" && a.settings.chosen().len() == a.settings.keys.len()
+        run_at(mut a, "keys.reset-all", "")
+        assert a.settings.chosen().is_empty() && !a.settings.keys.is_empty()
+        run_at(mut a, "keys.profile", "")
+        assert a.settings.chosen().get_view("Ctrl+S") is .Some(_)
+
+        // All of it is there next time.
+        let b = App.with("/p", "p", "/cfg")
+        assert b.settings.profiles.contains("Mine") && b.settings.keys.len() == a.settings.keys.len()
+        run_at(mut a, "keys.delete", "Mine")
+        assert App.with("/p", "p", "/cfg").settings.profiles.is_empty()
+    }
+}

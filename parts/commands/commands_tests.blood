@@ -1,0 +1,41 @@
+namespace commands
+
+priv fn cmd(id: str, keys: str) -> Command { Command { id: id.clone(), label: id.clone(), keys: keys.clone() } }
+
+test "keys are written the way they're read" {
+    for text in ["Ctrl+K", "Ctrl+Alt+Shift+F5", "F8", "Alt+Up", "Ctrl+/", "Ctrl+,", "Shift+F3"] {
+        assert parse_key(text) is .Some((key, mods)) && chord_text(key, mods) == text
+    }
+    // These are for typing and moving.
+    assert chord_text(.Char { ch: 'a' }, ui.Mods {}) == ""
+    assert chord_text(.Char { ch: 'a' }, ui.Mods { shift: true }) == ""
+    assert chord_text(.Enter, ui.Mods {}) == ""
+}
+
+test "new keys replace the old ones, and a reset brings those back" {
+    let keys: Map<str, str> = Map.new()
+    let redo = cmd("redo", "Ctrl+Y Ctrl+Shift+Z")
+    let save = cmd("save", "Ctrl+S")
+    let list = [redo.clone(), save.clone()]
+    assert keys_for(redo, keys) == ["Ctrl+Y", "Ctrl+Shift+Z"] && !is_changed(redo, keys)
+    rebind(mut keys, redo, "Ctrl+R")
+    assert keys_for(redo, keys) == ["Ctrl+R"] && is_changed(redo, keys)
+    let binds = bind_all(keys, [redo.clone(), save.clone()])
+    assert find_binding(binds, .Char { ch: 'y' }, ui.Mods { cmd: true }) == .Some("")
+    assert find_binding(binds, .Char { ch: 'r' }, ui.Mods { cmd: true }) == .Some("redo")
+    // Taking another command's keys leaves that one without.
+    rebind(mut keys, redo, "Ctrl+S")
+    assert keys_for(save, keys).is_empty() && key_for(save, keys) == ""
+    assert keys_for(redo, keys) == ["Ctrl+S"]
+    // Resetting the other one doesn't take them back.
+    restore(mut keys, save)
+    assert keys_for(redo, keys) == ["Ctrl+S"]
+    restore(mut keys, redo)
+    assert keys.is_empty()
+    for c in list { assert !is_changed(c, keys) }
+    rebind(mut keys, save, "")
+    assert keys_for(save, keys).is_empty() && is_changed(save, keys)
+    // Its own keys given back count as unchanged.
+    rebind(mut keys, save, "Ctrl+S")
+    assert keys_for(save, keys) == ["Ctrl+S"] && !is_changed(save, keys)
+}

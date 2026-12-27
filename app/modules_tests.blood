@@ -1,0 +1,71 @@
+/// The modules under `parts` hold state and draw it. Only the shell, in `app`, touches files and programs, and
+/// only it knows about every module.
+namespace marrow
+
+/// What each module may use, besides Blood's own packages.
+const MAY_USE: [(str, str); 9] = [
+    ("words", "")
+    ("settings", "words")
+    ("look", "")
+    ("pageview", "look page")
+    ("commands", "look words")
+    ("project", "marrow_plugin outline textbuf words")
+    ("editor", "look marrow_plugin outline page pageview textbuf words")
+    ("panels", "look marrow_plugin page pageview settings words")
+    ("start", "commands look settings words")
+]
+
+/// What reaches past a module's own memory.
+const OUTSIDE: [str; 5] = ["std.sys.", "std.net.", "ui.desktop.", "ui.app.", "marrow."]
+
+/// The code of a line, without its comment or what's in quotes.
+priv fn code_of_line(line: str) -> str {
+    let out: str = ""
+    let quoted = false
+    let i: u64 = 0
+    while i < line.len() {
+        let c = line.byte(i)
+        if quoted && c == '\\' { i += 2 } else {
+            if c == '"' { quoted = !quoted }
+            else if !quoted && line[i..line.len()].starts_with("//") { break }
+            else if !quoted { out.push(line[i..(i + 1)]) }
+            i += 1
+        }
+    }
+    out
+}
+
+/// Whether `code` names something in the package `name`.
+priv fn names(code: str, name: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at = code[from..code.len()].find(name) ?? return false
+        let i = from + at
+        let before = if i > 0 { code.byte(i - 1) } else { 32 }
+        if !(std.text.is_ascii_alnum(before) || before == '_' || before == '.') { return true }
+        from = i + name.len()
+    }
+}
+
+test "modules keep to themselves, and leave files and programs to the shell" {
+    provide { std.sys.SystemFs } {
+        // Tests run in the workspace's folder.
+        for m in MAY_USE {
+            let files = std.sys.Fs.list("parts/${m.0}") ?? []
+            assert files.len() > 1
+            let may = m.1.split(" ")
+            for f in files {
+                if !f.name.ends_with(".blood") || f.name.ends_with("_tests.blood") || f.name == "package.blood" { continue }
+                let where = "parts/${m.0}/${f.name}"
+                let text = std.sys.Fs.read_text(where) ?? ""
+                let wrong: Vec<str> = []
+                for line in text.split("\n") {
+                    let code = code_of_line(line)
+                    for o in OUTSIDE { if names(code, o) { wrong.push("$where uses $o") } }
+                    for other in MAY_USE { if other.0 != m.0 && !may.contains(other.0) && names(code, "${other.0}.") { wrong.push("$where uses ${other.0}") } }
+                }
+                assert wrong == []
+            }
+        }
+    }
+}

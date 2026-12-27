@@ -1,0 +1,155 @@
+/// Files between the editor and the disk: opening, saving, taking in outside changes, and finding a place by name.
+namespace marrow
+
+pub fn App.open_file(mut a: App, path: str) -> bool needs { std.sys.Fs } {
+    a.panels.typing = ""
+    if a.editor.front(path) { return true }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => {
+            a.note = "${words.leaf(path)} isn't text"
+            return false
+        }
+        std.sys.IoError { .. } => {
+            a.note = "Can't read ${words.leaf(path)}"
+            return false
+        }
+    }
+    a.editor.add(editor.Doc.open(path, text))
+    a.note = ""
+    a.tell_all("opened", path)
+    true
+}
+
+pub fn App.save(mut a: App) -> bool needs { std.sys.Fs } {
+    if !a.editor.has_doc() || a.editor.docs[a.editor.active].read_only { return false }
+    let i = a.editor.active
+    let text = a.editor.docs[i].buf.to_text()
+    let path = a.editor.docs[i].path.clone()
+    if (try std.sys.Fs.read_text(path)).ok() is .Some(now) && now != a.editor.docs[i].disk && now != text && a.armed != "over:$path" {
+        a.armed = "over:$path"
+        a.note = "${words.leaf(path)} changed on disk since you opened it. Save again to overwrite it."
+        return false
+    }
+    try { std.sys.write_text(path, text)? } catch {
+        std.sys.IoError { .. } => {
+            a.note = "Can't save ${words.leaf(path)}"
+            return false
+        }
+    }
+    a.editor.docs[i].buf.mark_saved()
+    a.editor.docs[i].disk = move text
+    a.note = ""
+    a.armed = ""
+    a.tell_all("saved", path)
+    true
+}
+
+/// Take in changes that something else made on disk. Files with unsaved work keep it.
+pub fn App.reload_files(mut a: App) needs { std.sys.Fs } {
+    if a.project.root.is_empty() { return }
+    refresh_tree(mut a.project.tree, a.project.root)
+    for i in 0..a.editor.docs.len() {
+        if a.editor.docs[i].read_only || a.editor.docs[i].buf.is_dirty() { continue }
+        let text = std.sys.Fs.read_text(a.editor.docs[i].path) ?? continue
+        if text == a.editor.docs[i].disk { continue }
+        let caret = a.editor.docs[i].buf.main().head
+        a.editor.docs[i].buf = textbuf.Buffer.from_text(text)
+        a.editor.docs[i].buf.set_caret(caret)
+        a.editor.docs[i].disk = move text
+        a.editor.docs[i].tall = a.editor.docs[i].buf.lines.len()
+        a.editor.docs[i].refresh()
+    }
+}
+
+fn close_tab(mut a: App, i: u64) {
+    if i >= a.editor.docs.len() { return }
+    let key = "close:${a.editor.docs[i].path}"
+    if a.editor.docs[i].buf.is_dirty() && a.armed != key {
+        a.armed = move key
+        a.editor.active = i
+        a.note = "${a.editor.docs[i].name} has unsaved changes. Close it again to discard them."
+        return
+    }
+    a.armed = ""
+    a.note = ""
+    if !a.editor.docs[i].read_only {
+        let path = a.editor.docs[i].path.clone()
+        a.tell_all("closed", path)
+    }
+    a.editor.remove(i)
+}
+
+/// Open a file at a place.
+fn go_to(mut a: App, file: str, line: u64, col: u64) needs { std.sys.Fs } {
+    let .Some(path) = a.resolve(file) else {
+        a.note = "Can't find $file"
+        return
+    }
+    if a.open_file(path) { a.editor.go(line, col) }
+}
+
+/// The file `blood` means by a name. It names files from the workspace root, which can sit above
+/// the open folder, so drop leading folders until one matches.
+fn App.resolve(a: App, file: str) -> Option<str> needs { std.sys.Fs } {
+    if file.is_empty() { return .None }
+    if file.starts_with("${a.project.root}/") { return if std.sys.Fs.exists(file) ?? false { .Some(file.clone()) } else { .None } }
+    let rest: str = file.clone()
+    loop {
+        let path = std.path.join(a.project.root, rest)
+        if std.sys.Fs.exists(path) ?? false { return .Some(path) }
+        let cut = rest.find("/") ?? return .None
+        rest = rest[(cut + 1)..rest.len()].clone()
+    }
+}
+
+/// Work out which file each problem is in.
+pub fn App.find_problems(mut a: App) needs { std.sys.Fs } { for i in 0..a.project.problems.len() { a.project.problems[i].path = a.resolve(a.project.problems[i].file) ?? "" } }
+
+fn next_problem(mut a: App) needs { std.sys.Fs } {
+    if a.project.problems.is_empty() { return }
+    // Start after the caret when it's already on one, so repeated presses walk the list.
+    let next: u64 = 0
+    if a.editor.has_doc() {
+        let at = a.editor.docs[a.editor.active].buf.main().head.line
+        for i in 0..a.project.problems.len() {
+            if a.project.problems[i].is_in(a.editor.docs[a.editor.active].path) && a.project.problems[i].line == at { next = (i + 1) % a.project.problems.len() }
+        }
+    }
+    let p = a.project.problems[next].clone()
+    go_to(mut a, p.file, p.line, p.col)
+}
+
+/// A failed test opens where it failed. A passing one opens at its title.
+fn go_to_test(mut a: App, name: str) needs { std.sys.Fs } {
+    for i in 0..a.project.tests.len() {
+        if a.project.tests[i].name != name { continue }
+        if a.project.tests[i].why is .Some(p) && !p.file.is_empty() {
+            let at = p.clone()
+            go_to(mut a, at.file, at.line, at.col)
+            return
+        }
+    }
+    if a.editor.has_doc() && jump_to_test(mut a.editor.docs[a.editor.active], name) { return }
+    for rel in all_files(a.project.root) {
+        if !rel.ends_with(".blood") { continue }
+        let path = std.path.join(a.project.root, rel)
+        let text = std.sys.Fs.read_text(path) ?? continue
+        for d in outline.read(textbuf.split_lines(text)) {
+            if d.kind is .Test && name == "${d.space}.${d.name}" {
+                if a.open_file(path) { a.editor.go(d.line, 0) }
+                return
+            }
+        }
+    }
+}
+
+priv fn jump_to_test(mut d: editor.Doc, full: str) -> bool {
+    for i in 0..d.defs.len() {
+        if d.defs[i].kind is .Test && full == "${d.defs[i].space}.${d.defs[i].name}" {
+            let line = d.defs[i].line
+            editor.center(mut d, textbuf.Pos { line, col: 0 })
+            return true
+        }
+    }
+    false
+}

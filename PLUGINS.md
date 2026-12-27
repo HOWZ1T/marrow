@@ -165,7 +165,7 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
 - **A tone** is `muted`, `faint`, `accent`, `good`, `bad`, `warn`, `keyword`, `string`, `number`,
   `kind` or `call`.
 
-`plugin/wire.blood` is the full definition.
+`libs/marrow_plugin/wire.blood` is the full definition.
 
 ## Pages
 

@@ -38,7 +38,6 @@ These aren't agreed yet. Accept, drop or reorder them.
 - [ ] **Terminal panel.** A real terminal inside Marrow, for running programs and agents.
 - [ ] **Test coverage.** After a test run, how much of each file and folder the tests reach, with a way to jump to the
   code they don't. Tests themselves don't count.
-- [ ] **Split the app into modules.** Waiting for a decision on the proposal.
 - [ ] **Find references**, now that `blood show --callers` can answer it.
 - [ ] **Rename across files**, checked by the compiler.
 - [ ] **New, rename and delete files** in the file tree and the File menu.
@@ -49,6 +48,8 @@ These aren't agreed yet. Accept, drop or reorder them.
 
 ## Done
 
+- [x] **Modules.** The editor, panels, start screen, commands and project are separate packages with their own state, and only
+  the shell touches files and programs. `done/modules`
 - [x] **Shortcut profiles and autosave.** Change any shortcut, keep sets of them, and files that save themselves.
   `done/shortcuts-and-autosave`
 - [x] **Menu bar, Markdown modes and mouse scrolling.** Menus that plugins can add to, Edit, Split and Preview buttons, and

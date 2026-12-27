@@ -119,65 +119,6 @@ fn App.ask_create(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     asks.push(.Create { place, name, kind, git })
 }
 
-// ---- settings ----
-
-/// Change one setting and keep it: `theme=dark`, `font_size=15`, `panel.git=right` or
-/// `plugin.todos=off`.
-fn App.set_setting(mut a: App, text: str, mut asks: Vec<Ask>) needs { std.sys.Fs } {
-    let cut = text.find("=") ?? return
-    let name = text[0..cut].clone()
-    let value = text[(cut + 1)..text.len()].clone()
-    // Writing over a file with a mistake in it would lose what the user meant.
-    let (kept, mistake) = load_settings(a.config)
-    if !mistake.is_empty() {
-        a.complain("settings.json has a mistake in it. Fix that first, so nothing in it gets lost.")
-        return
-    }
-    // The file may have changed since it was read, and this only changes one thing in it.
-    a.settings = kept
-    if name == "theme" {
-        a.settings.theme = value.clone()
-        a.theme = move value
-        a.apply_theme()
-        asks.push(.Theme)
-    } else if name == "font_size" {
-        let size = words.number(value) ?? return
-        if size < 8 || size > 40 { return }
-        a.settings.font_size = size.to_f64()
-    } else if name == "autosave" {
-        a.settings.autosave = value == "on"
-    } else if name.starts_with("panel.") {
-        let slot = settings.Slot.named(value) ?? return
-        a.settings.layout.move_to(name[6..name.len()].clone(), slot)
-    } else if name.starts_with("plugin.") {
-        let who = name[7..name.len()].clone()
-        a.settings.off.retain { p => p != who }
-        if value == "off" { a.settings.off.push(who.clone()) }
-        for i in 0..a.plugins.len() {
-            if a.plugins[i].name != who { continue }
-            a.plugins[i].on = value != "off"
-            a.plugins[i].why = ""
-        }
-        asks.push(.Plugins { fresh: false })
-    } else { return }
-    a.save_settings()
-}
-
-fn App.save_settings(mut a: App) needs { std.sys.Fs } {
-    if a.config.is_empty() { return }
-    let raw = std.json.encode(a.settings)
-    let text = std.json.format_pretty(raw) ?? raw.clone()
-    text.push("\n")
-    let done = try {
-        std.sys.Fs.make_dir_all(a.config)?
-        std.sys.write_text(settings_path(a.config), text)?
-    }
-    if done.is_err() { a.complain("Can't save settings.json in ${words.short_path(a.user, a.config)}") }
-    a.reload_files()
-}
-
-// ---- input ----
-
 /// Commands that make sense while the start screen is up.
 fn works_at_home(run: str) -> bool {
     run.starts_with("project.") || run.starts_with("settings.") || run.starts_with("keys.") || run.starts_with("app.") || run == "view.theme" || run == "view.light" || run == "view.system"
