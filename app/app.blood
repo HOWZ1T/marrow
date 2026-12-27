@@ -508,6 +508,8 @@ fn App.put_panel(mut a: App, i: u64, act: marrow.plugin.Act) {
     if at is .None && !act.blocks.is_empty() && a.right_w < PAGE_W { a.right_w = PAGE_W }
     a.panels[k].buttons = act.buttons.clone()
     a.panels[k].field = act.field.clone()
+    // Another file's page starts at its top.
+    if !act.blocks.is_empty() && a.panels[k].badge != act.badge { a.panels[k].top = 0.0 }
     a.panels[k].badge = act.badge.clone()
     a.panels[k].tone = act.tone.clone()
     a.panels[k].empty = act.text.clone()
