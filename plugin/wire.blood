@@ -42,6 +42,10 @@ pub struct Button {
     @std.Json(omit_empty: true) pub arg: str = ""
     /// Shown on the first press. Only a second press goes ahead.
     @std.Json(omit_empty: true) pub confirm: str = ""
+    /// A symbol in place of the label, for `tools`. The label then says what it does. See `Row.icon`.
+    @std.Json(omit_empty: true) pub icon: str = ""
+    /// It's the choice in use, among several.
+    pub on: bool = false
 }
 
 /// One line of a panel.
@@ -57,7 +61,7 @@ pub struct Row {
     /// A dot before the text, in this tone.
     @std.Json(omit_empty: true) pub dot: str = ""
     /// A symbol before the text: `struct`, `enum`, `type`, `trait`, `impl`, `service`, `layer`, `const`,
-    /// `fn`, `test`, `check`, `cross`, `folder`, `plus`, `sliders` or `back`.
+    /// `fn`, `test`, `check`, `cross`, `folder`, `plus`, `sliders`, `back`, `pencil`, `split` or `eye`.
     @std.Json(omit_empty: true) pub icon: str = ""
     /// The color of the symbol or the mark, or of the text when there's neither. See `Act.tone`.
     @std.Json(omit_empty: true) pub tone: str = ""
@@ -142,12 +146,14 @@ pub struct Block {
 /// |---|---|---|
 /// | `panel` | adds or replaces a panel | `id`, `title`, `slot`, `rows`, `buttons`, `field`, `badge`, `tone`, `text` when it's empty |
 /// | `remove` | takes one of this plugin's panels away | `id` |
-/// | `command` | adds a command to the palette | `id`, `title`, `keys` |
+/// | `command` | adds a command to the palette | `id`, `title`, `keys`, `menu` |
 /// | `status` | sets an item in the status bar | `id`, `text`, `tone`, `run` |
 /// | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
 /// | `paths` | replaces this plugin's marks on file names | `marks` |
 /// | `open` | opens a file | `path`, `line`, `col` |
 /// | `show` | opens a read-only tab | `id`, `title`, `text`, `lang` |
+/// | `view` | shows a page in an open file's own tab, in place of its code. Without `blocks`, the code comes back | `path`, `blocks` |
+/// | `tools` | puts buttons at the right end of the tab bar while a file is in front | `path`, or the `id` of a `show`, and `buttons` |
 /// | `refresh` | the same, but only for a tab that's still open, and leaves the front tab alone | |
 /// | `edit` | changes an open file, as one undo step | `path`, `line`, `col`, `end_line`, `end_col`, `text` |
 /// | `clear` | empties a panel's field | `id` |
@@ -185,6 +191,8 @@ pub struct Act {
     pub end_col: u64 = 0
     @std.Json(omit_empty: true) pub marks: Vec<Mark> = []
     @std.Json(omit_empty: true) pub blocks: Vec<Block> = []
+    /// The menu a command goes in, such as `View`, or one of the plugin's own.
+    @std.Json(omit_empty: true) pub menu: str = ""
 }
 
 pub fn Act.encode(a: Act) -> str { std.json.encode(a) }

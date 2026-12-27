@@ -22,6 +22,8 @@ pub struct Doc {
     page: Vec<marrow.plugin.Block> = []
     /// The plugin that shows it.
     owner: Option<u64> = .None
+    /// Where the code was scrolled to before a page took its place.
+    back: f32 = 0.0
     /// The file as last read or written, to notice when something else changes it.
     disk: str = ""
     /// How many lines there were when marks were last placed.
@@ -87,15 +89,23 @@ pub enum Msg {
     DragTo { line: u64, cell: u64, ext: Extent }
     Release
     /// In lines and cells.
-    Wheel { dx: f32, dy: f32 }
+    /// Scroll the front tab by lines and cells, no further than `end` and `wide`.
+    Wheel { dx: f32, dy: f32, end: f32, wide: f32 }
     /// In rows.
-    ListWheel { panel: str, dy: f32 }
-    /// Scroll a page to a place, in points. An empty panel means the page in the front tab.
-    PageTo { panel: str, top: f32 }
+    /// Scroll to a place, in lines, rows or points. An empty panel means the front tab.
+    ScrollTo { panel: str, top: f32 }
+    GrabBar { panel: str, off: f32, top: f32 }
+    PanStart(Pan)
+    PanMove { x: f32, y: f32 }
+    PanUp
+    PanStop
+    PanTick
     Resize { split: Split, to: f32 }
     Tab(u64)
     CloseAt(u64)
     Pick(u64)
+    OpenMenu(Option<u64>)
+    PickMenu { menu: u64, item: u64 }
     Dismiss
     /// Run a command by name. `owner` is the plugin whose panel it came from.
     Act { run: str, arg: str, confirm: str, owner: Option<u64> }
@@ -103,6 +113,9 @@ pub enum Msg {
     /// The window came to the front.
     Focus
 }
+
+/// Buttons a plugin shows at the end of the tab bar, for one tab.
+pub struct Tools { owner: u64, path: str, buttons: Vec<marrow.plugin.Button> }
 
 /// Something a plugin shows in the status bar.
 pub struct StatusItem { owner: u64, id: str, text: str, tone: str, run: str }
@@ -146,6 +159,7 @@ pub struct App {
     status: Vec<StatusItem> = []
     marks: Vec<Tag> = []
     paths: Vec<Tag> = []
+    tools: Vec<Tools> = []
     /// Lines waiting to go to plugins, with who gets them.
     outbox: Vec<(u64, str)> = []
 
@@ -166,6 +180,7 @@ pub struct App {
     /// There's no Blood package here, so there's nothing for `blood` to check.
     plain: bool = false
 
+    menu: Option<MenuAt> = .None
     finder: Option<Finder> = .None
     search: Option<Search> = .None
     /// One line for the status bar, such as why a save failed.
@@ -174,6 +189,8 @@ pub struct App {
     clip: str = ""
     /// The mouse button went down in the code and is still held.
     selecting: bool = false
+    grab: Option<Grab> = .None
+    pan: Option<Pan> = .None
     /// What a second press would go ahead with: discarding a tab, overwriting a file, and so on.
     armed: str = ""
 }
@@ -247,6 +264,8 @@ pub enum Ask {
 }
 
 // ---- commands ----
+
+pub const VERSION: str = "0.2.0"
 
 struct Built { cmd: Cmd, id: str, label: str, keys: str }
 
@@ -344,6 +363,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             a.note = "Copied"
         }
         "app.browse" => asks.push(.Url(arg.clone()))
+        "app.about" => a.note = "Marrow $VERSION, an IDE for Blood written in Blood"
         "window.open" => asks.push(.Window(arg.clone()))
         "go.line" => if a.has_doc() {
             let line = less_one(number(arg) ?? 1)
@@ -460,7 +480,7 @@ pub fn App.take(mut a: App, i: u64, act: marrow.plugin.Act, mut asks: Vec<Ask>) 
             a.wire()
         }
         "command" => {
-            let c = Command { id: act.id.clone(), label: act.title.clone(), keys: act.keys.clone(), owner: .Some(i) }
+            let c = Command { id: act.id.clone(), label: act.title.clone(), keys: act.keys.clone(), menu: act.menu.clone(), owner: .Some(i) }
             let at: Option<u64> = .None
             for k in 0..a.plugin_commands.len() { if a.plugin_commands[k].id == act.id { at = .Some(k) } }
             if at is .Some(k) { a.plugin_commands[k] = move c } else { a.plugin_commands.push(move c) }
@@ -485,6 +505,12 @@ pub fn App.take(mut a: App, i: u64, act: marrow.plugin.Act, mut asks: Vec<Ask>) 
         "open" => go_to(mut a, slashes(act.path), less_one(act.line), less_one(act.col))
         "show" => show_text(mut a, i, act, true)
         "refresh" => show_text(mut a, i, act, false)
+        "view" => for k in 0..a.docs.len() { if !a.docs[k].read_only && a.docs[k].path == slashes(act.path) { a.docs[k].show_page(act.blocks, i) } }
+        "tools" => {
+            let path = if act.id.is_empty() { slashes(act.path) } else { "show:$i:${act.id}" }
+            a.tools.retain { t => !(t.owner == i && t.path == path) }
+            if !act.buttons.is_empty() { a.tools.push(Tools { owner: i, path: move path, buttons: act.buttons.clone() }) }
+        }
         "edit" => {
             for k in 0..a.docs.len() {
                 if a.docs[k].read_only || a.docs[k].path != slashes(act.path) { continue }
@@ -534,6 +560,19 @@ fn App.put_panel(mut a: App, i: u64, act: marrow.plugin.Act) {
 
 const PAGE_W: f32 = 460.0
 
+/// Show a page where the code was, or the code again when there's no page.
+fn Doc.show_page(mut d: Doc, blocks: Vec<marrow.plugin.Block>, owner: u64) {
+    if d.page.is_empty() && !blocks.is_empty() {
+        d.back = d.top
+        d.top = 0.0
+    } else if !d.page.is_empty() && blocks.is_empty() { d.top = d.back }
+    d.page = blocks.clone()
+    d.owner = if blocks.is_empty() { .None } else { .Some(owner) }
+}
+
+/// Whether typing does nothing here: it isn't a file, or a page has taken the code's place.
+fn Doc.locked(d: Doc) -> bool { d.read_only || !d.page.is_empty() }
+
 fn show_text(mut a: App, i: u64, act: marrow.plugin.Act, front: bool) {
     let path = "show:$i:${act.id}"
     let d = Doc.open(path, act.text)
@@ -571,6 +610,8 @@ pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
     a.panels.retain { p => p.owner != .Some(i) }
     a.plugin_commands.retain { c => c.owner != .Some(i) }
     a.status.retain { s => s.owner != i }
+    a.tools.retain { t => t.owner != i }
+    for k in 0..a.docs.len() { if !a.docs[k].read_only && a.docs[k].owner == .Some(i) { a.docs[k].show_page([], i) } }
     a.marks.retain { t => t.owner != .Some(i) }
     a.paths.retain { t => t.owner != .Some(i) }
     a.outbox.retain { m => m.0 != i }
@@ -1169,7 +1210,7 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
 
 fn edit(mut a: App, cmd: Cmd, mut asks: Vec<Ask>) {
     let i = a.active
-    let locked = a.docs[i].read_only
+    let locked = a.docs[i].locked()
     match cmd {
         .Copy => asks.push(.WriteClip(a.docs[i].buf.copy_text()))
         .SelectAll => a.docs[i].buf.select_all()
@@ -1223,7 +1264,7 @@ fn type_into(mut a: App, text: str, ext: Extent) {
         research(mut a, true)
         return
     }
-    if !a.has_doc() || a.docs[a.active].read_only { return }
+    if !a.has_doc() || a.docs[a.active].locked() { return }
     a.docs[a.active].buf.type_text(text)
     reveal(mut a.docs[a.active], ext)
 }
@@ -1232,7 +1273,7 @@ fn type_into(mut a: App, text: str, ext: Extent) {
 pub fn App.paste(mut a: App, text: str) {
     if (a.finder is .Some(_)) || (a.home is .Some(_)) || (a.search is .Some(_)) || (a.typing_at() is .Some(_)) {
         type_into(mut a, split_lines(text)[0], Extent {})
-    } else if a.has_doc() && !a.docs[a.active].read_only {
+    } else if a.has_doc() && !a.docs[a.active].locked() {
         a.docs[a.active].buf.insert(text, false)
         a.docs[a.active].refresh()
         a.armed = ""
@@ -1304,8 +1345,16 @@ fn field_key(mut a: App, i: u64, key: ui.KeyIn, mut asks: Vec<Ask>, ext: Extent)
 }
 
 fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if a.menu is .Some(_) {
+        menu_key(mut a, key, mut asks, ext)
+        return
+    }
     if a.finder is .Some(_) {
         finder_key(mut a, key, mut asks, ext)
+        return
+    }
+    if a.menu_letter(key, mods) is .Some(i) {
+        a.menu = .Some(MenuAt { menu: i })
         return
     }
     if a.home is .Some(_) {
@@ -1362,6 +1411,11 @@ fn page_key(mut d: Doc, key: ui.KeyIn, mods: ui.Mods, ext: Extent) {
     d.top = clamp_f(to, 0.0, ext.end)
 }
 
+fn scroll_to(mut a: App, panel: str, top: f32) {
+    if panel.is_empty() && a.has_doc() { a.docs[a.active].top = top }
+    for i in 0..a.panels.len() { if a.panels[i].id == panel { a.panels[i].top = top } }
+}
+
 fn App.place_at(a: App, line: u64, cell: u64) -> Pos {
     let d: view Doc = a.docs[a.active]
     let row = if line < d.buf.lines.len() { line } else { d.buf.lines.len() - 1 }
@@ -1372,6 +1426,7 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
     let follow: Option<u64> = .None
     match move msg {
         .Key { key, mods, ext } => {
+            if std.mem.take(mut a.pan) is .Some(_) && key is .Escape { return }
             press_key(mut a, key, mods, ext, mut asks)
             follow = .Some(ext.defs)
         }
@@ -1395,21 +1450,36 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             a.docs[i].buf.drag_to(p)
             reveal(mut a.docs[i], ext)
         }
-        .Release => a.selecting = false
-        .Wheel { dx, dy } => if a.has_doc() {
+        .OpenMenu(at) => a.menu = if at is .Some(i) { .Some(MenuAt { menu: i }) } else { .None }
+        .PickMenu { menu, item } => pick_menu(mut a, menu, item, mut asks, Extent {})
+        .Release => {
+            a.selecting = false
+            a.grab = .None
+        }
+        .Wheel { dx, dy, end, wide } => if a.has_doc() {
             let i = a.active
-            a.docs[i].top = clamp_f(a.docs[i].top + dy, 0.0, less_one(a.docs[i].buf.lines.len()).to_f32())
-            a.docs[i].left = clamp_f(a.docs[i].left + dx, 0.0, 400.0)
+            a.docs[i].top = clamp_f(a.docs[i].top + dy, 0.0, end)
+            a.docs[i].left = clamp_f(a.docs[i].left + dx, 0.0, wide)
         }
-        .PageTo { panel, top } => {
-            if panel.is_empty() && a.on_page() { a.docs[a.active].top = top }
-            for i in 0..a.panels.len() { if a.panels[i].id == panel { a.panels[i].top = top } }
+        .ScrollTo { panel, top } => scroll_to(mut a, panel, top)
+        .GrabBar { panel, off, top } => {
+            scroll_to(mut a, panel, top)
+            a.grab = .Some(Grab { panel: move panel, off })
         }
-        .ListWheel { panel, dy } => {
-            for i in 0..a.panels.len() {
-                if a.panels[i].id == panel { a.panels[i].top = clamp_f(a.panels[i].top + dy, 0.0, less_one(a.panels[i].shown.len()).to_f32()) }
-            }
+        .PanStart(q) => a.pan = .Some(move q)
+        .PanMove { x, y } => if std.mem.take(mut a.pan) is .Some(q) {
+            q.x = x
+            q.y = y
+            if pan_speed(x - q.x0) != 0.0 || pan_speed(y - q.y0) != 0.0 { q.went = true }
+            a.pan = .Some(move q)
         }
+        // A press and a drag ends with the button. A plain click goes on until the next press.
+        .PanUp => if std.mem.take(mut a.pan) is .Some(q) && !(q.held && q.went) {
+            q.held = false
+            a.pan = .Some(move q)
+        }
+        .PanStop => a.pan = .None
+        .PanTick => a.pan_on()
         .Resize { split, to } => match split {
             .Side => a.side_w = clamp_f(to, 160.0, 560.0)
             .Right => a.right_w = clamp_f(to, 160.0, 640.0)

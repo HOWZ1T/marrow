@@ -4,48 +4,68 @@ priv fn on(what: str, path: str, text: str) -> marrow.plugin.Event { marrow.plug
 
 priv fn press(run: str, path: str) -> marrow.plugin.Event { marrow.plugin.Event { on: "run", run: run.clone(), path: path.clone() } }
 
-test "the preview follows typing and the file in front" {
+/// What was asked for, in short, with the button that's on.
+priv fn said(list: Vec<marrow.plugin.Act>) -> str {
+    let out: str = ""
+    for a in list {
+        out.push(a.verb)
+        for b in a.buttons { if b.on { out.push(":${b.icon}") } }
+        if a.verb == "view" && a.blocks.is_empty() { out.push(":code") }
+        out.push(" ")
+    }
+    out
+}
+
+test "three ways to show a file, one at a time" {
     provide { std.sys.MemFs } {
         let s = State {}
-        assert s.hear(on("start", "", "")).len() == 3
+        let _ = s.hear(on("start", "", ""))
         let _ = s.hear(on("changed", "/p/a.md", "# One"))
-        let shown = s.hear(press("markdown.preview", "/p/a.md"))
-        assert shown[0].verb == "panel"
-        assert shown[0].badge == "a.md"
-        assert shown[0].blocks[0].kind == "heading"
-        let next = s.hear(on("changed", "/p/a.md", "Two"))
-        assert next.len() == 1
-        assert next[0].blocks[0].kind == "text"
+        assert said(s.hear(on("active", "/p/a.md", ""))) == "tools:pencil view:code "
+        let split = s.hear(press("markdown.split", "/p/a.md"))
+        assert said(split) == "tools view:code panel:split run "
+        assert split[2].badge == "a.md" && split[2].blocks[0].kind == "heading"
+        let full = s.hear(press("markdown.preview", "/p/a.md"))
+        assert said(full) == "tools:eye view remove "
+        assert full[1].blocks[0].kind == "heading"
+        assert said(s.hear(on("changed", "/p/a.md", "Two"))) == "view "
+        assert said(s.hear(press("markdown.edit", "/p/a.md"))) == "tools:pencil view:code "
+        assert s.hear(on("changed", "/p/a.md", "Three")).is_empty()
+    }
+}
+
+test "the preview beside the code follows typing and the file in front" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        let _ = s.hear(on("active", "/p/a.md", ""))
+        let _ = s.hear(press("markdown.toggle", "/p/a.md"))
+        assert said(s.hear(on("changed", "/p/a.md", "Two"))) == "panel:split "
         // Other files leave it alone.
         assert s.hear(on("active", "/p/b.blood", "")).is_empty()
         assert s.hear(on("changed", "/p/c.md", "Three")).is_empty()
-        assert s.hear(on("active", "/p/c.md", ""))[0].badge == "c.md"
+        let next = s.hear(on("active", "/p/c.md", ""))
+        assert said(next) == "tools view:code panel:split " && next[2].badge == "c.md"
+        assert said(s.hear(press("markdown.toggle", "/p/c.md"))) == "tools:pencil view:code remove "
     }
 }
 
-test "the same command puts it away" {
+test "opening in a tab closes the preview beside the code and keeps up afterwards" {
     provide { std.sys.MemFs } {
         let s = State {}
-        let _ = s.hear(on("changed", "/p/a.md", "x"))
-        let _ = s.hear(press("markdown.preview", "/p/a.md"))
-        assert s.hear(press("markdown.preview", "/p/a.md"))[0].verb == "remove"
-        assert s.hear(on("changed", "/p/a.md", "y")).is_empty()
-    }
-}
-
-test "a preview in a tab keeps up without coming to the front" {
-    provide { std.sys.MemFs } {
-        let s = State {}
-        let _ = s.hear(on("changed", "/p/a.md", "x"))
-        assert s.hear(press("markdown.tab", "/p/a.md"))[0].verb == "show"
-        let next = s.hear(on("changed", "/p/a.md", "y"))
-        assert next.len() == 1 && next[0].verb == "refresh" && next[0].id == "/p/a.md"
+        let _ = s.hear(on("active", "/p/a.md", ""))
+        let _ = s.hear(press("markdown.split", "/p/a.md"))
+        assert said(s.hear(press("markdown.tab", "/p/a.md"))) == "tools:pencil view:code remove show tools:eye "
+        assert said(s.hear(on("changed", "/p/a.md", "y"))) == "refresh "
+        // A button on that tab leads back to the file.
+        let back = marrow.plugin.Event { on: "run", run: "markdown.split", arg: "/p/a.md" }
+        let got = s.hear(back)
+        assert got[got.len() - 1].run == "go.file" && got[got.len() - 1].arg == "/p/a.md"
     }
 }
 
 test "with no Markdown file it says so" {
     provide { std.sys.MemFs } {
         let s = State {}
-        assert s.hear(press("markdown.preview", "/p/a.blood"))[0].verb == "note"
+        assert said(s.hear(press("markdown.split", "/p/a.blood"))) == "note "
     }
 }

@@ -30,8 +30,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Checks on save.** `blood check` runs in the background, then `blood test`. Errors show beside the
   line, and each test gets a green or orange mark.
 - **Git**: changes, diffs, staging, commits, pull and push, with bars beside changed lines.
-- **Markdown.** `Ctrl+Shift+V` shows the open Markdown file as a page beside the code, and it follows as
-  you type. Links, tables, task lists and highlighted code work. Pictures show as links for now.
+- **Markdown.** Three buttons at the top right of a Markdown file switch between editing, editing beside a
+  preview that follows as you type, and the preview alone. `Ctrl+Shift+V` shows and hides the preview. Links, tables, task lists and highlighted code work. Pictures show as links for now.
 - **Proposals.** Say what should change in the **Review** panel, and Marrow makes a copy of the project for an agent
   to work in. Your files don't change. Start any agent in the copy: **Copy path** gives you the folder. **Open** shows the copy
   in another window, without running its tests or Git, since the agent may have changed those. How review will
@@ -46,6 +46,9 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 | Ctrl+P, Ctrl+Shift+P, Ctrl+Shift+O | Go to a file, a command, a definition in this file |
 | Ctrl+S, F5 | Save and check, check now |
 | F8 | Go to the next problem |
+| Alt+F, Alt+E and so on | Open a menu |
+| Shift and the wheel | Scroll sideways |
+| Middle button | Scroll the way the pointer moves: hold and move, or click, move and click again |
 | Ctrl+Shift+V | Show or hide the Markdown preview |
 | Ctrl+Shift+K, Ctrl+Shift+D | Commit, show changes to this file |
 | Ctrl+D, Ctrl+Alt+Up or Down, Alt+click | Add a cursor |

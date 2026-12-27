@@ -37,6 +37,7 @@ These aren't agreed yet. Accept, drop or reorder them.
 
 - [ ] **Find references**, now that `blood show --callers` can answer it.
 - [ ] **Rename across files**, checked by the compiler.
+- [ ] **New, rename and delete files** in the file tree and the File menu.
 - [ ] **Terminal panel.**
 - [ ] **Completion.**
 - [ ] **Vim mode.**
@@ -45,6 +46,8 @@ These aren't agreed yet. Accept, drop or reorder them.
 
 ## Done
 
+- [x] **Menu bar, Markdown modes and mouse scrolling.** Menus that plugins can add to, Edit, Split and Preview buttons, and
+  scroll bars you can drag. `done/menus-and-scrolling`
 - [x] **Proposals.** An agent's work lives in a separate copy of the project, so your files don't change until you accept. `done/proposals`
 - [x] **Markdown preview.** An add-on that renders Markdown beside the code, and updates as you type. `done/markdown-preview`
 - [x] **Brand.** The Marrow name, logo, icon and themes. `done/brand`

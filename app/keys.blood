@@ -7,6 +7,8 @@ pub struct Command {
     label: str
     /// Keys as the palette shows them, separated by spaces. The first one is the one it teaches.
     keys: str = ""
+    /// The menu a plugin put it in.
+    menu: str = ""
     owner: Option<u64> = .None
 }
 

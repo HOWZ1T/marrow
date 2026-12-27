@@ -1,0 +1,247 @@
+/// The menu bar: common commands by subject. Every item is a command that already has a name, so a menu is only a
+/// list. A plugin puts a command in one by naming the menu.
+namespace marrow
+
+const MENU_H: f32 = 30.0
+const MENU_ROW: f32 = 27.0
+const MENU_GAP: f32 = 11.0
+const MENU_FONT: f32 = 13.0
+
+pub struct MenuItem {
+    run: str
+    arg: str = ""
+    label: str
+    keys: str = ""
+    owner: Option<u64> = .None
+    /// It makes no sense right now, such as Undo with no file open.
+    off: bool = false
+    /// A line above it.
+    gap: bool = false
+}
+
+pub struct Menu { title: str, items: Vec<MenuItem> }
+
+/// The menu that's open, and the item the keyboard is on.
+pub struct MenuAt { pub menu: u64, pub item: Option<u64> = .None }
+
+/// The IDE's own menus: a command and what to call it there. `-` draws a line, and `panels` lists them.
+fn own_menus() -> Vec<(str, Vec<(str, str)>)> {
+    [
+        ("File", [("project.new", "New project"), ("project.browse", "Open a folder"), ("project.recent", "Open recent"), ("-", ""), ("file.save", "Save"), ("file.reload", "Reload from disk"), ("file.close", "Close tab"), ("-", ""), ("settings.show", "Settings"), ("settings.open", "Edit settings.json"), ("-", ""), ("app.quit", "Quit")])
+        ("Edit", [("edit.undo", "Undo"), ("edit.redo", "Redo"), ("-", ""), ("edit.cut", "Cut"), ("edit.copy", "Copy"), ("edit.paste", "Paste"), ("-", ""), ("find.text", "Find"), ("find.next", "Find next"), ("find.previous", "Find previous"), ("-", ""), ("edit.select-all", "Select all"), ("edit.select-line", "Select line"), ("edit.next-match", "Add next match"), ("edit.cursor-above", "Add cursor above"), ("edit.cursor-below", "Add cursor below"), ("-", ""), ("edit.comment", "Comment lines"), ("edit.line-up", "Move line up"), ("edit.line-down", "Move line down")])
+        ("View", [("view.side", "Sidebar"), ("view.bottom", "Bottom panel"), ("-", ""), ("panels", ""), ("-", ""), ("view.theme", "Choose a theme"), ("view.light", "Switch light or dark"), ("view.system", "Follow the system"), ("-", ""), ("view.next-tab", "Next tab"), ("view.previous-tab", "Previous tab")])
+        ("Go", [("find.file", "Go to file"), ("find.definition", "Go to definition"), ("go.problem", "Next problem"), ("-", ""), ("find.command", "Run any command")])
+        ("Run", [("check.run", "Checks and tests"), ("-", ""), ("plugins.reload", "Reload settings and plugins")])
+        ("Help", [("app.browse https://github.com/anomalyco/blood", "Blood on GitHub"), ("app.about", "About Marrow")])
+    ]
+}
+
+/// Whether a command can do anything now.
+fn App.can(a: App, run: str) -> bool {
+    if run.starts_with("project.") || run.starts_with("settings.") || run.starts_with("app.") || run.starts_with("view.theme") || run == "view.light" || run == "view.system" { return true }
+    if a.root.is_empty() || (a.home is .Some(_)) { return false }
+    if run == "file.save" || run.starts_with("edit.") || run.starts_with("find.text") || run == "find.next" || run == "find.previous" || run == "find.definition" { return a.has_doc() && !a.on_page() }
+    if run == "file.close" || run == "view.next-tab" || run == "view.previous-tab" { return a.has_doc() }
+    if run == "go.problem" { return !a.problems.is_empty() }
+    true
+}
+
+pub fn App.menus(a: App) -> Vec<Menu> {
+    let out: Vec<Menu> = []
+    for m in own_menus() {
+        let items: Vec<MenuItem> = []
+        let gap = false
+        for i in m.1 {
+            if i.0 == "-" {
+                gap = true
+                continue
+            }
+            if i.0 == "panels" {
+                for p in a.panels {
+                    items.push(MenuItem { run: "show.${p.id}", label: p.title.clone(), keys: a.keys_of("show.${p.id}"), off: !a.can("show"), gap })
+                    gap = false
+                }
+                continue
+            }
+            let cut = i.0.find(" ") ?? i.0.len()
+            let run = i.0[0..cut].clone()
+            items.push(MenuItem { arg: if cut < i.0.len() { i.0[(cut + 1)..i.0.len()].clone() } else { "" }, label: i.1.clone(), keys: a.keys_of(run), off: !a.can(run), gap, run: move run })
+            gap = false
+        }
+        out.push(Menu { title: m.0.clone(), items: move items })
+    }
+    // What plugins add goes at the end of a menu, and their own menus come before Help.
+    for c in a.plugin_commands {
+        if c.menu.is_empty() { continue }
+        let at: Option<u64> = .None
+        for i in 0..out.len() { if out[i].title == c.menu { at = .Some(i) } }
+        let k = at ?? {
+            let last = out.len() - 1
+            let _ = try out.insert(last, Menu { title: c.menu.clone(), items: [] })
+            last
+        }
+        let label = if c.label.starts_with("${c.menu}: ") { c.label[(c.menu.len() + 2)..c.label.len()].clone() } else { c.label.clone() }
+        // The first from a plugin starts a group.
+        let n = out[k].items.len()
+        let gap = n > 0 && out[k].items[n - 1].owner is .None
+        out[k].items.push(MenuItem { run: c.id.clone(), label: move label, keys: a.keys_of(c.id), owner: c.owner, off: !a.can(c.id), gap })
+    }
+    out
+}
+
+fn App.keys_of(a: App, run: str) -> str {
+    for c in a.commands { if c.id == run { return key_for(c, a.settings.keys) } }
+    ""
+}
+
+/// Alt and a menu's first letter opens it.
+fn App.menu_letter(a: App, key: ui.KeyIn, mods: ui.Mods) -> Option<u64> {
+    if !mods.opt || mods.cmd || mods.ctrl || mods.shift { return .None }
+    let .Char { ch } = key else { return .None }
+    if ch >= 128 { return .None }
+    let list = a.menus()
+    for i in 0..list.len() { if std.text.lower(list[i].title).byte(0).to_u32() == ch { return .Some(i) } }
+    .None
+}
+
+/// Keys while a menu is open.
+fn menu_key(mut a: App, key: ui.KeyIn, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
+    let .Some(m) = std.mem.take(mut a.menu) else { return }
+    let list = a.menus()
+    let n = list[m.menu].items.len()
+    match key {
+        .Escape => return
+        .Left => {
+            m.menu = (m.menu + list.len() - 1) % list.len()
+            m.item = .None
+        }
+        .Right => {
+            m.menu = (m.menu + 1) % list.len()
+            m.item = .None
+        }
+        .Down | .Up => {
+            // Skip what can't be used. A menu where nothing can keeps no item.
+            let at = m.item ?? (if key is .Down { n - 1 } else { 0 })
+            for _ in 0..n {
+                at = if key is .Down { (at + 1) % n } else { (at + n - 1) % n }
+                if !list[m.menu].items[at].off {
+                    m.item = .Some(at)
+                    break
+                }
+            }
+        }
+        .Enter | .Space => if m.item is .Some(i) {
+            pick_menu(mut a, m.menu, i, mut asks, ext)
+            return
+        }
+        _ => {}
+    }
+    a.menu = .Some(move m)
+}
+
+fn pick_menu(mut a: App, menu: u64, item: u64, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
+    a.menu = .None
+    let list = a.menus()
+    if menu >= list.len() || item >= list[menu].items.len() { return }
+    let i: view MenuItem = list[menu].items[item]
+    if i.off { return }
+    a.note = ""
+    a.act(i.run, i.arg, i.owner, mut asks, ext)
+}
+
+// ---- drawing ----
+
+/// Where each title starts, and how wide it is.
+fn title_places(list: Vec<Menu>, mut v: ui.View<Msg>) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    let x: f32 = 6.0
+    for m in list {
+        let w = std.f32.ceil(v.measure_text(m.title, face(MENU_FONT))) + 20.0
+        out.push((x, w))
+        x += w
+    }
+    out
+}
+
+fn title_at(places: Vec<(f32, f32)>, x: f32) -> Option<u64> {
+    for i in 0..places.len() { if x >= places[i].0 && x < places[i].0 + places[i].1 { return .Some(i) } }
+    .None
+}
+
+fn draw_menubar(a: App, p: Palette, width: f32, mut v: ui.View<Msg>) {
+    let list = a.menus()
+    let places = title_places(list, mut v)
+    let base = v.style(ui.Style { bg: .Some(p.side_bg), hover_bg: .Some(p.side_bg), pressed_bg: .Some(p.side_bg), clip_children: true })
+    let open: Option<u64> = if a.menu is .Some(m) { .Some(m.menu) } else { .None }
+    let font = ui.Font { line_height: 22.0, trim_line_height: false, ..face(MENU_FONT) }
+    v.stack("menubar", ui.Box { style: base, ..ui.Box.fixed(width, MENU_H) }) { mut v =>
+        for i in 0..list.len() {
+            if open == .Some(i) { round(mut v, places[i].0, 4.0, places[i].1, 22.0, p.line, 5.0) }
+            put(mut v, list[i].title, places[i].0 + 10.0, 4.0, places[i].1, 22.0, if open == .Some(i) { p.text } else { p.muted }, font)
+        }
+        fill(mut v, 0.0, MENU_H - 1.0, width, 1.0, p.line)
+    }
+    v.on_input({ move e => if e.kind is .Down { button: .Left, .. } && title_at(places, e.x) is .Some(i) { .Send(Msg.OpenMenu(.Some(i))) } else { .Pass } })
+}
+
+fn menu_width(m: Menu, mut v: ui.View<Msg>) -> f32 {
+    let label: f32 = 0.0
+    let keys: f32 = 0.0
+    for i in m.items {
+        label = std.num.max(label, v.measure_text(i.label, face(MENU_FONT)))
+        keys = std.num.max(keys, v.measure_text(first_key(i.keys), mono(11.5)))
+    }
+    std.f32.ceil(label + keys) + (if keys > 0.0 { 66.0 } else { 40.0 })
+}
+
+/// A command can have several keys. A menu has room for the first.
+fn first_key(keys: str) -> str { keys.split(" ")[0].clone() }
+
+/// The open menu, over everything, with a sheet below it that catches presses elsewhere.
+fn draw_menu(a: App, at: MenuAt, p: Palette, width: f32, mut v: ui.View<Msg>) {
+    let list = a.menus()
+    if at.menu >= list.len() { return }
+    let places = title_places(list, mut v)
+    let m: view Menu = list[at.menu]
+    let w = menu_width(m, mut v)
+    let x = clamp_f(places[at.menu].0, 0.0, std.num.max(width - w - 6.0, 0.0))
+    let tall: f32 = 10.0
+    for i in m.items { tall += MENU_ROW + (if i.gap { MENU_GAP } else { 0.0 }) }
+    let veil = v.style(ui.Style { overlay: true })
+    let box = v.style(ui.Style { overlay: true, bg: .Some(p.raised), border: .Some(p.line), border_w: 1.0, radius: 8.0, shadow_blur: 22.0, shadow_dy: 8.0, shadow_alpha: 0.26, clip_children: true })
+    let on = v.style(ui.Style { bg: .Some(p.select), radius: 5.0, clip_children: true })
+    let live = v.style(ui.Style { hover_bg: .Some(p.select), radius: 5.0, clip_children: true })
+    let dead = v.style(ui.Style { clip_children: true })
+    let name = ink(mut v, p.text, face(MENU_FONT))
+    let off = ink(mut v, p.faint, face(MENU_FONT))
+    let keys = ink(mut v, p.muted, mono(11.5))
+    v.col("menu-veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: x, top: MENU_H - 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("menu", ui.Box { style: box, pad: ui.Insets.all(5.0), ..ui.Box.fixed(w, tall) }) { mut v =>
+            for i in 0..m.items.len() {
+                let it: view MenuItem = m.items[i]
+                if it.gap {
+                    v.stack("gap$i", ui.Box.fixed(w - 10.0, MENU_GAP)) { mut v => fill(mut v, 6.0, 5.0, w - 22.0, 1.0, p.line) }
+                }
+                v.row_ix(i, ui.Box { h: .Fixed { pt: MENU_ROW }, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: if it.off { dead } else if at.item == .Some(i) { on } else { live } }) { mut v =>
+                    if !it.off { v.on_click(.PickMenu { menu: at.menu, item: i }) }
+                    v.text("n", it.label, if it.off { off } else { name })
+                    v.space()
+                    if !it.keys.is_empty() { v.text("k", first_key(it.keys), keys) }
+                }
+            }
+        }
+        v.on_input({ move e => if e.kind is .Down { .. } { .Take } else { .Pass } })
+    }
+    let menu = at.menu
+    v.on_input({ move e =>
+        let over: Option<u64> = if e.y < MENU_H { title_at(places, e.x) } else { .None }
+        match e.kind {
+            .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods, ext: Extent {} })
+            // With a menu open, the others open as the pointer passes over them.
+            .Move => if over is .Some(i) && i != menu { .Send(Msg.OpenMenu(.Some(i))) } else { .Pass }
+            .Down { .. } => .Send(Msg.OpenMenu(if over is .Some(i) && i != menu { .Some(i) } else { .None }))
+            .Wheel { .. } => .Take
+            _ => .Pass
+        }
+    })
+}

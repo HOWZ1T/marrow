@@ -47,7 +47,7 @@ fn commands() -> Vec<marrow.plugin.Act> {
     let list: [(str, str, str); 1] = [
         ("review.start", "Review: New proposal", "")
     ]
-    for c in list { out.push(marrow.plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone() }) }
+    for c in list { out.push(marrow.plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Review" }) }
     out
 }
 

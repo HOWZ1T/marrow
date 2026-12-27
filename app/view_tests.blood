@@ -2,11 +2,11 @@
 namespace marrow
 
 /// `ui` hands messages to callbacks that can't reach files, so they queue in `sent` first.
-priv struct Held { app: App, sent: Vec<Msg> = [] }
+struct Held { app: App, sent: Vec<Msg> = [] }
 
-priv struct Rig { held: Held, scene: ui.Scene<Msg>, shell: ui.FakeShell }
+struct Rig { held: Held, scene: ui.Scene<Msg>, shell: ui.FakeShell }
 
-priv fn Rig.open(text: str) -> Rig needs { std.sys.Fs } {
+fn Rig.open(text: str) -> Rig needs { std.sys.Fs } {
     try {
         std.sys.Fs.make_dir_all("/p/src")?
         std.sys.write_text("/p/main.blood", text)?
@@ -181,7 +181,7 @@ test "the start screen hears the keyboard, and Remove doesn't open the project" 
         r.held.app.act("project.recent", "", .None, mut asks, Extent {})
         r.scene.invalidate()
         r.frame()
-        let home = ui.key("root").child("home")
+        let home = ui.key("root").child("under").child("home")
         r.click(home, 600.0, 500.0)
         r.send(.Commit { text: "p" })
         if r.held.app.home is .Some(h) { assert h.query == "p" } else { assert false }

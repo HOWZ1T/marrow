@@ -124,12 +124,14 @@ for line in sys.stdin:
 | `do` | Does | Fields |
 |---|---|---|
 | `panel` | adds or replaces a panel | `id`, `title`, `slot`, `rows`, `buttons`, `field`, `badge`, `tone`, and `text` to show when it's empty |
-| `command` | adds a command | `id`, `title`, `keys` |
+| `command` | adds a command | `id`, `title`, `keys`, `menu` |
 | `status` | sets an item in the status bar, or removes it when `text` is empty | `id`, `text`, `tone`, `run` |
 | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
 | `paths` | replaces this plugin's colors on file names | `marks` |
 | `open` | opens a file | `path`, `line`, `col` |
 | `show` | opens a read-only tab | `id`, `title`, `text`, `lang` |
+| `view` | shows a page in an open file's own tab, in place of its code. Without `blocks`, the code comes back | `path`, `blocks` |
+| `tools` | puts buttons at the right end of the tab bar while a file is in front | `path`, or the `id` of a `show`, and `buttons` |
 | `refresh` | the same as `show`, but only for a tab that's still open, and leaves the front tab alone | |
 | `remove` | takes one of this plugin's panels away | `id` |
 | `edit` | changes an open file, as one undo step | `path`, `line`, `col`, `end_line`, `end_col`, `text` |
@@ -147,9 +149,12 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
   `indent`, `open` for an arrow, `run` and `arg` for a click, and `buttons`. With `heading: true` and an `id` it
   starts a group that folds.
 - **An icon** is a small symbol before the text: `struct`, `enum`, `type`, `trait`, `impl`, `service`,
-  `layer`, `const`, `fn`, `test`, `check`, `cross`, `folder`, `plus`, `sliders` or `back`.
+  `layer`, `const`, `fn`, `test`, `check`, `cross`, `folder`, `plus`, `sliders`, `back`, `pencil`, `split` or `eye`.
 - **A button** has `label`, `run`, `arg`, and `confirm`: a warning to show first, so that only a second
   press goes ahead.
+- **`menu`** puts a command in the menu bar: `File`, `Edit`, `View`, `Go`, `Run`, `Help`, or a menu of your own. In a
+  menu of your own, `Git: Commit` shows as `Commit`.
+- **A button** can have an `icon` in place of its label, and `on` when it's the choice in use.
 - **A field** has `hint` and `run`. Enter sends what's typed as `arg`.
 - **A mark** has `line`, `end`, `tone` and `text`. With `text` it's a note after the code. Without, it's
   a bar beside the line number.

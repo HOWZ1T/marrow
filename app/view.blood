@@ -20,8 +20,9 @@ pub fn code_id() -> ui.Id { ui.key("root").child("body").child("main").child("co
 /// The node that should hold the keyboard. `ui` takes focus away from whatever an overlay covers,
 /// so an open finder has to listen for itself.
 pub fn focus_id(a: App) -> ui.Id {
+    if a.menu is .Some(_) { return ui.key("root").child("menu-veil") }
     if a.finder is .Some(_) { return ui.key("root").child("veil") }
-    if a.home is .Some(_) { ui.key("root").child("home") } else { code_id() }
+    if a.home is .Some(_) { ui.key("root").child("under").child("home") } else { code_id() }
 }
 
 fn face(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_REGULAR) }
@@ -61,7 +62,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let p = a.palette()
     let w = v.width()
     let h = v.height()
-    let body_h = h - STATUS_H
+    let body_h = h - STATUS_H - MENU_H
     let left = a.in_slot(.Left)
     let low = a.in_slot(.LeftBottom)
     let right = a.in_slot(.Right)
@@ -79,11 +80,13 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(p.side_bg), color: .Some(p.text), font: face(13.0) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         if a.home is .Some(home) {
-            draw_home(a, home, p, w, h, mut v)
+            v.col("under", ui.Box { pad: ui.Insets { left: 0.0, top: MENU_H, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(w, h) }) { mut v => draw_home(a, home, p, w, h - MENU_H, mut v) }
+            draw_menubar(a, p, w, mut v)
             if a.finder is .Some(f) { draw_finder(a, f, p, w, mut v) }
+            if a.menu is .Some(m) { draw_menu(a, m, p, w, mut v) }
             return
         }
-        v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h } }) { mut v =>
+        v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h + MENU_H }, pad: ui.Insets { left: 0.0, top: MENU_H, right: 0.0, bottom: 0.0 } }) { mut v =>
             if has_side {
                 v.col("side", ui.Box.fixed(side_w, body_h)) { mut v =>
                     if !left.is_empty() { draw_slot(a, p, "left", left, side_w, left_h, mut v) }
@@ -106,7 +109,9 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             }
         }
         v.col("foot", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => draw_status(a, p, w, mut v) }
+        draw_menubar(a, p, w, mut v)
         if a.finder is .Some(f) { draw_finder(a, f, p, w, mut v) }
+        if a.menu is .Some(m) { draw_menu(a, m, p, w, mut v) }
     }
 }
 
@@ -179,7 +184,7 @@ fn draw_slot(a: App, p: Palette, key: str, panels: Vec<u64>, width: f32, height:
             draw_field(p, a.panels[k], f, a.typing == a.panels[k].id, width, mut v)
             list_h -= FIELD_H
         }
-        if a.panels[k].page.is_empty() { draw_rows(a, p, k, width, list_h, mut v) } else { draw_page_panel(a.panels[k], p, width, list_h, mut v) }
+        if a.panels[k].page.is_empty() { draw_rows(a, p, k, width, list_h, mut v) } else { draw_page_panel(a, a.panels[k], p, width, list_h, mut v) }
     }
 }
 
@@ -200,6 +205,14 @@ fn slot_tab(p: Palette, panel: Panel, on: bool, mut v: ui.View<Msg>) {
 }
 
 fn draw_button(p: Palette, b: marrow.plugin.Button, owner: Option<u64>, i: u64, mut v: ui.View<Msg>) {
+    if !b.icon.is_empty() {
+        let back = v.style(if b.on { ui.Style { bg: .Some(p.line), radius: 5.0 } } else { ui.Style { hover_bg: .Some(p.hover), radius: 5.0 } })
+        v.row_ix(i, ui.Box { align: .Center, justify: .Center, style: back, ..ui.Box.fixed(TOOL_W - 2.0, 24.0) }) { mut v =>
+            v.on_click(.Act { run: b.run.clone(), arg: b.arg.clone(), confirm: b.confirm.clone(), owner })
+            draw_icon(mut v, "i", b.icon, if b.on { p.text } else { p.muted })
+        }
+        return
+    }
     let style = v.style(ui.Style { hover_bg: .Some(p.line), radius: 4.0 })
     let label = ink(mut v, p.muted, face(12.0))
     v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style }) { mut v =>
@@ -226,8 +239,13 @@ fn draw_field(p: Palette, panel: Panel, f: marrow.plugin.Field, on: bool, width:
 fn draw_rows(a: App, p: Palette, k: u64, width: f32, height: f32, mut v: ui.View<Msg>) {
     let clip = v.style(ui.Style { clip_children: true })
     let id = a.panels[k].id.clone()
-    v.col(id, ui.Box { style: clip, pad: ui.Insets.xy(6.0, 0.0), ..ui.Box.fixed(width, height) }) { mut v =>
-        let count = a.panels[k].shown.len()
+    let count = a.panels[k].shown.len()
+    let end = std.num.max(count.to_f32() * ROW_H - height + 4.0, 0.0)
+    let bar = Bar.of(width, height, end)
+    let top = clamp_f(a.panels[k].top, 0.0, end / ROW_H)
+    // Rows leave the bar alone, so a press there is never a press on a row.
+    let pad = ui.Insets { left: 6.0, top: 0.0, right: if end > 0.0 { BAR_W } else { 6.0 }, bottom: 0.0 }
+    v.col(id, ui.Box { style: clip, pad, ..ui.Box.fixed(width, height) }) { mut v =>
         if count == 0 {
             let hint = ink(mut v, p.faint, face(13.0))
             v.row("none", ui.Box { pad: ui.Insets.xy(8.0, 5.0) }) { mut v => v.text("t", a.panels[k].empty, hint) }
@@ -235,13 +253,16 @@ fn draw_rows(a: App, p: Palette, k: u64, width: f32, height: f32, mut v: ui.View
         // Where some rows have an arrow, the others leave room for one, so their text lines up.
         let arrows = false
         for r in a.panels[k].rows { if r.open is .Some(_) { arrows = true } }
-        let (first, last) = window_of(count, a.panels[k].top, height)
+        let (first, last) = window_of(count, std.f32.ceil(top), height)
         for i in first..last { draw_row(a.panels[k], p, a.panels[k].shown[i], arrows, mut v) }
+        bar.paint(top * ROW_H, a.holds_bar(id), p, mut v)
     }
     v.on_input({ move e =>
-        match e.kind {
-            .Wheel { dx: _, dy, precise: _ } => .Send(Msg.ListWheel { panel: id.clone(), dy: dy / ROW_H })
-            _ => .Pass
+        if a.scroll(e, Scroll { panel: id.clone(), bar, top: top * ROW_H, unit: ROW_H }) is .Some(m) { .Send(move m) } else {
+            match e.kind {
+                .Wheel { dx: _, dy, precise: _ } => if end > 0.0 { .Send(Msg.ScrollTo { panel: id.clone(), top: clamp_f(top + dy / ROW_H, 0.0, end / ROW_H) }) } else { .Pass }
+                _ => .Pass
+            }
         }
     })
 }
@@ -281,6 +302,15 @@ fn draw_row(panel: Panel, p: Palette, i: u64, arrows: bool, mut v: ui.View<Msg>)
 
 // ---- tabs ----
 
+const TOOL_W: f32 = 30.0
+
+/// Buttons for the file in front, at the end of the tab bar.
+fn draw_tools(t: Tools, p: Palette, width: f32, mut v: ui.View<Msg>) {
+    v.row("tools", ui.Box { align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), ..ui.Box.fixed(width, TAB_H) }) { mut v =>
+        for i in 0..t.buttons.len() { draw_button(p, t.buttons[i], .Some(t.owner), i, mut v) }
+    }
+}
+
 fn draw_tabs(a: App, p: Palette, width: f32, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
     let on = v.style(ui.Style { bg: .Some(p.code_bg), clip_children: true })
@@ -295,8 +325,13 @@ fn draw_tabs(a: App, p: Palette, width: f32, mut v: ui.View<Msg>) {
         wides.push(w)
         all += w + TAB_PAD
     }
-    let most = if all > width { std.num.max(width / a.docs.len().to_f32() - TAB_PAD, 24.0) } else { width }
-    v.row("tabs", ui.Box { style: bar, ..ui.Box.fixed(width, TAB_H) }) { mut v =>
+    let tools: Option<u64> = .None
+    if a.has_doc() { for i in 0..a.tools.len() { if a.tools[i].path == a.docs[a.active].path { tools = .Some(i) } } }
+    let side = if tools is .Some(i) { a.tools[i].buttons.len().to_f32() * (TOOL_W + 2.0) + 12.0 } else { 0.0 }
+    let room = width - side
+    let most = if all > room { std.num.max(room / a.docs.len().to_f32() - TAB_PAD, 24.0) } else { room }
+    v.row("bar", ui.Box { style: bar, ..ui.Box.fixed(width, TAB_H) }) { mut v =>
+    v.row("tabs", ui.Box { style: bar, ..ui.Box.fixed(room, TAB_H) }) { mut v =>
         for i in 0..a.docs.len() {
             let live = i == a.active
             let dirty = a.docs[i].buf.is_dirty()
@@ -317,6 +352,8 @@ fn draw_tabs(a: App, p: Palette, width: f32, mut v: ui.View<Msg>) {
                 }
             }
         }
+    }
+        if tools is .Some(i) { draw_tools(a.tools[i], p, side, mut v) }
     }
 }
 
@@ -340,9 +377,14 @@ fn draw_code(a: App, p: Palette, width: f32, height: f32, defs: u64, mut v: ui.V
         return
     }
     let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
+    // The last line can come up to the top, but a file that fits stays put.
+    let end = if lines.to_f32() * t.line > height { (lines - 1).to_f32() * t.line } else { 0.0 }
+    let bar = Bar.of(width, height, end)
     v.stack("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
         if a.has_doc() {
             paint_code(a, p, width, height, cw, gutter, mut v)
+            bar.paint(top * t.line, a.holds_bar(""), p, mut v)
+            paint_pan(a, "", p, mut v)
             if a.search is .Some(s) { paint_search(s, p, width, mut v) }
         } else { paint_welcome(a, p, width, height, mut v) }
     }
@@ -352,49 +394,78 @@ fn draw_code(a: App, p: Palette, width: f32, height: f32, defs: u64, mut v: ui.V
         let line = if y / t.line + top > 0.0 { (y / t.line + top).to_u64() } else { 0 }
         let across = (x - gutter) / cw + left + 0.5
         let cell = if across > 0.0 { across.to_u64() } else { 0 }
-        match e.kind {
-            .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods, ext })
-            .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
-            .Down { button, clicks } => if button is .Left { .Send(Msg.Press { line, cell, clicks, mods: e.mods, gutter: x < gutter - 10.0 }) } else { .Pass }
-            .Move => if a.selecting { .Send(Msg.DragTo { line, cell, ext }) } else { .Pass }
-            .Up { button: _ } | .Cancel => .Send(Msg.Release)
-            .Wheel { dx, dy, precise: _ } => .Send(Msg.Wheel { dx: dx / cw, dy: dy / t.line })
-            _ => .Pass
+        let wide = if a.has_doc() && (e.kind is .Wheel { .. } | .Down { .. }) { std.num.max(longest(a.docs[a.active].buf.lines) + 4.0 - room, 0.0) } else { 0.0 }
+        if a.scroll(e, Scroll { panel: "", bar, top: top * t.line, unit: t.line, wide, cell: cw }) is .Some(m) { .Send(move m) } else {
+            match e.kind {
+                .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods, ext })
+                .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
+                .Down { button, clicks } => if button is .Left { .Send(Msg.Press { line, cell, clicks, mods: e.mods, gutter: x < gutter - 10.0 }) } else { .Pass }
+                .Move => if a.selecting { .Send(Msg.DragTo { line, cell, ext }) } else { .Pass }
+                .Up { button: _ } | .Cancel => .Send(Msg.Release)
+                .Wheel { dx, dy, precise: _ } => {
+                    let (h, u) = wheel(e, dx, dy)
+                    .Send(Msg.Wheel { dx: h / cw, dy: u / t.line, end: end / t.line, wide })
+                }
+                _ => .Pass
+            }
         }
     })
 }
+
+/// About how many cells the longest line takes.
+fn longest(lines: Vec<str>) -> f32 {
+    let most: u64 = 0
+    for l in lines { if l.len() * 4 > most { most = std.num.max(most, cell_of(l, l.len())) } }
+    most.to_f32()
+}
+
+fn App.holds_bar(a: App, panel: str) -> bool { if a.grab is .Some(g) { g.panel == panel } else { false } }
 
 /// The page in the front tab. It takes the code view's place, and the keyboard with it.
 fn draw_page_tab(a: App, p: Palette, width: f32, height: f32, base_ext: Extent, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
     let d: view Doc = a.docs[a.active]
     let l = lay_page(d.page, d.top, p, width, height, mut v)
-    v.stack("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v => paint_page(d.page, l, p, mut v) }
+    let bar = Bar.of(width, height, l.end)
+    v.stack("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
+        paint_page(d.page, l, p, mut v)
+        bar.paint(l.top, a.holds_bar(""), p, mut v)
+        paint_pan(a, "", p, mut v)
+    }
     let ext = Extent { tall: height, end: l.end, ..base_ext }
     let owner = d.owner
     v.on_input({ move e =>
-        match e.kind {
-            .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods, ext })
-            .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
-            .Down { button, clicks: _ } => if button is .Left && hit_at(l.hits, e.x, e.y, "", owner) is .Some(m) { .Send(move m) } else { .Take }
-            .Wheel { dx: _, dy, precise: _ } => .Send(Msg.PageTo { panel: "", top: clamp_f(l.top + dy, 0.0, l.end) })
-            _ => .Pass
+        if a.scroll(e, Scroll { panel: "", bar, top: l.top, unit: 1.0 }) is .Some(m) { .Send(move m) } else {
+            match e.kind {
+                .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods, ext })
+                .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
+                .Down { button, clicks: _ } => if button is .Left && hit_at(l.hits, e.x, e.y, "", owner) is .Some(m) { .Send(move m) } else { .Take }
+                .Wheel { dx: _, dy, precise: _ } => .Send(Msg.ScrollTo { panel: "", top: clamp_f(l.top + dy, 0.0, l.end) })
+                _ => .Pass
+            }
         }
     })
 }
 
 /// A page in a panel.
-fn draw_page_panel(panel: Panel, p: Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
+fn draw_page_panel(a: App, panel: Panel, p: Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
     let l = lay_page(panel.page, panel.top, p, width, height, mut v)
-    v.stack(panel.id, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v => paint_page(panel.page, l, p, mut v) }
+    let bar = Bar.of(width, height, l.end)
+    v.stack(panel.id, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
+        paint_page(panel.page, l, p, mut v)
+        bar.paint(l.top, a.holds_bar(panel.id), p, mut v)
+        paint_pan(a, panel.id, p, mut v)
+    }
     let id = panel.id.clone()
     let owner = panel.owner
     v.on_input({ move e =>
-        match e.kind {
-            .Down { button, clicks: _ } => if button is .Left && hit_at(l.hits, e.x, e.y, id, owner) is .Some(m) { .Send(move m) } else { .Pass }
-            .Wheel { dx: _, dy, precise: _ } => .Send(Msg.PageTo { panel: id.clone(), top: clamp_f(l.top + dy, 0.0, l.end) })
-            _ => .Pass
+        if a.scroll(e, Scroll { panel: id.clone(), bar, top: l.top, unit: 1.0 }) is .Some(m) { .Send(move m) } else {
+            match e.kind {
+                .Down { button, clicks: _ } => if button is .Left && hit_at(l.hits, e.x, e.y, id, owner) is .Some(m) { .Send(move m) } else { .Pass }
+                .Wheel { dx: _, dy, precise: _ } => .Send(Msg.ScrollTo { panel: id.clone(), top: clamp_f(l.top + dy, 0.0, l.end) })
+                _ => .Pass
+            }
         }
     })
 }
@@ -464,7 +535,6 @@ fn paint_code(a: App, p: Palette, width: f32, height: f32, cw: f32, gutter: f32,
         let x = gutter + (cell_of(d.buf.lines[c.head.line], c.head.col).to_f32() - d.left) * cw
         if x >= gutter - 1.0 { fill(mut v, x - 0.5, skew + (c.head.line - first).to_f32() * lh + 2.0, 2.0, lh - 4.0, p.accent) }
     }
-    paint_thumb(d.buf.lines.len(), d.top, lh, width, height, p, mut v)
 }
 
 /// One line of code. Plain ASCII goes down in whole runs; anything else is pinned character by
@@ -516,14 +586,6 @@ fn paint_span(d: Doc, c: Caret, color: ui.Color, first: u64, last: u64, skew: f3
         if x < gutter { x = gutter }
         if end > x { fill(mut v, x, skew + (line - first).to_f32() * lh, end - x, lh, color) }
     }
-}
-
-fn paint_thumb(lines: u64, top: f32, lh: f32, width: f32, height: f32, p: Palette, mut v: ui.View<Msg>) {
-    let total = lines.to_f32() * lh + height - lh
-    if lines.to_f32() * lh <= height { return }
-    let long = height * height / total
-    if long < 28.0 { long = 28.0 }
-    round(mut v, width - 9.0, top * lh / (total - height) * (height - long), 6.0, long, p.line, 3.0)
 }
 
 fn paint_search(s: Search, p: Palette, width: f32, mut v: ui.View<Msg>) {

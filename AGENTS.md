@@ -3,6 +3,8 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 Run `blood check` and `blood test` after edits (both auto-sync disk).
 
 - Everything a user can press runs a command by name through `App.act`. Add features there, not in `view.blood`.
+- A menu (`app/menu.blood`) only lists commands by name. Everything that scrolls goes through `App.scroll` in
+  `app/scroll.blood`.
 - Panels are rows of data (`app/panel.blood`). There's one renderer for all of them.
 - A new message or field for plugins goes in `plugin/wire.blood` and `PLUGINS.md` together.
 - `plugins/review` never runs or trusts anything in a proposal's copy: not its Git repository, hooks or settings. It reads

@@ -78,6 +78,19 @@ fn draw_icon(mut v: ui.View<Msg>, key: str, name: str, color: ui.Color) {
                 for y in [3.4f32, 7.0, 10.6] { path(mut c, [(2.0, y), (12.0, y)], false, st) }
                 for k in [(4.6f32, 3.4f32), (9.2, 7.0), (5.8, 10.6)] { c.arc(pt(k.0, k.1), 1.2, 0.0, round, ui.canvas.StrokeStyle { width: 2.0, ..st }) }
             }
+            "pencil" => {
+                path(mut c, [(9.6, 1.9), (12.1, 4.4), (4.7, 11.8), (1.9, 12.1), (2.2, 9.3)], true, st)
+                path(mut c, [(8.0, 3.5), (10.5, 6.0)], false, st)
+            }
+            "split" => {
+                path(mut c, [(1.8, 2.4), (12.2, 2.4), (12.2, 11.6), (1.8, 11.6)], true, st)
+                path(mut c, [(7.0, 2.4), (7.0, 11.6)], false, st)
+            }
+            "eye" => {
+                c.quad_bezier(pt(1.2, 7.0), pt(7.0, 0.6), pt(12.8, 7.0), st)
+                c.quad_bezier(pt(1.2, 7.0), pt(7.0, 13.4), pt(12.8, 7.0), st)
+                c.arc(pt(7.0, 7.0), 1.8, 0.0, round, st)
+            }
             "back" => path(mut c, [(8.8, 2.8), (4.6, 7.0), (8.8, 11.2)], false, st)
             _ => {}
         }

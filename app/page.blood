@@ -300,7 +300,7 @@ struct Hit { x: f32, y: f32, w: f32, h: f32, run: str, arg: str, to: Option<f32>
 
 /// Where everything on a page goes. `ui` skips a node's content when it looks for who hears an
 /// input, so this has to be known before the node opens.
-struct Laid { w: Widths, tops: Vec<f32>, talls: Vec<f32>, width: f32, height: f32, top: f32, full: f32, end: f32, hits: Vec<Hit> }
+struct Laid { w: Widths, tops: Vec<f32>, talls: Vec<f32>, width: f32, height: f32, top: f32, end: f32, hits: Vec<Hit> }
 
 /// Paints, or with `quiet` only notes what can be pressed.
 struct Pen { p: Palette, back: ui.Color, quiet: bool, hits: Vec<Hit> = [] }
@@ -326,7 +326,7 @@ fn lay_page(page: Vec<marrow.plugin.Block>, at: f32, p: Palette, width: f32, hei
     }
     let full = y + 40.0
     let end = std.num.max(full - height, 0.0)
-    let out = Laid { w: move w, tops: move tops, talls: move talls, width, height, top: clamp_f(at, 0.0, end), full, end, hits: [] }
+    let out = Laid { w: move w, tops: move tops, talls: move talls, width, height, top: clamp_f(at, 0.0, end), end, hits: [] }
     let pen = Pen { p: p.clone(), back: p.code_bg, quiet: true }
     walk_page(page, out, mut pen, mut v)
     for h in 0..pen.hits.len() {
@@ -340,7 +340,6 @@ fn lay_page(page: Vec<marrow.plugin.Block>, at: f32, p: Palette, width: f32, hei
 fn paint_page(page: Vec<marrow.plugin.Block>, l: Laid, p: Palette, mut v: ui.View<Msg>) {
     let pen = Pen { p: p.clone(), back: p.code_bg, quiet: false }
     walk_page(page, l, mut pen, mut v)
-    paint_thumb(l.full.to_u64(), l.top, 1.0, l.width, l.height, p, mut v)
 }
 
 /// Go over the blocks in sight.
@@ -501,7 +500,7 @@ fn hit_at(hits: Vec<Hit>, x: f32, y: f32, panel: str, owner: Option<u64>) -> Opt
         if x < h.x || x > h.x + h.w || y < h.y || y > h.y + h.h { continue }
         if h.run == "page.go" {
             let to = h.to ?? return .None
-            return .Some(Msg.PageTo { panel: panel.clone(), top: to })
+            return .Some(Msg.ScrollTo { panel: panel.clone(), top: to })
         }
         return .Some(Msg.Act { run: h.run.clone(), arg: h.arg.clone(), confirm: "", owner })
     }

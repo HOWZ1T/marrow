@@ -84,7 +84,7 @@ fn add_commands() needs { std.sys.Stdio } {
         ("git.refresh", "Git: Refresh", "")
         ("git.init", "Git: Create a repository here", "")
     ]
-    for c in list { tell(marrow.plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone() }) }
+    for c in list { tell(marrow.plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Git" }) }
 }
 
 fn Repo.find(mut r: Repo) needs { std.sys.Process } {
