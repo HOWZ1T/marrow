@@ -5,7 +5,7 @@ priv fn hosted() -> App needs { std.sys.Fs } {
     if (try {
         std.sys.Fs.make_dir_all("/p")?
         std.sys.write_text("/p/main.blood", "one\ntwo\nthree")?
-    }).is_err() { return App { root: "", name: "", tree: [] } }
+    }).is_err() { return App {} }
     let a = App.open("/p", "p")
     a.plugins = [Plugin { name: "x", run: ["x"], live: true }, Plugin { name: "y", run: ["y"], live: true }]
     let _ = a.open_file("/p/main.blood")
@@ -96,7 +96,7 @@ test "a plugin that stops takes its things with it and leaves the others alone" 
         a.take(1, marrow_plugin.Act { verb: "status", id: "y", text: "y" }, mut asks)
         a.drop_plugin(0, "it exited")
         assert a.panels.list.len() == own_panels().len()
-        assert a.plugin_commands.is_empty() && a.editor.marks.is_empty() && a.paths.is_empty()
+        assert a.plugin_commands.is_empty() && a.editor.marks.is_empty() && a.project.paths.is_empty()
         assert a.status.len() == 1 && a.status[0].owner == 1
         assert a.panels.list[0].rows[0].tone == ""
         assert a.note.contains("x plugin stopped")

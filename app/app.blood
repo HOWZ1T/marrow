@@ -5,9 +5,6 @@
 /// palette, keys, panel rows, buttons and plugins, so whatever the IDE can do, a plugin can too.
 namespace marrow
 
-@derive(Copy, Eq)
-pub enum Stage { Idle, Checking, Testing }
-
 /// How much of each part the window shows. The view measures it and sends it along with keys.
 @derive(Copy, Eq)
 pub struct Extent {
@@ -49,12 +46,10 @@ pub enum Msg {
 pub struct StatusItem { owner: u64, id: str, text: str, tone: str, run: str }
 
 pub struct App {
-    root: str
-    name: str
+    project: project.Project = project.Project {}
     /// The folder with the settings and plugins. Empty in tests.
     config: str = ""
     settings: settings.Settings = settings.Settings.new()
-    tree: Vec<project.Entry>
     editor: editor.Editor = editor.Editor {}
     /// The file plugins last heard was in front.
     front_path: str = ""
@@ -73,26 +68,17 @@ pub struct App {
     plugins: Vec<Plugin> = []
     plugin_commands: Vec<commands.Command> = []
     status: Vec<StatusItem> = []
-    paths: Vec<editor.Tag> = []
     /// Lines waiting to go to plugins, with who gets them.
     outbox: Vec<(u64, str)> = []
 
-    problems: Vec<project.Problem> = []
-    tests: Vec<project.TestRow> = []
-    checked: bool = false
     /// The first check has been asked for.
     started: bool = false
-    stage: Stage = .Idle
-    /// Another save arrived while `blood` was running.
-    again: bool = false
 
     /// The start screen, when it's up.
     home: Option<start.Home> = .None
     /// The user's own folder, and the time in seconds since 1970.
     user: str = ""
     now: i64 = 0
-    /// There's no Blood package here, so there's nothing for `blood` to check.
-    plain: bool = false
 
     menu: Option<commands.MenuAt> = .None
     finder: Option<commands.Finder> = .None
@@ -111,7 +97,7 @@ pub fn App.open(root: str, name: str) -> App needs { std.sys.Fs } { App.with(roo
 
 /// Open a folder with the settings and plugins in `config`.
 pub fn App.with(root: str, name: str, config: str) -> App needs { std.sys.Fs } {
-    let a = App { root: root.clone(), name: name.clone(), config: config.clone(), tree: if root.is_empty() { [] } else { open_tree(root) }, panels: panels.Panels { list: own_panels() } }
+    let a = App { project: project.Project { root: root.clone(), name: name.clone(), tree: if root.is_empty() { [] } else { open_tree(root) } }, config: config.clone(), panels: panels.Panels { list: own_panels() } }
     a.load_config()
     a
 }
@@ -258,9 +244,9 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             a.editor.search = .None
         }
         "files.toggle" => {
-            for i in 0..a.tree.len() {
-                if a.tree[i].path == arg {
-                    toggle_dir(mut a.tree, i)
+            for i in 0..a.project.tree.len() {
+                if a.project.tree[i].path == arg {
+                    toggle_dir(mut a.project.tree, i)
                     break
                 }
             }
@@ -318,7 +304,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
     }
 }
 
-fn App.event(a: App, on: str) -> marrow_plugin.Event { marrow_plugin.Event { on: on.clone(), root: a.root.clone() } }
+fn App.event(a: App, on: str) -> marrow_plugin.Event { marrow_plugin.Event { on: on.clone(), root: a.project.root.clone() } }
 
 /// Tell every running plugin what happened to a file.
 fn App.tell_all(mut a: App, on: str, path: str) {
@@ -357,7 +343,7 @@ pub fn App.tell_front(mut a: App) -> bool {
 
 /// Whether the open project is an agent's copy. What's in one can't be trusted, so Marrow runs neither its
 /// tests nor Git there.
-pub fn App.is_copy(a: App) -> bool { !a.config.is_empty() && a.root.starts_with("${words.slashes(a.config)}/review/") }
+pub fn App.is_copy(a: App) -> bool { !a.config.is_empty() && a.project.root.starts_with("${words.slashes(a.config)}/review/") }
 
 /// Tell the plugins that asked about an edit, once typing pauses. Returns whether there was one.
 pub fn App.tell_edits(mut a: App) -> bool {
@@ -401,8 +387,8 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
             if !act.text.is_empty() { a.status.push(StatusItem { owner: i, id: act.id.clone(), text: act.text.clone(), tone: act.tone.clone(), run: act.run.clone() }) }
         }
         "paths" => {
-            a.paths.retain { t => t.owner != .Some(i) }
-            for m in act.marks { a.paths.push(editor.Tag { owner: .Some(i), mark: m.clone() }) }
+            a.project.paths.retain { t => t.0 != i }
+            for m in act.marks { a.project.paths.push((i, m.clone())) }
         }
         "open" => go_to(mut a, words.slashes(act.path), words.less_one(act.line), words.less_one(act.col))
         "reload" => a.reload_files()
@@ -433,7 +419,7 @@ pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
     a.plugin_commands.retain { c => c.owner != .Some(i) }
     a.status.retain { s => s.owner != i }
     a.editor.drop_owner(i)
-    a.paths.retain { t => t.owner != .Some(i) }
+    a.project.paths.retain { t => t.0 != i }
     a.outbox.retain { m => m.0 != i }
     a.wire()
     a.rebuild()
@@ -443,20 +429,19 @@ pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
 
 /// Bring the IDE's own panels up to date with what they show.
 pub fn App.rebuild(mut a: App) {
-    let failed: u64 = 0
-    for t in a.tests { if !(t.verdict is .Pass) { failed += 1 } }
+    let failed = a.project.failed()
     for k in 0..a.panels.list.len() {
         if a.panels.list[k].owner is .None {
             match a.panels.list[k].id {
                 "files" => {
-                    a.panels.list[k].title = a.name.clone()
-                    a.panels.list[k].rows = project.tree_rows(a.tree, a.paths.map { t => t.mark.clone() }, a.problems)
+                    a.panels.list[k].title = a.project.name.clone()
+                    a.panels.list[k].rows = project.tree_rows(a.project.tree, a.project.paths.map { t => t.1.clone() }, a.project.problems)
                     a.panels.list[k].at = if a.editor.has_doc() { a.editor.docs[a.editor.active].path.clone() } else { "" }
                 }
                 "definitions" => {
                     a.panels.list[k].at = ""
                     if a.editor.has_doc() {
-                        a.panels.list[k].rows = project.defs_rows(a.editor.docs[a.editor.active].defs, a.tests)
+                        a.panels.list[k].rows = project.defs_rows(a.editor.docs[a.editor.active].defs, a.project.tests)
                         if outline.def_at(a.editor.docs[a.editor.active].defs, a.editor.docs[a.editor.active].buf.main().head.line) is .Some(d) { a.panels.list[k].at = project.def_id(a.editor.docs[a.editor.active].defs[d]) }
                         a.panels.list[k].empty = "Nothing defined in this file"
                     } else {
@@ -465,16 +450,16 @@ pub fn App.rebuild(mut a: App) {
                     }
                 }
                 "problems" => {
-                    a.panels.list[k].rows = project.problem_rows(a.problems)
-                    a.panels.list[k].badge = count_of(a.problems.len())
-                    a.panels.list[k].tone = if a.problems.is_empty() { "" } else { "bad" }
-                    a.panels.list[k].empty = if a.plain { "There's no Blood package here, so there's nothing to check" } else if a.checked { "No problems" } else { "Save a file or press F5 to check the project" }
+                    a.panels.list[k].rows = project.problem_rows(a.project.problems)
+                    a.panels.list[k].badge = count_of(a.project.problems.len())
+                    a.panels.list[k].tone = if a.project.problems.is_empty() { "" } else { "bad" }
+                    a.panels.list[k].empty = a.project.no_problems()
                 }
                 "tests" => {
-                    a.panels.list[k].rows = project.test_rows(a.tests)
-                    a.panels.list[k].badge = if failed > 0 { "$failed failed" } else { count_of(a.tests.len()) }
+                    a.panels.list[k].rows = project.test_rows(a.project.tests)
+                    a.panels.list[k].badge = if failed > 0 { "$failed failed" } else { count_of(a.project.tests.len()) }
                     a.panels.list[k].tone = if failed > 0 { "bad" } else { "" }
-                    a.panels.list[k].empty = if !a.checked { "Save a file or press F5 to check the project" } else if a.problems.len() > 0 { "Tests run once the problems are fixed" } else if a.is_copy() { "Tests don't run in an agent's copy yet, since the agent may have written them" } else if a.plain { "There's no Blood package here, so there are no tests" } else { "This project has no tests" }
+                    a.panels.list[k].empty = a.project.no_tests(a.is_copy())
                 }
                 "plugins" => {
                     a.panels.list[k].rows = plugin_rows(a.plugins)
@@ -530,7 +515,7 @@ fn open_settings(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
             }
         }
     }
-    if a.root.is_empty() {
+    if a.project.root.is_empty() {
         // With no project open, the settings folder stands in for one.
         asks.push(.Project { path: a.config.clone(), file: "settings.json" })
         return
@@ -586,8 +571,8 @@ pub fn App.save(mut a: App) -> bool needs { std.sys.Fs } {
 
 /// Take in changes that something else made on disk. Files with unsaved work keep it.
 pub fn App.reload_files(mut a: App) needs { std.sys.Fs } {
-    if a.root.is_empty() { return }
-    refresh_tree(mut a.tree, a.root)
+    if a.project.root.is_empty() { return }
+    refresh_tree(mut a.project.tree, a.project.root)
     for i in 0..a.editor.docs.len() {
         if a.editor.docs[i].read_only || a.editor.docs[i].buf.is_dirty() { continue }
         let text = std.sys.Fs.read_text(a.editor.docs[i].path) ?? continue
@@ -635,7 +620,7 @@ fn open_finder(mut a: App, kind: commands.FinderKind) needs { std.sys.Fs } {
     let items: Vec<str> = []
     let more: Vec<commands.Extra> = []
     match kind {
-        .Files => items = all_files(a.root)
+        .Files => items = all_files(a.project.root)
         .Commands => {
             let keys = a.settings.chosen()
             for c in a.listed() {
@@ -645,7 +630,7 @@ fn open_finder(mut a: App, kind: commands.FinderKind) needs { std.sys.Fs } {
         }
         .Symbols => if a.editor.has_doc() {
             for d in a.editor.docs[a.editor.active].defs {
-                let (icon, tone) = project.icon_of(d.kind, project.verdict_of(a.tests, d))
+                let (icon, tone) = project.icon_of(d.kind, project.verdict_of(a.project.tests, d))
                 items.push(d.name.clone())
                 more.push(commands.Extra { icon, tone })
             }
@@ -665,7 +650,7 @@ fn App.on_finder(mut a: App, move m: commands.FinderMsg, mut asks: Vec<Ask>, ext
         .None => a.finder = .Some(move f)
         .Some(.Closed) => {}
         .Some(.Picked(pick)) => match f.kind {
-            .Files => { let _ = a.open_file(std.path.join(a.root, f.items[pick])) }
+            .Files => { let _ = a.open_file(std.path.join(a.project.root, f.items[pick])) }
             .Commands => {
                 let c = a.listed()[pick].clone()
                 a.act(c.id, "", c.owner, mut asks, ext)
@@ -692,50 +677,47 @@ fn go_to(mut a: App, file: str, line: u64, col: u64) needs { std.sys.Fs } {
 /// the open folder, so drop leading folders until one matches.
 fn App.resolve(a: App, file: str) -> Option<str> needs { std.sys.Fs } {
     if file.is_empty() { return .None }
-    if file.starts_with("${a.root}/") { return if std.sys.Fs.exists(file) ?? false { .Some(file.clone()) } else { .None } }
+    if file.starts_with("${a.project.root}/") { return if std.sys.Fs.exists(file) ?? false { .Some(file.clone()) } else { .None } }
     let rest: str = file.clone()
     loop {
-        let path = std.path.join(a.root, rest)
+        let path = std.path.join(a.project.root, rest)
         if std.sys.Fs.exists(path) ?? false { return .Some(path) }
         let cut = rest.find("/") ?? return .None
         rest = rest[(cut + 1)..rest.len()].clone()
     }
 }
 
-/// Take in a list of problems, working out which open or listed file each is in.
-pub fn App.set_problems(mut a: App, move problems: Vec<project.Problem>) needs { std.sys.Fs } {
-    for i in 0..problems.len() { problems[i].path = a.resolve(problems[i].file) ?? "" }
-    a.problems = move problems
-}
+/// Work out which file each problem is in.
+pub fn App.find_problems(mut a: App) needs { std.sys.Fs } { for i in 0..a.project.problems.len() { a.project.problems[i].path = a.resolve(a.project.problems[i].file) ?? "" } }
 
 fn next_problem(mut a: App) needs { std.sys.Fs } {
-    if a.problems.is_empty() { return }
+    if a.project.problems.is_empty() { return }
     // Start after the caret when it's already on one, so repeated presses walk the list.
     let next: u64 = 0
     if a.editor.has_doc() {
         let at = a.editor.docs[a.editor.active].buf.main().head.line
-        for i in 0..a.problems.len() {
-            if a.problems[i].is_in(a.editor.docs[a.editor.active].path) && a.problems[i].line == at { next = (i + 1) % a.problems.len() }
+        for i in 0..a.project.problems.len() {
+            if a.project.problems[i].is_in(a.editor.docs[a.editor.active].path) && a.project.problems[i].line == at { next = (i + 1) % a.project.problems.len() }
         }
     }
-    let p = a.problems[next].clone()
+    let p = a.project.problems[next].clone()
     go_to(mut a, p.file, p.line, p.col)
 }
 
 /// A failed test opens where it failed. A passing one opens at its title.
 fn go_to_test(mut a: App, name: str) needs { std.sys.Fs } {
-    for i in 0..a.tests.len() {
-        if a.tests[i].name != name { continue }
-        if a.tests[i].why is .Some(p) && !p.file.is_empty() {
+    for i in 0..a.project.tests.len() {
+        if a.project.tests[i].name != name { continue }
+        if a.project.tests[i].why is .Some(p) && !p.file.is_empty() {
             let at = p.clone()
             go_to(mut a, at.file, at.line, at.col)
             return
         }
     }
     if a.editor.has_doc() && jump_to_test(mut a.editor.docs[a.editor.active], name) { return }
-    for rel in all_files(a.root) {
+    for rel in all_files(a.project.root) {
         if !rel.ends_with(".blood") { continue }
-        let path = std.path.join(a.root, rel)
+        let path = std.path.join(a.project.root, rel)
         let text = std.sys.Fs.read_text(path) ?? continue
         for d in outline.read(textbuf.split_lines(text)) {
             if d.kind is .Test && name == "${d.space}.${d.name}" {
@@ -916,13 +898,13 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
         .Act { run, arg, confirm, owner } => press_act(mut a, run, arg, confirm, owner, mut asks)
         .Run(cmd) => do_cmd(mut a, cmd, mut asks, Extent {})
         .Focus => {
-            if a.root.is_empty() { a.started = true }
+            if a.project.root.is_empty() { a.started = true }
             a.reload_files()
             a.tell_all("focus", "")
         }
     }
     if a.editor.settle() is .Some(m) {
-        project.move_problems(mut a.problems, m.path, m.from, m.was, m.now)
+        project.move_problems(mut a.project.problems, m.path, m.from, m.was, m.now)
         // New work needs a new warning before anything can discard it.
         a.armed = ""
         a.note = ""

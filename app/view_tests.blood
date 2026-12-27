@@ -86,7 +86,7 @@ test "folders open in place" {
     provide { std.sys.MemFs } {
         let r = Rig.open("")
         r.click(row("files", 0), 30.0, 10.0)
-        assert r.held.app.tree.len() == 3
+        assert r.held.app.project.tree.len() == 3
         assert r.scene.rect_of(row("files", 2)) is .Some(_)
     }
 }

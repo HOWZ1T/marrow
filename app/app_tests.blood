@@ -1,7 +1,7 @@
 namespace marrow
 
 priv fn with_doc(text: str) -> App {
-    let a = App { root: "/p", name: "p", tree: [], panels: panels.Panels { list: own_panels() } }
+    let a = App { project: project.Project { root: "/p", name: "p" }, panels: panels.Panels { list: own_panels() } }
     a.wire()
     a.editor.docs.push(editor.Doc.open("/p/main.blood", text))
     a
@@ -146,12 +146,13 @@ test "problems open their file even when it's named from a folder above" {
         std.sys.Fs.make_dir_all("/w/app")?
         std.sys.write_text("/w/app/main.blood", "a\nb\nc")?
         let a = App.open("/w/app", "app")
-        a.set_problems([project.Problem { file: "app/main.blood", line: 2, col: 1, message: "no" }])
+        a.project.problems = [project.Problem { file: "app/main.blood", line: 2, col: 1, message: "no" }]
+        a.find_problems()
         let _ = key(mut a, .F { n: 8 }, NONE)
         assert a.editor.docs[0].path == "/w/app/main.blood"
         assert a.editor.docs[0].buf.main().head == textbuf.Pos { line: 2, col: 1 }
-        assert a.problems[0].is_in(a.editor.docs[0].path)
-        assert !a.problems[0].is_in("/w/app/other.blood")
+        assert a.project.problems[0].is_in(a.editor.docs[0].path)
+        assert !a.project.problems[0].is_in("/w/app/other.blood")
     }
 }
 

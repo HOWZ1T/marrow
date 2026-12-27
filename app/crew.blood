@@ -113,12 +113,12 @@ fn Crew.sync(mut c: Crew, mut a: App) needs { std.sys.Process } {
             a.drop_plugin(i, "")
         }
         // Plugins work on a project, so without one they wait.
-        if a.root.is_empty() || !a.plugins[i].on || a.plugins[i].run.is_empty() || c.has(i) { continue }
+        if a.project.root.is_empty() || !a.plugins[i].on || a.plugins[i].run.is_empty() || c.has(i) { continue }
         // Git runs hooks and settings from the repository it's in, and in a copy the agent can write those.
         if a.is_copy() && a.plugins[i].name == "git" { continue }
         let cmd = std.sys.command(a.plugins[i].run[0])
         for k in 1..a.plugins[i].run.len() { std.sys.arg(mut cmd, a.plugins[i].run[k]) }
-        std.sys.in_dir(mut cmd, a.root)
+        std.sys.in_dir(mut cmd, a.project.root)
         let got = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false })
         match move got {
             .Ok(child) => {

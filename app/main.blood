@@ -73,42 +73,23 @@ fn plan_plugins(mut a: App) needs { std.sys.Fs, std.sys.Process } {
     a.apply_theme()
 }
 
-fn begin(mut a: App, mut c: Crew, stage: Stage) needs { std.sys.Process } {
-    if c.start_job(a.root, if stage is .Testing { "test" } else { "check" }) {
-        a.stage = stage
+fn begin(mut a: App, mut c: Crew, stage: project.Stage) needs { std.sys.Process } {
+    if c.start_job(a.project.root, if stage is .Testing { "test" } else { "check" }) {
+        a.project.stage = stage
     } else {
-        a.stage = .Idle
-        a.checked = true
-        a.problems = [project.Problem { message: "Can't run blood. Install it, or add it to your PATH, then press F5." }]
+        a.project.conclude([project.Problem { message: "Can't run blood. Install it, or add it to your PATH, then press F5." }])
     }
 }
 
-/// Take in a finished report and start what comes next: tests after a clean check, or another
-/// check when a save arrived meanwhile.
+/// Take in a finished report and start what comes next.
 fn advance(mut a: App, mut c: Crew, report: str) needs { std.sys.Process, std.sys.Fs } {
-    if a.again {
-        a.again = false
-        begin(mut a, mut c, .Checking)
-        return
+    let next = a.project.take_report(report, !a.is_copy())
+    a.find_problems()
+    match next {
+        .Check => begin(mut a, mut c, .Checking)
+        .Test => begin(mut a, mut c, .Testing)
+        .Nothing => refresh_tree(mut a.project.tree, a.project.root)
     }
-    if a.stage is .Checking {
-        a.set_problems(project.read_check(report))
-        if a.problems.is_empty() && !a.is_copy() {
-            begin(mut a, mut c, .Testing)
-            return
-        }
-        // The code no longer builds, so the last run's verdicts say nothing about it.
-        a.tests = []
-    } else {
-        let (rows, problems) = project.read_tests(report)
-        a.tests = move rows
-        // A failed assert is a problem in the code too, so it shows beside its line.
-        for t in a.tests { if t.why is .Some(q) { problems.push(q.clone()) } }
-        a.set_problems(move problems)
-    }
-    a.stage = .Idle
-    a.checked = true
-    refresh_tree(mut a.tree, a.root)
 }
 
 /// Close this project and open another in the same window.
@@ -174,12 +155,11 @@ fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { st
             }
             .Check => {
                 a.started = true
-                a.plain = !has_package(a.root)
-                if a.plain {
-                    a.checked = true
-                    a.problems = []
-                    a.tests = []
-                } else if a.stage is .Idle { begin(mut a, mut c, .Checking) } else { a.again = true }
+                a.project.plain = !has_package(a.project.root)
+                if a.project.plain {
+                    a.project.conclude([])
+                    a.project.tests = []
+                } else if a.project.stage is .Idle { begin(mut a, mut c, .Checking) } else { a.project.again = true }
             }
             .Theme => if a.theme == "system" { a.light = system_is_light() }
             .Plugins { fresh } => {
@@ -252,7 +232,7 @@ const TICK: i64 = 2_000_000_000
 /// Returns whether the window needs drawing again.
 fn turn(mut a: App, mut c: Crew, host: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
     let changed = false
-    if !(a.stage is .Idle) && c.poll_job() is .Some(report) {
+    if !(a.project.stage is .Idle) && c.poll_job() is .Some(report) {
         advance(mut a, mut c, report)
         changed = true
     }
@@ -273,7 +253,7 @@ fn turn(mut a: App, mut c: Crew, host: u64) -> bool needs { std.sys.Fs, std.sys.
 
 const THEME_POLL: i64 = 5000
 
-fn title_of(a: App) -> str { if a.root.is_empty() { "Marrow" } else { "${a.name} - Marrow" } }
+fn title_of(a: App) -> str { if a.project.root.is_empty() { "Marrow" } else { "${a.project.name} - Marrow" } }
 
 /// What the window needs besides its drawing: a title, a theme and a few timers.
 fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
@@ -281,7 +261,7 @@ fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window_with(ui.app.MAIN, title_of(a), ui.app.WindowSpec { kind, theme: if a.light { .Light } else { .Dark }, capacity: 512 })
     sh.on_close(.Run(.Quit))
     // The first message also puts the keyboard where it belongs, so typing works before any click.
-    if !a.started { sh.every("start", std.time.millis(20), if a.root.is_empty() { .Focus } else { .Run(.RunChecks) }) }
+    if !a.started { sh.every("start", std.time.millis(20), if a.project.root.is_empty() { .Focus } else { .Run(.RunChecks) }) }
     if a.scroller.pan is .Some(_) { sh.every("pan", std.time.millis(16), .Scroll(.PanTick)) }
     if a.theme == "system" { sh.every("theme", std.time.millis(THEME_POLL), .Run(.FollowTheme)) }
 }
@@ -363,11 +343,11 @@ fn live(mut a: App, crew: Mutex<Crew>) -> bool needs { std.sys.Fs, std.sys.Proce
 fn capture(mut a: App, crew: Mutex<Crew>, path: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
     crew.with { mut c =>
         c.sync(mut a)
-        if !a.root.is_empty() { let _ = settle(mut a, mut c, [.Check], 0) }
+        if !a.project.root.is_empty() { let _ = settle(mut a, mut c, [.Check], 0) }
     }
     let calm: u64 = 0
     while calm < 60 {
-        let busy = crew.with({ mut c => turn(mut a, mut c, 0) }) || !(a.stage is .Idle)
+        let busy = crew.with({ mut c => turn(mut a, mut c, 0) }) || !(a.project.stage is .Idle)
         calm = if busy { 0 } else { calm + 1 }
         std.sys.Clock.sleep(std.time.millis(10))
     }

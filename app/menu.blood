@@ -17,10 +17,10 @@ fn own_menus() -> Vec<(str, Vec<(str, str)>)> {
 /// Whether a command can do anything now.
 fn App.can(a: App, run: str) -> bool {
     if run.starts_with("project.") || run.starts_with("settings.") || run.starts_with("app.") || run.starts_with("view.theme") || run == "view.light" || run == "view.system" { return true }
-    if a.root.is_empty() || (a.home is .Some(_)) { return false }
+    if a.project.root.is_empty() || (a.home is .Some(_)) { return false }
     if run == "file.save" || run.starts_with("edit.") || run.starts_with("find.text") || run == "find.next" || run == "find.previous" || run == "find.definition" { return a.editor.has_doc() && !a.editor.on_page() }
     if run == "file.close" || run == "view.next-tab" || run == "view.previous-tab" { return a.editor.has_doc() }
-    if run == "go.problem" { return !a.problems.is_empty() }
+    if run == "go.problem" { return !a.project.problems.is_empty() }
     true
 }
 

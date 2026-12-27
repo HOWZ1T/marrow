@@ -65,7 +65,7 @@ fn App.at_home(mut a: App, f: |mut start.Home|) {
 
 /// Back to the project, or to the list of projects when none is open.
 fn App.leave_home(mut a: App) needs { std.sys.Fs } {
-    if a.root.is_empty() { a.go_home(.Projects) } else { a.home = .None }
+    if a.project.root.is_empty() { a.go_home(.Projects) } else { a.home = .None }
 }
 
 fn App.complain(mut a: App, why: str) {
@@ -79,7 +79,7 @@ fn App.ask_open(mut a: App, path: str, mut asks: Vec<Ask>) needs { std.sys.Fs } 
         a.complain("There's no folder at ${words.short_path(a.user, full)}")
         return
     }
-    if full == a.root {
+    if full == a.project.root {
         a.home = .None
         return
     }
@@ -260,7 +260,7 @@ fn App.around(a: App) -> start.Around {
         addons.push(start.Addon { name: g.name.clone(), state, runs: !g.run.is_empty() })
     }
     start.Around {
-        user: a.user.clone(), file: settings_path(a.config), back: if a.root.is_empty() { "" } else { a.name.clone() }
+        user: a.user.clone(), file: settings_path(a.config), back: if a.project.root.is_empty() { "" } else { a.project.name.clone() }
         settings: a.settings.clone(), themes: a.themes.map { t => t.name.clone() }, places: settings.placeable(have, a.settings.layout)
         plugins: move addons, commands: a.commands.clone()
     }
