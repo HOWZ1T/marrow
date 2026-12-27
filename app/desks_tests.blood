@@ -95,10 +95,10 @@ test "closing a project asks about unsaved work, and shows the one beside it" {
         go(mut a, "project.close", "")
         assert a.desk.project.name == "shop-tools"
         assert a.order.len() == 1 && a.others.is_empty()
-        assert a.strip_w() == 0.0
+        assert a.strip_w() > 0.0
         // After the last one there's the start screen, and it opens projects as ever.
         go(mut a, "project.close", "")
-        assert a.home is .Some(_)
+        assert a.home is .Some(_) && a.strip_w() == 0.0
         let _ = a.add_desk("/u/ledger")
         assert a.home is .None && a.desk.project.name == "ledger" && a.order.len() == 1
     }

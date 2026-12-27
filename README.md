@@ -42,8 +42,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
   you can type to it, and **Stop** ends it. With several programs, Marrow asks once which one you mean. The triangle beside a
   test runs that test, the double one at the top of a file runs all of its tests, and the one beside `main` runs the program.
   The **Tests** panel can run one again, or only those that failed.
-- **Several projects at once.** Opening a project adds it to the ones that are open. With two or more, a strip on the left
-  shows them all: a dot for how each one's checks stand, and a number for how much waits for you there. Press one, or
+- **Several projects at once.** Opening a project adds it to the ones that are open. The strip on the left shows
+  each with a dot for how its checks stand and a number for how much waits for you there. **+** adds another. Press one, or
   `Alt+1` to `Alt+9`, to go to it. The others keep their files, terminals, checks and plugins going. The **Agents** panel
   lists the work of agents in every open project, and a press takes you to it. `Ctrl+Shift+W` closes a project.
   `marrow A B` opens several folders together.
