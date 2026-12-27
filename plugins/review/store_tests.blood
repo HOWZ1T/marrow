@@ -1,0 +1,76 @@
+/// These use a real folder and a real Git, since that's what they're about.
+namespace marrow.review
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all(folder_of(path))
+    let _ = try std.sys.write_text(path, text)
+}
+
+priv fn names(list: Vec<Change>) -> str {
+    let out: str = ""
+    for c in list { out.push("${if c.was { "-" } else { "" }}${if c.now { "+" } else { "" }}${c.path}${if c.ignored { "?" } else { "" }}${if c.link { "@" } else { "" }} ") }
+    out
+}
+
+test "titles become short folder names" {
+    assert slug("Refuse unbalanced entries!") == "refuse-unbalanced-entries"
+    assert slug("../../etc") == "etc"
+    assert slug("日本") == "proposal"
+    assert slug("a very long title that goes on and on for ever").len() <= 32
+}
+
+test "a proposal copies work, leaves out what Git ignores, and finds every change" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("review")?
+        let went: Option<()> = try whole_life(dir.path())
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv fn whole_life(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let root = "$at/code/shop"
+    put("$root/main.blood", "fn main() {}\n")
+    put("$root/src/a.blood", "fn a() {}\n")
+    put("$root/.gitignore", ".env\n*.log\n")
+    put("$root/.env", "KEY=1\n")
+    let _ = git(root, ["init", "-q"])
+    // Work that isn't committed goes along.
+    put("$root/new.txt", "one\r\ntwo\r\n")
+    let home = "$at/home"
+    let p = create(home, root, "Do it")?
+    assert p.id == "1-do-it"
+    assert p.left == [".env"]
+    assert std.sys.Fs.read_text("${p.copy}/new.txt")? == "one\r\ntwo\r\n"
+    assert !(std.sys.Fs.exists("${p.copy}/.env")?)
+    assert std.sys.Fs.exists("${p.copy}/.git")?
+    assert all(home, root).len() == 1
+    assert all(home, "$at/other").is_empty()
+
+    let seen = Seen.new()
+    assert changes(home, p, mut seen).is_empty()
+    put("${p.copy}/src/a.blood", "fn a() { b() }\n")
+    put("${p.copy}/src/b.blood", "fn b() {}\n")
+    std.sys.Fs.remove("${p.copy}/main.blood")?
+    // Hiding a file from Git doesn't hide it here, and neither does a rule the agent adds.
+    put("${p.copy}/.gitignore", ".env\n*.log\nsecret.blood\n")
+    put("${p.copy}/secret.blood", "x\n")
+    put("${p.copy}/run.log", "x\n")
+    put("${p.copy}/.git/hooks/post-commit", "x\n")
+    put("${p.copy}/.blood/cache", "x\n")
+    let said = names(changes(home, p, mut seen))
+    assert said == "-+.gitignore -main.blood +run.log? +secret.blood -+src/a.blood +src/b.blood "
+    assert seen.moved
+    let _ = changes(home, p, mut seen)
+    assert !seen.moved
+    // Your own files never moved.
+    assert std.sys.Fs.read_text("$root/src/a.blood")? == "fn a() {}\n"
+
+    let q = create(home, root, "Another")?
+    assert q.id == "2-another"
+    assert all(home, root)[0].id == "2-another"
+    forget(home, "../code")?
+    assert std.sys.Fs.exists(root)?
+    forget(home, p.id)?
+    assert all(home, root).len() == 1
+}

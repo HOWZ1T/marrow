@@ -118,6 +118,8 @@ pub struct App {
     active: u64 = 0
     /// The file plugins last heard was in front.
     front_path: str = ""
+    /// When plugins last heard that time had passed, in nanoseconds.
+    ticked: i64 = 0
 
     light: bool = false
     /// `system`, `light`, `dark` or a theme's name.
@@ -230,6 +232,8 @@ pub enum Ask {
     ReadClip
     /// Open a web page in the browser.
     Url(str)
+    /// Open a folder in a window of its own.
+    Window(str)
     Check
     Quit
     Theme
@@ -340,6 +344,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             a.note = "Copied"
         }
         "app.browse" => asks.push(.Url(arg.clone()))
+        "window.open" => asks.push(.Window(arg.clone()))
         "go.line" => if a.has_doc() {
             let line = less_one(number(arg) ?? 1)
             center(mut a.docs[a.active], Pos { line, col: 0 })
@@ -395,6 +400,12 @@ fn App.tell_all(mut a: App, on: str, path: str) {
     for i in 0..a.plugins.len() { if a.plugins[i].live { a.outbox.push((i, line.clone())) } }
 }
 
+/// Tell the plugins that asked that time has passed.
+pub fn App.tell_time(mut a: App) {
+    let line = a.event("tick").encode()
+    for i in 0..a.plugins.len() { if a.plugins[i].live && a.plugins[i].ticks { a.outbox.push((i, line.clone())) } }
+}
+
 /// The first thing a plugin hears.
 pub fn App.greeting(a: App, i: u64) -> str {
     let e = a.event("start")
@@ -415,6 +426,10 @@ pub fn App.tell_front(mut a: App) -> bool {
     if a.docs[a.active].buf.is_dirty() { a.docs[a.active].told = 0 }
     true
 }
+
+/// Whether the open project is an agent's copy. What's in one can't be trusted, so Marrow runs neither its
+/// tests nor Git there.
+pub fn App.is_copy(a: App) -> bool { !a.config.is_empty() && a.root.starts_with("${slashes(a.config)}/review/") }
 
 /// Whether the front tab is a page.
 pub fn App.on_page(a: App) -> bool { a.has_doc() && !a.docs[a.active].page.is_empty() }
@@ -489,6 +504,7 @@ pub fn App.take(mut a: App, i: u64, act: marrow.plugin.Act, mut asks: Vec<Ask>) 
             // Work that isn't saved yet can't be read from disk, so tell it now.
             for k in 0..a.docs.len() { if a.docs[k].buf.is_dirty() { a.docs[k].told = 0 } }
         }
+        "tick" => a.plugins[i].ticks = true
         _ => {}
     }
     a.rebuild()
@@ -546,6 +562,7 @@ fn show_text(mut a: App, i: u64, act: marrow.plugin.Act, front: bool) {
 pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
     a.plugins[i].live = false
     a.plugins[i].watches = false
+    a.plugins[i].ticks = false
     a.plugins[i].why = why.clone()
     if !why.is_empty() {
         a.plugins[i].on = false
@@ -597,7 +614,7 @@ pub fn App.rebuild(mut a: App) {
                     a.panels[k].rows = test_rows(a.tests)
                     a.panels[k].badge = if failed > 0 { "$failed failed" } else { count_of(a.tests.len()) }
                     a.panels[k].tone = if failed > 0 { "bad" } else { "" }
-                    a.panels[k].empty = if !a.checked { "Save a file or press F5 to check the project" } else if a.problems.len() > 0 { "Tests run once the problems are fixed" } else if a.plain { "There's no Blood package here, so there are no tests" } else { "This project has no tests" }
+                    a.panels[k].empty = if !a.checked { "Save a file or press F5 to check the project" } else if a.problems.len() > 0 { "Tests run once the problems are fixed" } else if a.is_copy() { "Tests don't run in an agent's copy yet, since the agent may have written them" } else if a.plain { "There's no Blood package here, so there are no tests" } else { "This project has no tests" }
                 }
                 "plugins" => {
                     a.panels[k].rows = plugin_rows(a.plugins)

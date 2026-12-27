@@ -1,0 +1,152 @@
+/// The plugin itself: which proposals there are, which one is open, and what to show of it.
+namespace marrow.review
+
+pub struct State {
+    home: str = ""
+    root: str = ""
+    list: Vec<Proposal> = []
+    /// The open proposal, and how it differs from the start.
+    at: str = ""
+    changes: Vec<Change> = []
+    seen: Seen = Seen.new()
+    /// Whether the list of what was left out shows.
+    left: bool = false
+}
+
+pub fn serve() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let port = marrow.plugin.Port.new()
+    let s = State {}
+    while port.next() is .Some(e) {
+        if e.on == "run" && e.run == "review.new" && !e.arg.trim().is_empty() { marrow.plugin.send(note("Copying the project...")) }
+        for a in s.hear(e) { marrow.plugin.send(a) }
+    }
+}
+
+fn note(text: str) -> marrow.plugin.Act { marrow.plugin.Act { verb: "note", text: text.clone() } }
+
+/// What to do about something that happened in the IDE.
+pub fn State.hear(mut s: State, e: marrow.plugin.Event) -> Vec<marrow.plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    match e.on {
+        "start" => {
+            s.home = e.home.replace("\\", "/")
+            s.root = e.root.clone()
+            s.list = all(s.home, s.root)
+            let out = commands()
+            out.push(marrow.plugin.Act { verb: "tick" })
+            out.push(s.panel())
+            out
+        }
+        "tick" | "focus" => if s.look() { [s.panel()] } else { [] }
+        "run" => s.obey(e)
+        _ => []
+    }
+}
+
+fn commands() -> Vec<marrow.plugin.Act> {
+    let out: Vec<marrow.plugin.Act> = []
+    let list: [(str, str, str); 1] = [
+        ("review.start", "Review: New proposal", "")
+    ]
+    for c in list { out.push(marrow.plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone() }) }
+    out
+}
+
+fn State.open(s: State) -> Option<u64> {
+    for i in 0..s.list.len() { if s.list[i].id == s.at { return .Some(i) } }
+    .None
+}
+
+/// Look at the open copy again. Returns whether anything changed since the last look.
+fn State.look(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let i = s.open() ?? return false
+    let next = changes(s.home, s.list[i], mut s.seen)
+    let gone = next.len() != s.changes.len()
+    for i in 0..next.len() { if !gone && (next[i].path != s.changes[i].path || next[i].was != s.changes[i].was || next[i].now != s.changes[i].now) { gone = true } }
+    if s.seen.moved || gone {
+        s.changes = move next
+        return true
+    }
+    false
+}
+
+fn State.obey(mut s: State, e: marrow.plugin.Event) -> Vec<marrow.plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    match e.run {
+        "review.start" => [marrow.plugin.Act { verb: "run", run: "panel.type", arg: "review" }]
+        "review.new" => {
+            let title = e.arg.trim()
+            if title.is_empty() { return [note("Say what should change, then press Enter")] }
+            if s.home.is_empty() { return [note("Marrow has no settings folder to keep copies in")] }
+            match try create(s.home, s.root, title) {
+                .Ok(p) => {
+                    let id = p.id.clone()
+                    s.list = all(s.home, s.root)
+                    s.choose(id)
+                    [marrow.plugin.Act { verb: "clear", id: "review" }, s.panel(), note("The copy is ready. Start an agent in it.")]
+                }
+                .Err(why) => [note("Can't make the copy: ${why.path} ${why.kind}")]
+            }
+        }
+        "review.open" => {
+            s.choose(if s.at == e.arg { "" } else { e.arg.clone() })
+            [s.panel()]
+        }
+        "review.left" => {
+            s.left = !s.left
+            [s.panel()]
+        }
+        "review.delete" => {
+            let gone = try forget(s.home, e.arg)
+            s.list = all(s.home, s.root)
+            if s.open() is .None { s.choose("") }
+            let out = [s.panel()]
+            if gone.is_err() { out.push(note("Some of the copy is in use, so it's still there. Close what uses it, then delete it again.")) }
+            out
+        }
+        _ => []
+    }
+}
+
+fn State.choose(mut s: State, id: str) needs { std.sys.Fs, std.sys.Process } {
+    s.at = id.clone()
+    s.seen = Seen.new()
+    s.changes = []
+    s.left = false
+    let _ = s.look()
+}
+
+fn count(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" } }
+
+fn State.panel(s: State) -> marrow.plugin.Act {
+    let rows: Vec<marrow.plugin.Row> = []
+    for p in s.list {
+        let on = p.id == s.at
+        rows.push(marrow.plugin.Row { id: p.id.clone(), text: p.title.clone(), open: .Some(on), run: "review.open", arg: p.id.clone() })
+        if !on { continue }
+        rows.push(marrow.plugin.Row { indent: 1, buttons: [
+            marrow.plugin.Button { label: "Open", run: "window.open", arg: p.copy.clone() }
+            marrow.plugin.Button { label: "Copy path", run: "clip.copy", arg: p.copy.clone() }
+            marrow.plugin.Button { label: "Delete", run: "review.delete", arg: p.id.clone(), confirm: "Delete this proposal and its copy? This can't be undone. Press Delete again to go ahead." }
+        ] })
+        rows.push(marrow.plugin.Row { text: if s.changes.is_empty() { "Nothing changed yet" } else { "${count(s.changes.len(), "file")} changed" }, tone: "muted", indent: 1 })
+        if !p.left.is_empty() {
+            rows.push(marrow.plugin.Row { text: "${count(p.left.len(), "item")} left out of the copy", tone: "muted", open: .Some(s.left), indent: 1, run: "review.left" })
+            if s.left { for l in p.left { rows.push(marrow.plugin.Row { text: l.clone(), tone: "muted", indent: 2 }) } }
+        }
+        for c in s.changes { rows.push(file_row(c, p.copy)) }
+    }
+    marrow.plugin.Act {
+        verb: "panel", id: "review", title: "Review", slot: "left", rows: move rows
+        field: .Some(marrow.plugin.Field { hint: "What should change?", run: "review.new" })
+        text: "Say what should change, and Marrow makes a copy of the project for an agent to work in. Your own files don't change until you accept."
+        badge: if s.list.is_empty() { "" } else { "${s.list.len()}" }
+    }
+}
+
+fn file_row(c: Change, copy: str) -> marrow.plugin.Row {
+    let (mark, tone) = if !c.was { ("A", "good") } else if !c.now { ("D", "bad") } else { ("M", "warn") }
+    marrow.plugin.Row {
+        text: leaf(c.path), detail: if c.link { "a link" } else if c.ignored { "ignored by Git" } else { folder_of(c.path) }
+        mark: mark.clone(), tone: tone.clone(), indent: 1
+        run: if c.now && !c.link { "go.file" } else { "" }, arg: "$copy/${c.path}"
+    }
+}

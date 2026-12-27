@@ -14,12 +14,12 @@ Nothing right now.
 
 How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
-- [ ] **Proposals.** An agent's work lives in a separate copy of the project, so your files don't change until you accept.
 - [ ] **Review screen.** Changes grouped by definition, side by side or inline, with only what's new since you last looked.
 - [ ] **Accept and reject.** By block, definition, file or everything. Partial accepts are checked, and can be undone.
 - [ ] **Notes.** Change requests and questions, sent together or at once. Any note can become a rule in `AGENTS.md`.
 - [ ] **Blood tools for agents.** A tool server that any agent can use: read and answer notes, one definition's source,
   who uses it, checks, tests and the matching guide page.
+- [ ] **Safe runs.** Tests an agent wrote run without real disk or network, and Git runs without a project's hooks.
 - [ ] **Check gate.** Marrow runs the checks and tests itself after each round. Failures warn before you accept.
 - [ ] **New access first.** Review starts with what the change can now reach: files, network, other programs.
 - [ ] **Fix it yourself.** Edit a proposal in the review, and the agent is told what you changed.
@@ -30,7 +30,6 @@ How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
 These aren't agreed yet. Accept, drop or reorder them.
 
-- [ ] **Safe runs.** Tests an agent wrote run without real disk or network, and Git runs without a project's hooks.
 - [ ] **Contract first.** The agent proposes signatures, access and test names. You approve those before it writes code.
 - [ ] **Counterexample cards.** A failing input found by fuzzing, kept with a button that replays it.
 
@@ -46,6 +45,7 @@ These aren't agreed yet. Accept, drop or reorder them.
 
 ## Done
 
+- [x] **Proposals.** An agent's work lives in a separate copy of the project, so your files don't change until you accept. `done/proposals`
 - [x] **Markdown preview.** An add-on that renders Markdown beside the code, and updates as you type. `done/markdown-preview`
 - [x] **Brand.** The Marrow name, logo, icon and themes. `done/brand`
 - [x] **Editor.** Files, definitions by type, checks and tests on save, Git, plugins, start screen. `bide-0.1`

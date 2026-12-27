@@ -239,3 +239,11 @@ test "coming back to the window takes in outside changes, but never over unsaved
         assert a.docs[1].buf.to_text() == "mine two"
     }
 }
+
+test "an agent's copy is known by where it is" {
+    provide { std.sys.MemFs } {
+        assert App.with("/cfg/review/1-x/copy/shop", "shop", "/cfg").is_copy()
+        assert !App.with("/code/shop", "shop", "/cfg").is_copy()
+        assert !App.with("/review/shop", "shop", "").is_copy()
+    }
+}

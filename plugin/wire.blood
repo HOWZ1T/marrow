@@ -15,6 +15,7 @@ pub const VERSION: u64 = 1
 /// | `opened`, `saved`, `closed` | to a file | `path` |
 /// | `focus` | the window came to the front | |
 /// | `changed` | the open file was edited, after `watch` | `path`, `text` |
+/// | `tick` | about every two seconds, after `tick` was asked for | |
 /// | `active` | another file came to the front | `path` |
 /// | `run` | a command, a button or a field was used | `run`, `arg`, and the file, place and selected `text` |
 @derive(std.Json)
@@ -23,7 +24,7 @@ pub struct Event {
     pub version: u64 = 1
     /// The open folder.
     @std.Json(omit_empty: true) pub root: str = ""
-    /// The plugin's own folder, empty for one that ships with the IDE.
+    /// A folder the plugin can keep things in: its own, or one made for a plugin that ships with the IDE. It may not exist yet.
     @std.Json(omit_empty: true) pub home: str = ""
     @std.Json(omit_empty: true) pub path: str = ""
     pub line: u64 = 0
@@ -154,6 +155,7 @@ pub struct Block {
 /// | `note` | shows a line in the status bar | `text` |
 /// | `run` | runs one of the IDE's commands | `run`, `arg` |
 /// | `watch` | asks for `changed` events | |
+/// | `tick` | asks for `tick` events, to look for changes nobody announces | |
 ///
 /// `panel` and `show` both take `blocks` too, for a page of formatted text in place of rows or code.
 ///

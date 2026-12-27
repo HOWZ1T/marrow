@@ -269,11 +269,12 @@ fn draw_row(panel: Panel, p: Palette, i: u64, arrows: bool, mut v: ui.View<Msg>)
             let dot = v.style(ui.Style { bg: .Some(p.named(r.dot)), radius: 3.5 })
             v.rect("d", ui.Box { style: dot, ..ui.Box.fixed(7.0, 7.0) })
         }
-        v.row("w", ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: 8.0, style: clip }) { mut v =>
+        // A row of nothing but buttons gives them all the room.
+        if !(r.text.is_empty() && r.mark.is_empty()) { v.row("w", ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: 8.0, style: clip }) { mut v =>
             if !r.mark.is_empty() { v.text("m", r.mark, mark) }
             v.text("n", r.text, name)
             if !r.detail.is_empty() { v.text("i", r.detail, soft) }
-        }
+        } }
         for b in 0..r.buttons.len() { draw_button(p, r.buttons[b], panel.owner, b, mut v) }
     }
 }
@@ -622,6 +623,7 @@ pub fn health(a: App, p: Palette) -> (str, ui.Color) {
         .Idle => {}
     }
     if a.plain { return ("Not a Blood project", p.faint) }
+    if a.is_copy() && a.checked && a.problems.is_empty() { return ("Checks pass. Tests don't run in an agent's copy yet", p.good) }
     if !a.checked { return ("Not checked yet", p.faint) }
     let failed: u64 = 0
     for t in a.tests { if !(t.verdict is .Pass) { failed += 1 } }

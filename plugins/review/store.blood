@@ -1,0 +1,303 @@
+/// Proposals on disk. Each one has a folder of its own under the plugin's:
+///
+/// | Name | Holds |
+/// |---|---|
+/// | `proposal.json` | its title, the project it's for, and what was left out |
+/// | `copy/NAME` | the copy an agent works in |
+/// | `base` | the same files as they were at the start, which only Marrow touches |
+/// | `looked` | changed files as they were when you last said you'd looked |
+/// | `judge` | an empty Git repository of Marrow's own, to ask what Git would ignore |
+///
+/// Nothing the agent writes is ever run or trusted here. In particular Marrow doesn't use the Git
+/// repository inside the copy, whose settings and hooks the agent can change.
+namespace marrow.review
+
+@derive(std.Json)
+pub struct Proposal {
+    pub id: str = ""
+    pub title: str = ""
+    /// The project it's for.
+    pub root: str = ""
+    /// The copy, in full.
+    pub copy: str = ""
+    /// What isn't in the copy: files Git ignores, links, and nested repositories.
+    pub left: Vec<str> = []
+}
+
+/// Folders that hold what tools make, never work.
+const SKIP: [str; 5] = [".git", ".blood", "target", "node_modules", ".DS_Store"]
+
+fn skipped(name: str) -> bool {
+    for s in SKIP { if s == name { return true } }
+    false
+}
+
+struct Ran { ok: bool, out: str, err: str }
+
+fn git(dir: str, args: [str]) -> Ran needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    // Whatever hooks or signing your own Git has, they aren't for this.
+    for a in ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "core.quotePath=false"] { std.sys.arg(mut cmd, a) }
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, dir)
+    std.sys.timeout(mut cmd, 120_000_000_000)
+    try {
+        let o = std.sys.Process.run_status(cmd)?
+        Ran { ok: o.status == std.sys.Exit.Code { code: 0 }, out: o.stdout.clone(), err: o.stderr.clone() }
+    } catch { std.sys.IoError { .. } => Ran { ok: false, out: "", err: "Can't run git" } }
+}
+
+pub fn leaf(path: str) -> str {
+    let cut = path.rfind("/") ?? return path.clone()
+    path[(cut + 1)..path.len()].clone()
+}
+
+fn folder_of(path: str) -> str {
+    let cut = path.rfind("/") ?? return ""
+    path[0..cut].clone()
+}
+
+/// A title as part of a folder's name.
+pub fn slug(title: str) -> str {
+    let out: str = ""
+    for c in std.text.lower(title).chars() {
+        if out.len() >= 32 { break }
+        if c < 128 && std.text.is_ascii_alnum(c.to_u8()) { std.text.push_char(mut out, c) } else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    if out.ends_with("-") { out = out[0..(out.len() - 1)].clone() }
+    if out.is_empty() { "proposal" } else { out }
+}
+
+/// Files under `root`, by path from it, in order. With `keep`, a folder that would be skipped is still
+/// read when `keep` has something in it. Links are listed apart, and never followed.
+fn walk(root: str, keep: Vec<str>) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    let links: Vec<str> = []
+    let todo: Vec<str> = [""]
+    while (try todo.pop()).ok() is .Some(at) {
+        for e in std.sys.Fs.list(if at.is_empty() { root.clone() } else { "$root/$at" }) ?? [] {
+            let path = if at.is_empty() { e.name.clone() } else { "$at/${e.name}" }
+            if skipped(e.name) && !holds(keep, path) { continue }
+            match e.kind {
+                .Dir => todo.push(move path)
+                .File => files.push(move path)
+                _ => links.push(move path)
+            }
+        }
+    }
+    files.sort()
+    links.sort()
+    (move files, move links)
+}
+
+fn holds(files: Vec<str>, path: str) -> bool {
+    for f in files { if f.starts_with(path) && (f.len() == path.len() || f.byte(path.len()) == '/') { return true } }
+    false
+}
+
+/// What goes in the copy, and what stays out. Git knows best. Without it, everything but `SKIP` goes.
+fn choose(root: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Process } {
+    let got = git(root, ["ls-files", "-co", "--exclude-standard", "-z"])
+    let out: Vec<str> = []
+    let left: Vec<str> = []
+    if !got.ok {
+        let (files, links) = walk(root, [])
+        for l in links { left.push("$l (a link)") }
+        return (move files, move left)
+    }
+    for f in got.out.split("\0") {
+        if f.is_empty() { continue }
+        // Tracked files may be gone from disk, and a nested repository shows as a folder.
+        let is = try std.sys.Fs.lstat("$root/$f")
+        match is {
+            .Ok(s) => match s.kind {
+                .File => out.push(f.clone())
+                .Dir => left.push("$f (a repository of its own)")
+                _ => left.push("$f (a link)")
+            }
+            .Err(_) => {}
+        }
+    }
+    for f in git(root, ["ls-files", "-oi", "--exclude-standard", "--directory", "-z"]).out.split("\0") {
+        let name: str = if f.ends_with("/") { f[0..(f.len() - 1)].clone() } else { f.clone() }
+        if !f.is_empty() && !skipped(leaf(name)) { left.push(f.clone()) }
+    }
+    out.sort()
+    (move out, move left)
+}
+
+/// Make a proposal: a copy for the agent, and one for Marrow to compare with.
+pub fn create(home: str, root: str, title: str) -> Proposal needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(home)?
+    let n: u64 = 1
+    for e in std.sys.Fs.list(home)? { if number_of(e.name) >= n { n = number_of(e.name) + 1 } }
+    let id = "$n-${slug(title)}"
+    let part = "$home/$id.part"
+    let name = leaf(root)
+    let copy = "$part/copy/$name"
+    let (files, left) = choose(root)
+    let done = try {
+        for to in [copy.clone(), "$part/base"] {
+            std.sys.Fs.make_dir_all(to)?
+            let made: str = ""
+            for f in files {
+                let dir = folder_of(f)
+                if dir != made && !dir.is_empty() {
+                    std.sys.Fs.make_dir_all("$to/$dir")?
+                    made = move dir
+                }
+                let _ = std.sys.Fs.copy_file("$root/$f", "$to/$f")?
+            }
+        }
+        // The agent gets a repository with one commit, so its own Git shows what it did.
+        if git(copy, ["init", "-q", "--template="]).ok {
+            let _ = git(copy, ["add", "-A", "-f"])
+            let _ = git(copy, ["-c", "user.name=Marrow", "-c", "user.email=marrow@localhost", "commit", "-q", "--allow-empty", "-m", "Before: $title"])
+        }
+        let _ = git(part, ["init", "-q", "--template=", "judge"])
+        let p = Proposal { id: id.clone(), title: title.clone(), root: root.clone(), copy: "$home/$id/copy/$name", left: left.clone() }
+        std.sys.write_text("$part/proposal.json", std.json.encode(p))?
+        std.sys.Fs.rename(part, "$home/$id")?
+        p
+    }
+    match move done {
+        .Ok(p) => p
+        .Err(e) => {
+            let _ = try std.sys.Fs.remove_tree(part)
+            fail e
+        }
+    }
+}
+
+fn number_of(name: str) -> u64 {
+    let cut = name.find("-") ?? return 0
+    std.num.parse_u64(name[0..cut]) ?? 0
+}
+
+/// The proposals for one project, newest first.
+pub fn all(home: str, root: str) -> Vec<Proposal> needs { std.sys.Fs } {
+    let out: Vec<Proposal> = []
+    for e in std.sys.Fs.list(home) ?? [] {
+        if !(e.kind is .Dir) || e.name.ends_with(".part") { continue }
+        let text = std.sys.Fs.read_text("$home/${e.name}/proposal.json") ?? continue
+        if (try std.json.decode<Proposal>(text)).ok() is .Some(p) && p.root == root && p.id == e.name { out.push(p.clone()) }
+    }
+    out.sort_by { a, b => number_of(b.id).cmp(number_of(a.id)) }
+    out
+}
+
+/// Delete a proposal and everything in it. Links are removed, never followed.
+pub fn forget(home: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if id.is_empty() || id.contains("/") || id.contains("\\") || id.starts_with(".") { return }
+    std.sys.Fs.remove_tree("$home/$id")?
+}
+
+// ---- what changed ----
+
+/// A file that differs between the start and the copy. No `was` means it's new, and no `now` that it's gone.
+pub struct Change {
+    pub path: str
+    pub was: bool
+    pub now: bool
+    /// A link the agent made. Marrow never follows one.
+    pub link: bool = false
+    /// Git would have ignored it when the proposal started.
+    pub ignored: bool = false
+}
+
+/// What a scan saw, so that the next one reads only files that moved on.
+pub struct Seen {
+    files: Map<str, (u64, i64, bool)>
+    ignored: Map<str, bool>
+    /// Whether the last scan found any file that had moved on.
+    moved: bool = false
+}
+
+pub fn Seen.new() -> Seen { Seen { files: Map.new(), ignored: Map.new() } }
+
+fn same(a: str, b: str) -> bool needs { std.sys.Fs } {
+    let x = std.sys.Fs.read(a) ?? return false
+    let y = std.sys.Fs.read(b) ?? return false
+    x == y
+}
+
+/// Every file that differs, in order.
+pub fn changes(home: str, p: Proposal, mut seen: Seen) -> Vec<Change> needs { std.sys.Fs, std.sys.Process } {
+    let base = "$home/${p.id}/base"
+    let old = everything(base)
+    let (new, links) = walk(p.copy, old)
+    let out: Vec<Change> = []
+    seen.moved = false
+    let i: u64 = 0
+    let k: u64 = 0
+    while i < old.len() || k < new.len() {
+        let order: std.Ordering = if i == old.len() { .Greater } else if k == new.len() { .Less } else { old[i].cmp(new[k]) }
+        match order {
+            .Less => {
+                out.push(Change { path: old[i].clone(), was: true, now: false })
+                i += 1
+            }
+            .Greater => {
+                let is = try std.sys.Fs.lstat("${p.copy}/${new[k]}")
+                if is.ok() is .Some(i) && !(seen.files.get_view(new[k]) is .Some(old) && old.0 == i.len && old.1 == i.modified.ns) {
+                    seen.moved = true
+                    let _ = seen.files.insert(new[k].clone(), (i.len, i.modified.ns, false))
+                }
+                out.push(Change { path: new[k].clone(), was: false, now: true })
+                k += 1
+            }
+            .Equal => {
+                let full = "${p.copy}/${new[k]}"
+                let is = std.sys.Fs.lstat(full) ?? {
+                    i += 1
+                    k += 1
+                    continue
+                }
+                let known: Option<bool> = .None
+                if seen.files.get_view(new[k]) is .Some(s) && s.0 == is.len && s.1 == is.modified.ns { known = .Some(s.2) }
+                let eq = known ?? same("$base/${old[i]}", full)
+                if known is .None { seen.moved = true }
+                if known is .None { let _ = seen.files.insert(new[k].clone(), (is.len, is.modified.ns, eq)) }
+                if !eq { out.push(Change { path: new[k].clone(), was: true, now: true }) }
+                i += 1
+                k += 1
+            }
+        }
+    }
+    for l in links { out.push(Change { path: l.clone(), was: false, now: true, link: true }) }
+    judge(home, p, mut out, mut seen)
+    out
+}
+
+/// The start's files, including any in folders a scan would skip. Those are only there because Git tracks them.
+fn everything(base: str) -> Vec<str> needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    let todo: Vec<str> = [""]
+    while (try todo.pop()).ok() is .Some(at) {
+        for e in std.sys.Fs.list(if at.is_empty() { base.clone() } else { "$base/$at" }) ?? [] {
+            let path = if at.is_empty() { e.name.clone() } else { "$at/${e.name}" }
+            if e.kind is .Dir { todo.push(move path) } else { files.push(move path) }
+        }
+    }
+    files.sort()
+    files
+}
+
+/// Mark new files that Git would have ignored at the start. It goes by the ignore rules from then, so an agent
+/// can't hide a file by adding a rule.
+fn judge(home: str, p: Proposal, mut list: Vec<Change>, mut seen: Seen) needs { std.sys.Process } {
+    let ask: Vec<str> = []
+    for c in list { if !c.was && !seen.ignored.contains(c.path) { ask.push(c.path.clone()) } }
+    let dir = "$home/${p.id}"
+    let from: u64 = 0
+    while from < ask.len() {
+        let to = if from + 100 < ask.len() { from + 100 } else { ask.len() }
+        let args: Vec<str> = ["--git-dir=$dir/judge/.git", "--work-tree=$dir/base", "check-ignore", "--no-index", "--"]
+        // `./` keeps a name that starts with `:` from meaning something to Git.
+        for i in from..to { args.push("./${ask[i]}") }
+        let said = git("$dir/base", args).out
+        for i in from..to { let _ = seen.ignored.insert(ask[i].clone(), said.split("\n").any { l => l == "./${ask[i]}" }) }
+        from = to
+    }
+    for i in 0..list.len() { if !list[i].was && seen.ignored.get_view(list[i].path) is .Some(yes) { list[i].ignored = yes.to_owned() } }
+}

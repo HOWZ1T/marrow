@@ -1,0 +1,8 @@
+/// `marrow.review`: proposals. An agent works in a copy of the project, and you decide what comes back.
+Package {
+    name: "marrow.review"
+    version: "0.1.0"
+    caps: [.Fs, .Process, .Stdio]
+    test_caps: [.Env]
+    deps: [Dep { name: "marrow.plugin", source: .Path { path: "../../plugin" } }]
+}

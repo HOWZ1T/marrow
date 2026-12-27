@@ -64,6 +64,7 @@ pub struct Plugin {
     /// Why it stopped, when it wasn't asked to.
     why: str = ""
     watches: bool = false
+    ticks: bool = false
 }
 
 pub fn settings_path(config: str) -> str { std.path.join(config, "settings.json") }

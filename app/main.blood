@@ -64,7 +64,7 @@ fn seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000
 fn plan_plugins(mut a: App) needs { std.sys.Fs, std.sys.Process } {
     let me = std.sys.Process.self_path() ?? ""
     let list: Vec<Plugin> = []
-    if !me.is_empty() { for n in ["git", "markdown"] { list.push(Plugin { name: n.clone(), run: [me.clone(), "--plugin", n.clone()] }) } }
+    if !me.is_empty() { for n in ["git", "markdown", "review"] { list.push(Plugin { name: n.clone(), folder: if a.config.is_empty() { "" } else { std.path.join(a.config, n) }, run: [me.clone(), "--plugin", n.clone()] }) } }
     let (found, themes) = find_plugins(a.config)
     list.append_move(move found)
     for i in 0..list.len() { if a.settings.off.contains(list[i].name) { list[i].on = false } }
@@ -93,7 +93,7 @@ fn advance(mut a: App, mut c: Crew, report: str) needs { std.sys.Process, std.sy
     }
     if a.stage is .Checking {
         a.set_problems(read_check(report))
-        if a.problems.is_empty() {
+        if a.problems.is_empty() && !a.is_copy() {
             begin(mut a, mut c, .Testing)
             return
         }
@@ -220,12 +220,33 @@ fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { st
                 else { a.complain(why) }
             }
             .Url(url) => ui.desktop.open_url(url) catch { _ => a.note = "Can't open $url" }
+            .Window(path) => if !open_window(path) { a.note = "Can't open another window" }
             .Quit => quit = true
         }
     }
     a.rebuild()
     quit
 }
+
+/// Start another Marrow on a folder. It keeps going when this one closes.
+fn open_window(path: str) -> bool needs { std.sys.Process } {
+    let me = std.sys.Process.self_path() ?? return false
+    let cmd = std.sys.command(me)
+    std.sys.arg(mut cmd, path)
+    let got = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })
+    match move got {
+        .Ok(child) => match std.sys.IoChild.detach(move child) {
+            .Ok(_) => true
+            .Err(std.sys.IoDetachError { child: stuck, error: _ }) => {
+                std.sys.IoChild.abort(move stuck)
+                false
+            }
+        }
+        .Err(_) => false
+    }
+}
+
+const TICK: i64 = 2_000_000_000
 
 /// Between frames: finished reports, plugin messages, and edits to tell plugins about.
 /// Returns whether the window needs drawing again.
@@ -237,6 +258,11 @@ fn turn(mut a: App, mut c: Crew, host: u64) -> bool needs { std.sys.Fs, std.sys.
     }
     let _ = a.tell_front()
     let _ = a.tell_edits()
+    let now = std.time.wall_ns()
+    if now - a.ticked >= TICK {
+        a.ticked = now
+        a.tell_time()
+    }
     let asks: Vec<Ask> = []
     if c.pump(mut a, mut asks) { changed = true }
     if asks.len() > 0 { let _ = settle(mut a, mut c, asks, host) }
@@ -370,6 +396,7 @@ pub fn main() -> u8 {
             // The IDE runs itself as the plugins it ships with, so there's one program to install.
             if args[1] == "git" { marrow.git.serve() }
             if args[1] == "markdown" { marrow.markdown.serve() }
+            if args[1] == "review" { marrow.review.serve() }
             return 0
         }
         let o = Options.read(args)

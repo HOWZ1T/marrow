@@ -5,7 +5,10 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 - Everything a user can press runs a command by name through `App.act`. Add features there, not in `view.blood`.
 - Panels are rows of data (`app/panel.blood`). There's one renderer for all of them.
 - A new message or field for plugins goes in `plugin/wire.blood` and `PLUGINS.md` together.
-- `plugins/git` and `plugins/markdown` may use `marrow.plugin` and nothing from `app/`.
+- `plugins/review` never runs or trusts anything in a proposal's copy: not its Git repository, hooks or settings. It reads
+  files, follows no links, and compares with Marrow's own `base`. With a copy open as the project (`App.is_copy`), tests and the
+  Git plugin stay off.
+- `plugins/git`, `plugins/markdown` and `plugins/review` may use `marrow.plugin` and nothing from `app/`.
 - `BOARD.md` lists the features. Move a feature to **In progress** when you start it. Finish it with one commit
   that also moves it to **Done**, and tag that commit `done/NAME`.
 - `ui` skips a node's content when it looks for who hears an input. Work out what an `on_input` handler needs

@@ -32,6 +32,10 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Git**: changes, diffs, staging, commits, pull and push, with bars beside changed lines.
 - **Markdown.** `Ctrl+Shift+V` shows the open Markdown file as a page beside the code, and it follows as
   you type. Links, tables, task lists and highlighted code work. Pictures show as links for now.
+- **Proposals.** Say what should change in the **Review** panel, and Marrow makes a copy of the project for an agent
+  to work in. Your files don't change. Start any agent in the copy: **Copy path** gives you the folder. **Open** shows the copy
+  in another window, without running its tests or Git, since the agent may have changed those. How review will
+  work is in [docs/agent-review.md](docs/agent-review.md).
 - **Plugins.** Panels, commands, keys, colors and layout are all open to change. Git and the Markdown
   preview are plugins themselves. See [PLUGINS.md](PLUGINS.md).
 
@@ -67,6 +71,7 @@ committed.
 | `app/` | The IDE. `app.blood` is its state and commands, `view.blood` draws it, `home.blood` is the start screen, `crew.blood` runs plugins |
 | `plugin/` | The small library that plugins are written with |
 | `plugins/markdown/` | The Markdown preview. Built in and run the same way as Git |
+| `plugins/review/` | Proposals: copies for agents to work in, and what changed in them |
 | `plugins/git/` | The Git plugin. It's built into the program, and runs as a process of its own |
 | `examples/todos/` | A sample plugin to copy |
 | `pkg/` | Blood's window library as source. [Why it's here](pkg/README.md) |
