@@ -101,7 +101,7 @@ test "settings move panels, change keys and colors, and survive mistakes" {
         assert a.panels[a.in_slot(.Right)[0]].id == "files"
         assert runs(a, "Ctrl+G") == "find.file"
         assert runs(a, "Ctrl+P") == ""
-        for c in a.commands { if c.id == "find.file" { assert key_for(c, a.settings.keys) == "ctrl+g" } }
+        for c in a.commands { if c.id == "find.file" { assert key_for(c, a.settings.chosen()) == "ctrl+g" } }
         assert a.palette().accent == rgb(0xff0000)
         assert a.palette().bad == Palette.light().bad
 

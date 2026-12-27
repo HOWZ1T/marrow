@@ -1,0 +1,87 @@
+namespace marrow
+
+const SECOND: i64 = 1_000_000_000
+
+priv fn two_files() -> App needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all("/p")
+    let _ = try std.sys.write_text("/p/a.blood", "a")
+    let _ = try std.sys.write_text("/p/b.blood", "b")
+    let a = App.with("/p", "p", "/cfg")
+    let _ = a.open_file("/p/b.blood")
+    let _ = a.open_file("/p/a.blood")
+    a
+}
+
+test "a file saves itself once typing pauses" {
+    provide { std.sys.MemFs } {
+        let a = two_files()
+        assert !a.autosave(SECOND)
+        a.docs[1].buf.type_text("x")
+        assert !a.autosave(2 * SECOND)
+        a.docs[1].buf.type_text("y")
+        assert !a.autosave(2 * SECOND + SECOND / 2)
+        assert !a.autosave(3 * SECOND)
+        assert a.autosave(4 * SECOND)
+        assert std.sys.Fs.read_text("/p/a.blood")? == "xya"
+        assert !a.docs[1].buf.is_dirty() && !a.autosave(9 * SECOND)
+        // Undo still goes back past a save.
+        assert a.docs[1].buf.undo_step()
+    }
+}
+
+test "leaving a tab or the window saves at once" {
+    provide { std.sys.MemFs } {
+        let a = two_files()
+        a.docs[1].buf.type_text("x")
+        a.active = 0
+        assert a.autosave(SECOND)
+        a.docs[0].buf.type_text("x")
+        assert !a.autosave(SECOND)
+        a.focused = false
+        assert a.autosave(SECOND)
+        assert std.sys.Fs.read_text("/p/b.blood")? == "xb"
+    }
+}
+
+test "it never writes over what something else changed, and says so once" {
+    provide { std.sys.MemFs } {
+        let a = two_files()
+        a.docs[1].buf.type_text("x")
+        std.sys.write_text("/p/a.blood", "theirs")?
+        a.focused = false
+        assert !a.autosave(SECOND)
+        assert std.sys.Fs.read_text("/p/a.blood")? == "theirs"
+        assert a.note.contains("changed on disk") && a.docs[1].buf.is_dirty()
+        a.note = ""
+        assert !a.autosave(5 * SECOND) && a.note == ""
+    }
+}
+
+test "off means off, and settings.json is never saved by itself" {
+    provide { std.sys.MemFs } {
+        let a = two_files()
+        a.settings.autosave = false
+        a.docs[1].buf.type_text("x")
+        a.focused = false
+        assert !a.autosave(SECOND) && !a.save_all()
+        a.settings.autosave = true
+        std.sys.Fs.make_dir_all("/cfg")?
+        std.sys.write_text("/cfg/settings.json", "{}")?
+        let _ = a.save_all()
+        let _ = a.open_file("/cfg/settings.json")
+        a.docs[a.active].buf.type_text("x")
+        assert !a.save_all()
+        assert std.sys.Fs.read_text("/cfg/settings.json")? == "{}"
+    }
+}
+
+test "closing a tab saves instead of asking" {
+    provide { std.sys.MemFs } {
+        let a = two_files()
+        a.docs[1].buf.type_text("x")
+        let asks: Vec<Ask> = []
+        update(mut a, .Run(.CloseTab), mut asks)
+        assert a.docs.len() == 1
+        assert std.sys.Fs.read_text("/p/a.blood")? == "xa"
+    }
+}

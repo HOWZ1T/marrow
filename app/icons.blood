@@ -91,6 +91,11 @@ fn draw_icon(mut v: ui.View<Msg>, key: str, name: str, color: ui.Color) {
                 c.quad_bezier(pt(1.2, 7.0), pt(7.0, 13.4), pt(12.8, 7.0), st)
                 c.arc(pt(7.0, 7.0), 1.8, 0.0, round, st)
             }
+            "keyboard" => {
+                path(mut c, [(1.4, 3.4), (12.6, 3.4), (12.6, 10.6), (1.4, 10.6)], true, st)
+                for x in [3.8f32, 7.0, 10.2] { path(mut c, [(x, 5.8), (x + 0.1, 5.8)], false, st) }
+                path(mut c, [(4.6, 8.4), (9.4, 8.4)], false, st)
+            }
             "back" => path(mut c, [(8.8, 2.8), (4.6, 7.0), (8.8, 11.2)], false, st)
             _ => {}
         }

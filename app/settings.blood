@@ -8,6 +8,11 @@ pub struct Settings {
     pub font_size: f64 = 14.0
     /// Which panels go where, in order. One that isn't listed goes where it asks to.
     pub layout: Layout = Layout {}
+    /// Save files by themselves once typing pauses.
+    pub autosave: bool = true
+    /// The set of shortcuts in use, by name. Empty means the one in `keys`.
+    pub profile: str = ""
+    pub profiles: Map<str, Map<str, str>> = Map.new()
     /// A key such as `ctrl+k`, and the command it runs. An empty command frees the key.
     pub keys: Map<str, str> = Map.new()
     /// Colors that replace the theme's, by name, as `#rrggbb`.

@@ -104,9 +104,6 @@ pub fn bind_all(keys: Map<str, str>, commands: Vec<Command>) -> Vec<Binding> {
 
 /// The key to show for a command: the user's own when there is one.
 pub fn key_for(c: Command, keys: Map<str, str>) -> str {
-    for k in keys.keys_view() { if keys.get_view(k) is .Some(run) && run == c.id { return k.clone() } }
-    let first = c.keys.split(" ")[0].clone()
-    // A key the user gave to something else no longer runs this.
-    if keys.contains(first) || keys.contains(lower_all(first)) { return "" }
-    first
+    let all = keys_for(c, keys)
+    if all.is_empty() { "" } else { all[0].clone() }
 }

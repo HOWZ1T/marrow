@@ -37,6 +37,9 @@ it applies it.
   status bar.
 - **`off`** leaves plugins off, by name. Even `git`.
 
+`autosave` is `true` unless you change it. `keys` holds the Default profile's changes. Named profiles are in
+`profiles`, and `profile` says which one is in use. File, Shortcuts changes all of these for you.
+
 ## Plugins
 
 A plugin is a program that Marrow starts and talks to in lines of JSON. It can be written in any

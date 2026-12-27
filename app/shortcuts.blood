@@ -1,0 +1,314 @@
+/// Changing shortcuts, and keeping sets of them as profiles.
+///
+/// A set only holds what differs from the keys commands come with: a key and the command it runs, or an empty
+/// command for a key that shouldn't run anything. `Default` is the set in `keys`, and named ones are in `profiles`.
+namespace marrow
+
+/// What the page is in the middle of.
+pub struct Shortcuts {
+    query: str = ""
+    /// The command waiting for new keys.
+    recording: str = ""
+    /// Keys that another command has. Pressing them again moves them.
+    want: str = ""
+    /// The name for a new profile, while it's being typed.
+    naming: Option<str> = .None
+}
+
+pub fn Settings.chosen(s: Settings) -> Map<str, str> { if s.profiles.get_view(s.profile) is .Some(p) { p.to_owned() } else { s.keys.clone() } }
+
+/// Keys as people write them: `Ctrl+Shift+K`. Empty when a shortcut can't use them.
+pub fn chord_text(key: ui.KeyIn, mods: ui.Mods) -> str {
+    let name: str = match plain_key(key) {
+        .Char { ch } => if ch > 32 && ch < 127 { std.text.upper(std.text.from_utf8_lossy([ch.to_u8()])) } else { "" }
+        .F { n } => "F$n"
+        .Enter => "Enter", .Escape => "Escape", .Tab => "Tab", .Space => "Space", .Backspace => "Backspace", .Delete => "Delete", .Insert => "Insert"
+        .Home => "Home", .End => "End", .PageUp => "PageUp", .PageDown => "PageDown", .Left => "Left", .Right => "Right", .Up => "Up", .Down => "Down"
+        _ => ""
+    }
+    // Without one of these, a key is for typing or moving.
+    if name.is_empty() || name == "+" || !(mods.cmd || mods.opt || mods.ctrl || (key is .F { .. })) { return "" }
+    "${if mods.cmd { "Ctrl+" } else { "" }}${if mods.ctrl { "Win+" } else { "" }}${if mods.opt { "Alt+" } else { "" }}${if mods.shift { "Shift+" } else { "" }}$name"
+}
+
+fn same_keys(a: str, b: str) -> bool { if parse_key(a) is .Some(x) && parse_key(b) is .Some(y) { x.0 == y.0 && x.1 == y.1 } else { false } }
+
+/// What a set says about some keys: the command they run, or nothing when it doesn't mention them.
+fn said_of(keys: Map<str, str>, chord: str) -> Option<str> {
+    for k in keys.keys_view() { if same_keys(k, chord) && keys.get_view(k) is .Some(run) { return .Some(run.to_owned()) } }
+    .None
+}
+
+fn drop_keys(mut keys: Map<str, str>, chord: str) {
+    let gone: Vec<str> = []
+    for k in keys.keys_view() { if same_keys(k, chord) { gone.push(k.clone()) } }
+    for g in gone { let _ = keys.remove(g) }
+}
+
+fn drop_command(mut keys: Map<str, str>, id: str) {
+    let gone: Vec<str> = []
+    for k in keys.keys_view() { if keys.get_view(k) is .Some(run) && run == id { gone.push(k.clone()) } }
+    for g in gone { let _ = keys.remove(g) }
+}
+
+/// Every key that runs a command, the user's own first.
+pub fn keys_for(c: Command, keys: Map<str, str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in keys.keys_view() { if keys.get_view(k) is .Some(run) && run == c.id { out.push(k.clone()) } }
+    for one in c.keys.split(" ") { if !one.is_empty() && said_of(keys, one) is .None { out.push(one.clone()) } }
+    out
+}
+
+/// Give a command these keys in place of the ones it has.
+pub fn rebind(mut keys: Map<str, str>, c: Command, chord: str) {
+    drop_command(mut keys, c.id)
+    for one in c.keys.split(" ") { if !one.is_empty() && said_of(keys, one) is .None { let _ = keys.insert(one.clone(), "") } }
+    drop_keys(mut keys, chord)
+    if !chord.is_empty() { let _ = keys.insert(chord.clone(), c.id.clone()) }
+}
+
+/// Go back to the keys a command came with, except any that another command has now.
+pub fn restore(mut keys: Map<str, str>, c: Command) {
+    drop_command(mut keys, c.id)
+    for one in c.keys.split(" ") { if !one.is_empty() && said_of(keys, one) == .Some("") { drop_keys(mut keys, one) } }
+}
+
+/// Whether a command's keys differ from the ones it came with.
+pub fn is_changed(c: Command, keys: Map<str, str>) -> bool {
+    let now = keys_for(c, keys)
+    let n: u64 = 0
+    for one in c.keys.split(" ") {
+        if one.is_empty() { continue }
+        n += 1
+        if !(now.any { k => same_keys(k, one) }) { return true }
+    }
+    n != now.len()
+}
+
+// ---- commands ----
+
+fn App.command(a: App, id: str) -> Option<Command> {
+    for c in a.commands { if c.id == id { return .Some(c.clone()) } }
+    .None
+}
+
+fn title_for(c: Command) -> str { if !c.label.is_empty() { c.label.clone() } else if c.id == "find.command" { "Run any command" } else { c.id.clone() } }
+
+/// Change the set in use and keep it. It reads the file again first, as every settings change does.
+fn App.change_keys(mut a: App, f: |mut Map<str, str>|) needs { std.sys.Fs } {
+    let (kept, mistake) = load_settings(a.config)
+    if !mistake.is_empty() {
+        a.complain("settings.json has a mistake in it. Fix that first, so nothing in it gets lost.")
+        return
+    }
+    a.settings = kept
+    let keys = a.settings.chosen()
+    f(mut keys)
+    if a.settings.profiles.contains(a.settings.profile) { let _ = a.settings.profiles.insert(a.settings.profile.clone(), move keys) } else { a.settings.keys = move keys }
+    a.wire()
+    a.save_settings()
+}
+
+fn App.with_shortcuts(mut a: App, f: |mut Shortcuts|) {
+    let .Some(h) = std.mem.take(mut a.home) else { return }
+    h.trouble = ""
+    f(mut h.short)
+    a.home = .Some(move h)
+}
+
+fn App.records(a: App) -> bool { if a.home is .Some(h) { h.page is .Keys && !h.short.recording.is_empty() } else { false } }
+
+/// Keys pressed for the command that's waiting for them.
+fn App.record(mut a: App, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Fs } {
+    let id: str = ""
+    let want: str = ""
+    if a.home is .Some(h) {
+        id = h.short.recording.clone()
+        want = h.short.want.clone()
+    }
+    let none = !(mods.cmd || mods.opt || mods.ctrl || mods.shift)
+    let done = a.command(id) ?? return
+    if key is .Escape && none {
+        a.with_shortcuts { mut s => s.recording = "" }
+        return
+    }
+    if key is .Backspace && none {
+        a.with_shortcuts { mut s => s.recording = "" }
+        a.change_keys { mut keys => rebind(mut keys, done, "") }
+        return
+    }
+    let chord = chord_text(key, mods)
+    if chord.is_empty() {
+        a.complain("Use Ctrl or Alt with another key, or a function key.")
+        return
+    }
+    let owner = find_binding(a.binds, key, mods) ?? ""
+    if !owner.is_empty() && owner != id && want != chord {
+        let who = if a.command(owner) is .Some(c) { title_for(c) } else { owner.clone() }
+        a.with_shortcuts { mut s => s.want = chord.clone() }
+        a.complain("$chord already runs \"$who\". Press it again to use it here instead.")
+        return
+    }
+    a.with_shortcuts { mut s =>
+        s.recording = ""
+        s.want = ""
+    }
+    a.change_keys { mut keys => rebind(mut keys, done, chord) }
+}
+
+/// The page's commands. Returns false for one that isn't.
+fn App.keys_act(mut a: App, run: str, arg: str) -> bool needs { std.sys.Fs } {
+    match run {
+        "keys.change" => a.with_shortcuts { mut s =>
+            s.recording = if s.recording == arg { "" } else { arg.clone() }
+            s.want = ""
+            s.naming = .None
+        }
+        "keys.reset" => {
+            let c = a.command(arg) ?? return true
+            a.with_shortcuts { mut s => s.recording = "" }
+            a.change_keys { mut keys => restore(mut keys, c) }
+        }
+        "keys.reset-all" => a.change_keys { mut keys => keys.clear() }
+        "keys.profile" => a.set_profile(arg)
+        "keys.name" => a.with_shortcuts { mut s =>
+            s.naming = if s.naming is .None { .Some("") } else { .None }
+            s.recording = ""
+        }
+        "keys.save-as" => a.save_profile()
+        "keys.delete" => a.delete_profile(arg)
+        _ => return false
+    }
+    true
+}
+
+fn App.set_profile(mut a: App, name: str) needs { std.sys.Fs } {
+    let (kept, mistake) = load_settings(a.config)
+    if !mistake.is_empty() {
+        a.complain("settings.json has a mistake in it. Fix that first, so nothing in it gets lost.")
+        return
+    }
+    a.settings = kept
+    a.settings.profile = if a.settings.profiles.contains(name) { name.clone() } else { "" }
+    a.wire()
+    a.save_settings()
+}
+
+/// Keep the set in use under a new name, and switch to it.
+fn App.save_profile(mut a: App) needs { std.sys.Fs } {
+    let name: str = ""
+    if a.home is .Some(h) && h.short.naming is .Some(n) { name = n.trim().clone() }
+    if name.is_empty() || std.text.lower(name) == "default" || a.settings.profiles.contains(name) {
+        a.complain(if name.is_empty() { "Give the profile a name first." } else { "There's already a profile called $name." })
+        return
+    }
+    let (kept, mistake) = load_settings(a.config)
+    if !mistake.is_empty() {
+        a.complain("settings.json has a mistake in it. Fix that first, so nothing in it gets lost.")
+        return
+    }
+    a.settings = kept
+    let _ = a.settings.profiles.insert(name.clone(), a.settings.chosen())
+    a.settings.profile = move name
+    a.with_shortcuts { mut s => s.naming = .None }
+    a.wire()
+    a.save_settings()
+}
+
+fn App.delete_profile(mut a: App, name: str) needs { std.sys.Fs } {
+    a.set_profile("")
+    if a.settings.profiles.remove(name) is .Some(_) { a.save_settings() }
+}
+
+fn App.type_shortcut(mut a: App, text: str) {
+    a.with_shortcuts { mut s =>
+        if s.naming is .Some(n) { s.naming = .Some("$n$text") } else if s.recording.is_empty() { s.query.push(text) }
+    }
+}
+
+fn App.erase_shortcut(mut a: App) {
+    a.with_shortcuts { mut s => if s.naming is .Some(n) { s.naming = .Some(drop_last(n)) } else { s.query = drop_last(s.query) } }
+}
+
+// ---- the page ----
+
+fn page_keys(a: App, h: Home, p: Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
+    let name = ink(mut v, p.text, face(13.5))
+    let soft = ink(mut v, p.muted, face(13.0))
+    let s: view Shortcuts = h.short
+    page_title(p, "Shortcuts", mut v)
+    let named = a.settings.profiles.contains(a.settings.profile)
+    v.row("profiles", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 42.0 }, align: .Center, gap: 10.0 }) { mut v =>
+        v.text("l", "Profile", name)
+        let box = choices_box(p, mut v)
+        v.row("c", box) { mut v =>
+            choice(p, "default", "Default", !named, "keys.profile", "", mut v)
+            for n in a.settings.profiles.keys_view() { choice(p, "p-$n", n, a.settings.profile == n, "keys.profile", n, mut v) }
+        }
+        v.space()
+        if s.naming is .None {
+            push_button(p, "new", "Save as", false, "keys.name", "", mut v)
+            if named { ask_button(p, "delete", "Delete", "keys.delete", a.settings.profile, "Delete the ${a.settings.profile} profile? Press Delete again to go ahead.", mut v) }
+            ask_button(p, "reset", "Reset all", "keys.reset-all", "", "Go back to the keys Marrow comes with in this profile? Press Reset all again to go ahead.", mut v)
+        }
+    }
+    if s.naming is .Some(n) {
+        v.row("naming", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 46.0 }, align: .Center, gap: 10.0 }) { mut v =>
+            text_box(p, "box", n, "A name for this set of shortcuts", true, 0.0, "", "", mut v)
+            push_button(p, "save", "Save", true, "keys.save-as", "", mut v)
+            push_button(p, "cancel", "Cancel", false, "keys.name", "", mut v)
+        }
+    }
+    v.row("find", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 50.0 }, align: .Center }) { mut v =>
+        text_box(p, "box", s.query, "Search commands or keys", s.naming is .None && s.recording.is_empty(), 0.0, "", "", mut v)
+    }
+    let trouble: str = if !h.trouble.is_empty() { h.trouble.clone() } else if !s.recording.is_empty() { "Press the new keys. Backspace leaves the command without any, and Escape cancels." } else { "" }
+    v.row("say", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 24.0 }, align: .Center }) { mut v => v.text("t", trouble, ink(mut v, if h.trouble.is_empty() { p.accent } else { p.bad }, face(13.0))) }
+    let keys = a.settings.chosen()
+    let want = std.text.lower(s.query.trim())
+    let row = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 6.0, clip_children: true })
+    let live = v.style(ui.Style { bg: .Some(p.raised), radius: 6.0, clip_children: true })
+    let room = tall - 200.0 - (if s.naming is .Some(_) { 46.0 } else { 0.0 })
+    v.scroll("scroll", ui.Box.fixed(w + 24.0, std.num.max(room, 120.0))) { mut v =>
+        for c in a.commands {
+            let title = title_for(c)
+            let have = keys_for(c, keys)
+            if !want.is_empty() && !std.text.lower(title).contains(want) && !(have.any { k => std.text.lower(k).contains(want) }) { continue }
+            let now = s.recording == c.id
+            v.row(c.id, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 36.0 }, align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0), style: if now { live } else { row } }) { mut v =>
+                v.text("n", title, name)
+                v.space()
+                if now { v.text("w", "Waiting for keys", soft) } else {
+                    for i in 0..have.len() { key_cap(p, i, have[i], mut v) }
+                    if is_changed(c, keys) { small_button(p, "back", "Reset", "keys.reset", c.id, mut v) }
+                }
+                small_button(p, "set", if now { "Cancel" } else { "Change" }, "keys.change", c.id, mut v)
+            }
+        }
+    }
+}
+
+fn key_cap(p: Palette, i: u64, text: str, mut v: ui.View<Msg>) {
+    let cap = v.style(ui.Style { bg: .Some(p.side_bg), border: .Some(p.line), border_w: 1.0, radius: 4.0 })
+    let ink = ink(mut v, p.muted, mono(11.5))
+    v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: cap }) { mut v => v.text("t", text, ink) }
+}
+
+fn small_button(p: Palette, key: str, label: str, run: str, arg: str, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { hover_bg: .Some(p.line), radius: 4.0 })
+    let text = ink(mut v, p.muted, face(12.5))
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style }) { mut v =>
+        v.on_click(press(run, arg))
+        v.text("t", label, text)
+    }
+}
+
+/// A button that has to be pressed twice.
+fn ask_button(p: Palette, key: str, label: str, run: str, arg: str, confirm: str, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(p.raised), hover_bg: .Some(ui.Color.over_srgb(p.raised, p.text, 0.1)), border: .Some(p.line), border_w: 1.0, radius: 6.0 })
+    let text = ink(mut v, p.text, face(13.5))
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style }) { mut v =>
+        v.on_click(.Act { run: run.clone(), arg: arg.clone(), confirm: confirm.clone(), owner: .None })
+        v.text("t", label, text)
+    }
+}

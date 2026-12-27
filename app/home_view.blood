@@ -22,12 +22,13 @@ fn draw_home(a: App, h: Home, p: Palette, w: f32, tall: f32, mut v: ui.View<Msg>
             rail_item(f, "projects", "folder", "Projects", h.page is .Projects, "project.recent", mut v)
             rail_item(f, "new", "plus", "New project", h.page is .New, "project.new", mut v)
             rail_item(f, "settings", "sliders", "Settings", h.page is .Settings, "settings.show", mut v)
+            rail_item(f, "keys", "keyboard", "Shortcuts", h.page is .Keys, "settings.keys", mut v)
             v.space()
             if !a.root.is_empty() { rail_item(f, "back", "back", "Back to ${a.name}", false, "project.back", mut v) }
         }
         v.stack("page-box", ui.Box { style: base, ..ui.Box.fixed(page_w, tall) }) { mut v =>
             // The picture only shows where the window leaves room beside the page.
-            if !(h.page is .Settings) && page_w > 1000.0 && tall > 560.0 {
+            if !(h.page is .Settings | .Keys) && page_w > 1000.0 && tall > 560.0 {
                 v.row("art", ui.Box { pad: ui.Insets { left: page_w - 330.0, top: tall - 430.0, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(page_w, tall) }) { mut v =>
                     draw_slice(mut v, "slice", 620.0, CELLS_ART, SliceInk.art(p.light))
                 }
@@ -36,6 +37,7 @@ fn draw_home(a: App, h: Home, p: Palette, w: f32, tall: f32, mut v: ui.View<Msg>
                 match h.page {
                     .Projects => page_projects(a, h, p, wide, tall - 44.0, mut v)
                     .New => page_new(a, h, p, wide, mut v)
+                    .Keys => page_keys(a, h, p, if room > 760.0 { 760.0 } else { room }, tall - 44.0, mut v)
                     .Settings => page_settings(a, h, p, wide, tall - 44.0, mut v)
                 }
             }
@@ -261,6 +263,22 @@ fn page_settings(a: App, h: Home, p: Palette, w: f32, tall: f32, mut v: ui.View<
             v.row("n", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v => v.text("t", "$size", name) }
             push_button(p, "more", "Larger", false, "settings.set", "font_size=${size + 1}", mut v)
         }
+        section(p, "s-edit", "Editing", mut v)
+        v.row("autosave", line) { mut v =>
+            v.text("l", "Save automatically", name)
+            v.text("d", "When typing pauses or you switch away", soft)
+            v.space()
+            let box = choices_box(p, mut v)
+            v.row("c", box) { mut v =>
+                choice(p, "on", "On", a.settings.autosave, "settings.set", "autosave=on", mut v)
+                choice(p, "off", "Off", !a.settings.autosave, "settings.set", "autosave=off", mut v)
+            }
+        }
+        v.row("keys", line) { mut v =>
+            v.text("l", "Shortcuts", name)
+            v.space()
+            push_button(p, "b", "Change shortcuts", false, "settings.keys", "", mut v)
+        }
         section(p, "s-panels", "Panels", mut v)
         for q in a.placeable() {
             v.row("p-${q.0}", line) { mut v =>
@@ -288,7 +306,7 @@ fn page_settings(a: App, h: Home, p: Palette, w: f32, tall: f32, mut v: ui.View<
                 }
             }
         }
-        section(p, "s-more", "Keys, colors and the rest", mut v)
+        section(p, "s-more", "Colors and the rest", mut v)
         v.row("about", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } }) { mut v => v.text("t", "Everything here is kept in ${a.short_path(settings_path(a.config))}", soft) }
         v.row("edit", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 40.0 } }) { mut v => push_button(p, "file", "Edit settings.json", false, "settings.open", "", mut v) }
     }

@@ -36,6 +36,10 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
   to work in. Your files don't change. Start any agent in the copy: **Copy path** gives you the folder. **Open** shows the copy
   in another window, without running its tests or Git, since the agent may have changed those. How review will
   work is in [docs/agent-review.md](docs/agent-review.md).
+- **Autosave.** Files save by themselves a second after typing pauses, or when you switch away. Marrow never writes
+  over a file that something else changed. Turn it off in Settings.
+- **Your own shortcuts.** File, Shortcuts lists every command. Change its keys there, and keep sets of them as
+  profiles.
 - **Plugins.** Panels, commands, keys, colors and layout are all open to change. Git and the Markdown
   preview are plugins themselves. See [PLUGINS.md](PLUGINS.md).
 
@@ -44,7 +48,7 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 | Keys | Does |
 |---|---|
 | Ctrl+P, Ctrl+Shift+P, Ctrl+Shift+O | Go to a file, a command, a definition in this file |
-| Ctrl+S, F5 | Save and check, check now |
+| Ctrl+S, F5 | Save and check now, check without saving |
 | F8 | Go to the next problem |
 | Alt+F, Alt+E and so on | Open a menu |
 | Shift and the wheel | Scroll sideways |

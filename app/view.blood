@@ -636,7 +636,7 @@ fn paint_welcome(a: App, p: Palette, width: f32, height: f32, mut v: ui.View<Msg
             v.row_ix(i, ui.Box { w: .Fixed { pt: 340.0 }, align: .Center }) { mut v =>
                 v.text("l", c.label, label)
                 v.space()
-                v.text("k", key_for(c, a.settings.keys), keys)
+                v.text("k", key_for(c, a.settings.chosen()), keys)
             }
         }
     }
@@ -734,7 +734,7 @@ fn draw_finder(a: App, f: Finder, p: Palette, width: f32, mut v: ui.View<Msg>) {
                         v.text("n", f.items[pick], name)
                         if f.kind is .Commands {
                             v.space()
-                            v.text("k", key_for(all[pick], a.settings.keys), keys)
+                            v.text("k", key_for(all[pick], a.settings.chosen()), keys)
                         }
                     }
                 }

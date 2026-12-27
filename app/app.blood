@@ -30,6 +30,11 @@ pub struct Doc {
     tall: u64 = 1
     /// The revision plugins last heard about.
     told: u64 = 1
+    /// The edit seen last and when, in nanoseconds, to tell when typing pauses.
+    rev_at: u64 = 1
+    edited: i64 = 0
+    /// The edit that couldn't be saved by itself. The next one tries again.
+    stuck: u64 = 0
 }
 
 const MARK_EVERY: u64 = 64
@@ -80,6 +85,7 @@ pub enum Cmd {
     ToggleSide, TogglePanel, NextProblem
     RunChecks, ToggleTheme, FollowTheme, Reload, OpenSettings, ReloadPlugins, Quit
     ShowProjects, NewProject, BrowseFolder, ShowSettings
+    ShowKeys
 }
 
 pub enum Msg {
@@ -189,6 +195,8 @@ pub struct App {
     clip: str = ""
     /// The mouse button went down in the code and is still held.
     selecting: bool = false
+    /// The window is the one in front.
+    focused: bool = true
     grab: Option<Grab> = .None
     pan: Option<Pan> = .None
     /// What a second press would go ahead with: discarding a tab, overwriting a file, and so on.
@@ -305,6 +313,7 @@ fn built() -> Vec<Built> {
         Built { cmd: .Reload, id: "file.reload", label: "Reload files from disk", keys: "" }
         Built { cmd: .OpenSettings, id: "settings.open", label: "Edit settings.json", keys: "" }
         Built { cmd: .ShowSettings, id: "settings.show", label: "Settings", keys: "Ctrl+," }
+        Built { cmd: .ShowKeys, id: "settings.keys", label: "Change shortcuts", keys: "" }
         Built { cmd: .ShowProjects, id: "project.recent", label: "Open a recent project", keys: "Ctrl+R" }
         Built { cmd: .NewProject, id: "project.new", label: "New project", keys: "Ctrl+Shift+N" }
         Built { cmd: .BrowseFolder, id: "project.browse", label: "Open a folder", keys: "Ctrl+O" }
@@ -322,7 +331,7 @@ pub fn App.wire(mut a: App) {
         out.push(Command { id: "show.${p.id}", label: "Show ${p.title}", keys: move keys })
     }
     for c in a.plugin_commands { out.push(c.clone()) }
-    a.binds = bind_all(a.settings.keys, out)
+    a.binds = bind_all(a.settings.chosen(), out)
     a.commands = move out
 }
 
@@ -1142,6 +1151,7 @@ priv fn jump_to_test(mut d: Doc, full: str) -> bool {
 fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
     match cmd {
         .Quit => {
+            let _ = a.save_all()
             for d in a.docs {
                 if d.buf.is_dirty() && a.armed != "quit" {
                     a.armed = "quit"
@@ -1161,6 +1171,7 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
         .Reload => a.reload_files()
         .OpenSettings => open_settings(mut a, mut asks)
         .ShowSettings => a.go_home(.Settings)
+        .ShowKeys => a.go_home(.Keys)
         .ShowProjects => a.go_home(.Projects)
         .NewProject => a.go_home(.New)
         .BrowseFolder => asks.push(.Browse { place: false })
@@ -1186,6 +1197,7 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
         }
         .CloseTab => {
             let i = a.active
+            let _ = a.save_all()
             close_tab(mut a, i)
         }
         .NextTab => if a.docs.len() > 0 { a.active = (a.active + 1) % a.docs.len() }
@@ -1345,6 +1357,10 @@ fn field_key(mut a: App, i: u64, key: ui.KeyIn, mut asks: Vec<Ask>, ext: Extent)
 }
 
 fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if a.records() {
+        a.record(key, mods)
+        return
+    }
     if a.menu is .Some(_) {
         menu_key(mut a, key, mut asks, ext)
         return
@@ -1353,7 +1369,8 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
         finder_key(mut a, key, mut asks, ext)
         return
     }
-    if a.menu_letter(key, mods) is .Some(i) {
+    // A shortcut of the user's own comes before the letter of a menu.
+    if a.menu_letter(key, mods) is .Some(i) && find_binding(a.binds, key, mods) is .None {
         a.menu = .Some(MenuAt { menu: i })
         return
     }
@@ -1490,7 +1507,10 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             a.active = i
             a.typing = ""
         }
-        .CloseAt(i) => close_tab(mut a, i)
+        .CloseAt(i) => {
+            let _ = a.save_all()
+            close_tab(mut a, i)
+        }
         .Pick(i) => {
             if std.mem.take(mut a.finder) is .Some(f) {
                 f.at = i

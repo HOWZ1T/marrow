@@ -27,7 +27,7 @@ pub struct MenuAt { pub menu: u64, pub item: Option<u64> = .None }
 /// The IDE's own menus: a command and what to call it there. `-` draws a line, and `panels` lists them.
 fn own_menus() -> Vec<(str, Vec<(str, str)>)> {
     [
-        ("File", [("project.new", "New project"), ("project.browse", "Open a folder"), ("project.recent", "Open recent"), ("-", ""), ("file.save", "Save"), ("file.reload", "Reload from disk"), ("file.close", "Close tab"), ("-", ""), ("settings.show", "Settings"), ("settings.open", "Edit settings.json"), ("-", ""), ("app.quit", "Quit")])
+        ("File", [("project.new", "New project"), ("project.browse", "Open a folder"), ("project.recent", "Open recent"), ("-", ""), ("file.save", "Save"), ("file.reload", "Reload from disk"), ("file.close", "Close tab"), ("-", ""), ("settings.show", "Settings"), ("settings.keys", "Shortcuts"), ("settings.open", "Edit settings.json"), ("-", ""), ("app.quit", "Quit")])
         ("Edit", [("edit.undo", "Undo"), ("edit.redo", "Redo"), ("-", ""), ("edit.cut", "Cut"), ("edit.copy", "Copy"), ("edit.paste", "Paste"), ("-", ""), ("find.text", "Find"), ("find.next", "Find next"), ("find.previous", "Find previous"), ("-", ""), ("edit.select-all", "Select all"), ("edit.select-line", "Select line"), ("edit.next-match", "Add next match"), ("edit.cursor-above", "Add cursor above"), ("edit.cursor-below", "Add cursor below"), ("-", ""), ("edit.comment", "Comment lines"), ("edit.line-up", "Move line up"), ("edit.line-down", "Move line down")])
         ("View", [("view.side", "Sidebar"), ("view.bottom", "Bottom panel"), ("-", ""), ("panels", ""), ("-", ""), ("view.theme", "Choose a theme"), ("view.light", "Switch light or dark"), ("view.system", "Follow the system"), ("-", ""), ("view.next-tab", "Next tab"), ("view.previous-tab", "Previous tab")])
         ("Go", [("find.file", "Go to file"), ("find.definition", "Go to definition"), ("go.problem", "Next problem"), ("-", ""), ("find.command", "Run any command")])
@@ -90,7 +90,7 @@ pub fn App.menus(a: App) -> Vec<Menu> {
 }
 
 fn App.keys_of(a: App, run: str) -> str {
-    for c in a.commands { if c.id == run { return key_for(c, a.settings.keys) } }
+    for c in a.commands { if c.id == run { return key_for(c, a.settings.chosen()) } }
     ""
 }
 

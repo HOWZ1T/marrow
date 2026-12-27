@@ -88,6 +88,7 @@ test "leaving unsaved work for another project takes a second press" {
         let _ = try std.sys.write_text("/u/code/ledger/main.blood", "fn a() {}")
         let a = App.with("/u/code/ledger", "ledger", "/cfg")
         a.user = first.user.clone()
+        a.settings.autosave = false
         let _ = a.open_file("/u/code/ledger/main.blood")
         write(mut a, "x")
         let _ = doing(mut a, "project.recent", "")

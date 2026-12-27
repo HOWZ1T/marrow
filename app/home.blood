@@ -3,7 +3,7 @@
 namespace marrow
 
 @derive(Copy, Eq)
-pub enum Page { Projects, New, Settings }
+pub enum Page { Projects, New, Settings, Keys }
 
 @derive(Copy, Eq)
 pub enum ProjectKind { Program, Library, Workspace }
@@ -38,6 +38,7 @@ pub struct Home {
     kind: ProjectKind = .Program
     git: bool = true
     spot: Spot = .Name
+    short: Shortcuts = Shortcuts {}
     /// What's wrong with the form, or why something didn't work.
     trouble: str = ""
 }
@@ -135,6 +136,7 @@ pub fn App.go_home(mut a: App, page: Page) needs { std.sys.Fs } {
     if std.mem.take(mut a.home) is .Some(h) {
         h.page = page
         h.trouble = ""
+        h.short = Shortcuts {}
         a.home = .Some(move h)
     }
 }
@@ -167,6 +169,7 @@ fn App.ask_open(mut a: App, path: str, mut asks: Vec<Ask>) needs { std.sys.Fs } 
         a.home = .None
         return
     }
+    let _ = a.save_all()
     let key = "leave:$full"
     for i in 0..a.docs.len() {
         if a.docs[i].buf.is_dirty() && a.armed != key {
@@ -255,6 +258,8 @@ fn App.set_setting(mut a: App, text: str, mut asks: Vec<Ask>) needs { std.sys.Fs
         let size = number(value) ?? return
         if size < 8 || size > 40 { return }
         a.settings.font_size = size.to_f64()
+    } else if name == "autosave" {
+        a.settings.autosave = value == "on"
     } else if name.starts_with("panel.") {
         let slot = Slot.named(value) ?? return
         a.settings.layout.move_to(name[6..name.len()].clone(), slot)
@@ -317,10 +322,14 @@ fn upper_first(s: str) -> str {
 
 /// Commands that make sense while the start screen is up.
 fn works_at_home(run: str) -> bool {
-    run.starts_with("project.") || run.starts_with("settings.") || run.starts_with("app.") || run == "view.theme" || run == "view.light" || run == "view.system"
+    run.starts_with("project.") || run.starts_with("settings.") || run.starts_with("keys.") || run.starts_with("app.") || run == "view.theme" || run == "view.light" || run == "view.system"
 }
 
 fn home_type(mut a: App, text: str) {
+    if a.home is .Some(h) && h.page is .Keys {
+        a.type_shortcut(text)
+        return
+    }
     let .Some(h) = std.mem.take(mut a.home) else { return }
     h.trouble = ""
     match h.page {
@@ -332,12 +341,16 @@ fn home_type(mut a: App, text: str) {
             .Name => h.name.push(text)
             .Place => h.place.push(text)
         }
-        .Settings => {}
+        .Settings | .Keys => {}
     }
     a.home = .Some(move h)
 }
 
 fn home_erase(mut a: App) {
+    if a.home is .Some(h) && h.page is .Keys {
+        a.erase_shortcut()
+        return
+    }
     let .Some(h) = std.mem.take(mut a.home) else { return }
     h.trouble = ""
     match h.page {
@@ -349,7 +362,7 @@ fn home_erase(mut a: App) {
             .Name => h.name = drop_last(h.name)
             .Place => h.place = drop_last(h.place)
         }
-        .Settings => {}
+        .Settings | .Keys => {}
     }
     a.home = .Some(move h)
 }
@@ -372,7 +385,9 @@ fn home_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut asks: Vec<Ask>) needs 
         .Space => home_type(mut a, " ")
         .Backspace => home_erase(mut a)
         .Escape => {
-            if page is .Projects && !empty {
+            if page is .Keys && a.home is .Some(h) && ((h.short.naming is .Some(_)) || !h.short.query.is_empty()) {
+                a.with_shortcuts { mut s => if s.naming is .Some(_) { s.naming = .None } else { s.query = "" } }
+            } else if page is .Projects && !empty {
                 if std.mem.take(mut a.home) is .Some(h) {
                     h.query = ""
                     h.trouble = ""
@@ -385,6 +400,7 @@ fn home_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut asks: Vec<Ask>) needs 
             .Projects => if !open.is_empty() { a.ask_open(open, mut asks) }
             .New => a.ask_create(mut asks)
             .Settings => {}
+            .Keys => if a.home is .Some(h) && (h.short.naming is .Some(_)) { let _ = a.keys_act("keys.save-as", "") }
         }
         .Up | .Down | .Tab => {
             if std.mem.take(mut a.home) is .Some(h) {
@@ -426,7 +442,7 @@ fn App.home_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool need
         }
         "project.place" => asks.push(.Browse { place: true })
         "settings.set" => a.set_setting(arg, mut asks)
-        _ => return false
+        _ => return a.keys_act(run, arg)
     }
     true
 }

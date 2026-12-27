@@ -1,0 +1,86 @@
+namespace marrow
+
+priv fn cmd(id: str, keys: str) -> Command { Command { id: id.clone(), label: id.clone(), keys: keys.clone() } }
+
+test "keys are written the way they're read" {
+    for text in ["Ctrl+K", "Ctrl+Alt+Shift+F5", "F8", "Alt+Up", "Ctrl+/", "Ctrl+,", "Shift+F3"] {
+        assert parse_key(text) is .Some((key, mods)) && chord_text(key, mods) == text
+    }
+    // These are for typing and moving.
+    assert chord_text(.Char { ch: 'a' }, ui.Mods {}) == ""
+    assert chord_text(.Char { ch: 'a' }, ui.Mods { shift: true }) == ""
+    assert chord_text(.Enter, ui.Mods {}) == ""
+}
+
+test "new keys replace the old ones, and a reset brings those back" {
+    let keys: Map<str, str> = Map.new()
+    let redo = cmd("redo", "Ctrl+Y Ctrl+Shift+Z")
+    let save = cmd("save", "Ctrl+S")
+    let list = [redo.clone(), save.clone()]
+    assert keys_for(redo, keys) == ["Ctrl+Y", "Ctrl+Shift+Z"] && !is_changed(redo, keys)
+    rebind(mut keys, redo, "Ctrl+R")
+    assert keys_for(redo, keys) == ["Ctrl+R"] && is_changed(redo, keys)
+    let binds = bind_all(keys, [redo.clone(), save.clone()])
+    assert find_binding(binds, .Char { ch: 'y' }, ui.Mods { cmd: true }) == .Some("")
+    assert find_binding(binds, .Char { ch: 'r' }, ui.Mods { cmd: true }) == .Some("redo")
+    // Taking another command's keys leaves that one without.
+    rebind(mut keys, redo, "Ctrl+S")
+    assert keys_for(save, keys).is_empty() && key_for(save, keys) == ""
+    assert keys_for(redo, keys) == ["Ctrl+S"]
+    // Resetting the other one doesn't take them back.
+    restore(mut keys, save)
+    assert keys_for(redo, keys) == ["Ctrl+S"]
+    restore(mut keys, redo)
+    assert keys.is_empty()
+    for c in list { assert !is_changed(c, keys) }
+    rebind(mut keys, save, "")
+    assert keys_for(save, keys).is_empty() && is_changed(save, keys)
+    // Its own keys given back count as unchanged.
+    rebind(mut keys, save, "Ctrl+S")
+    assert keys_for(save, keys) == ["Ctrl+S"] && !is_changed(save, keys)
+}
+
+priv fn press_at(mut a: App, text: str) needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    if parse_key(text) is .Some((key, mods)) { update(mut a, .Key { key, mods, ext: Extent {} }, mut asks) }
+}
+
+priv fn run_at(mut a: App, run: str, arg: str) needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    update(mut a, .Act { run: run.clone(), arg: arg.clone(), confirm: "", owner: .None }, mut asks)
+}
+
+test "recording asks before it takes another command's keys, and profiles keep sets apart" {
+    provide { std.sys.MemFs } {
+        let a = App.with("/p", "p", "/cfg")
+        a.go_home(.Keys)
+        run_at(mut a, "keys.change", "edit.comment")
+        // Keys go to the page now, not to what they usually do.
+        press_at(mut a, "Alt+F")
+        assert a.menu is .None
+        assert a.settings.chosen().get_view("Alt+F") is .Some(_)
+        run_at(mut a, "keys.change", "edit.comment")
+        press_at(mut a, "Ctrl+S")
+        assert a.home is .Some(h) && h.trouble.contains("Save") && h.short.recording == "edit.comment"
+        press_at(mut a, "Ctrl+S")
+        assert a.home is .Some(h) && h.short.recording == ""
+        assert a.settings.chosen().get_view("Ctrl+S") is .Some(run) && run == "edit.comment"
+
+        // A new profile starts as a copy, and changes in it stay there.
+        run_at(mut a, "keys.name", "")
+        let asks: Vec<Ask> = []
+        update(mut a, .Text { text: "Mine", ext: Extent {} }, mut asks)
+        press_at(mut a, "Enter")
+        assert a.settings.profile == "Mine" && a.settings.chosen().len() == a.settings.keys.len()
+        run_at(mut a, "keys.reset-all", "")
+        assert a.settings.chosen().is_empty() && !a.settings.keys.is_empty()
+        run_at(mut a, "keys.profile", "")
+        assert a.settings.chosen().get_view("Ctrl+S") is .Some(_)
+
+        // All of it is there next time.
+        let b = App.with("/p", "p", "/cfg")
+        assert b.settings.profiles.contains("Mine") && b.settings.keys.len() == a.settings.keys.len()
+        run_at(mut a, "keys.delete", "Mine")
+        assert App.with("/p", "p", "/cfg").settings.profiles.is_empty()
+    }
+}
