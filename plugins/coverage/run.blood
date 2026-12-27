@@ -1,0 +1,214 @@
+/// One measurement, from the copy to the result. It takes a few steps, with a program running in each, so `step`
+/// is called again and again and never waits.
+namespace marrow.coverage
+
+pub enum Stage { Idle, Checking, Testing }
+
+linear struct Job { child: Option<std.sys.IoChild> }
+
+pub struct Measure {
+    pub root: str
+    /// Marrow's folder for this project.
+    pub home: str
+    pub leave: Vec<str> = []
+    pub list: Vec<Source> = []
+    pub stage: Stage = .Idle
+    /// How often the copy has been checked, taking markers out of what didn't compile.
+    pub rounds: u64 = 0
+    pub out: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// How a step went.
+pub enum Went { On, Done, Wrong(str) }
+
+const ROUNDS: u64 = 8
+
+pub fn Job.new() -> Job { Job { child: .None } }
+
+fn Job.put(mut j: Job, move next: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    let old = std.mem.replace(mut j.child, move next)
+    match move old {
+        .Some(k) => k.abort()
+        .None => {}
+    }
+}
+
+pub fn Job.stop(mut j: Job) needs { std.sys.Process } { j.put(.None) }
+
+pub fn Job.close(move j: Job) needs { std.sys.Process } {
+    let Job { child } = move j
+    match move child {
+        .Some(k) => k.abort()
+        .None => {}
+    }
+}
+
+/// Make the copy, and start checking it.
+pub fn Measure.start(mut m: Measure, mut j: Job) -> Went needs { std.sys.Fs, std.sys.Process } {
+    let copy = "${m.home}/copy"
+    m.rounds = 0
+    match try mirror(m.root, copy, m.leave) {
+        .Ok(list) => m.list = move list
+        .Err(why) => return .Wrong("Can't copy the project: ${why.path} ${why.kind}")
+    }
+    if m.list.is_empty() { return .Wrong("There's no Blood code here to measure") }
+    m.check(mut j)
+}
+
+fn Measure.check(mut m: Measure, mut j: Job) -> Went needs { std.sys.Fs, std.sys.Process } {
+    let copy = "${m.home}/copy"
+    if (try write_marks(m.root, copy, "${m.home}/hits", m.list)) is .Err(why) { return .Wrong("Can't write the copy: ${why.path} ${why.kind}") }
+    m.stage = .Checking
+    m.rounds += 1
+    if m.rounds == 1 {
+        // The marker is a package like any other, so the lock has to know about it.
+        let lock = std.sys.command("blood")
+        for a in ["pkg", "lock"] { std.sys.arg(mut lock, a) }
+        std.sys.in_dir(mut lock, copy)
+        std.sys.timeout(mut lock, 60_000_000_000)
+        let _ = try std.sys.Process.run_status(lock)
+    }
+    if m.run(mut j, ["--json", "--all-errors", "check"], []) { .On } else { .Wrong("Can't run blood") }
+}
+
+fn Measure.run(mut m: Measure, mut j: Job, args: [str], env: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("blood")
+    for a in args { std.sys.arg(mut cmd, a) }
+    if !env.is_empty() { cmd.env = .Some(env.clone()) }
+    std.sys.in_dir(mut cmd, "${m.home}/copy")
+    m.out.clear()
+    let got = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false })
+    match move got {
+        .Ok(child) => {
+            j.put(.Some(move child))
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+/// Read what has arrived. True once the program is done.
+fn Measure.finished(mut m: Measure, mut j: Job) -> bool needs { std.sys.Process } {
+    let held = std.mem.replace(mut j.child, .None)
+    match move held {
+        .None => true
+        .Some(k) => {
+            for _ in 0..64u64 {
+                let n = try { k.read_stdout_within(mut m.out, 0)? } catch {
+                    std.sys.IoError { kind, .. } => if kind is .TimedOut | .WouldBlock {
+                        j.put(.Some(move k))
+                        return false
+                    } else { 0 }
+                }
+                if n == 0 {
+                    let _ = try k.close_exit()
+                    return true
+                }
+            }
+            j.put(.Some(move k))
+            false
+        }
+    }
+}
+
+@derive(std.Json)
+struct CheckReport { ok: bool = false, diagnostics: Vec<str> = [], message: str = "" }
+
+/// Take the next step, if the program at work has finished.
+pub fn Measure.step(mut m: Measure, mut j: Job) -> Went needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if m.stage is .Idle || !m.finished(mut j) { return .On }
+    let text = std.text.from_utf8_lossy(m.out.view_of())
+    if m.stage is .Testing {
+        m.stage = .Idle
+        return .Done
+    }
+    let r = std.json.decode<CheckReport>(text) ?? CheckReport { message: text }
+    if r.ok { return m.test(mut j) }
+    if m.rounds > ROUNDS || !m.spare(r.diagnostics) {
+        m.stage = .Idle
+        let why = if r.diagnostics.is_empty() { r.message.clone() } else { r.diagnostics[0].split("\n")[0].clone() }
+        return .Wrong("The project has to check without problems first. $why")
+    }
+    m.check(mut j)
+}
+
+/// The file and line in `--> src/a.blood:4:10`.
+fn place_in(line: str) -> Option<(str, u64)> {
+    if !line.starts_with("--> ") { return .None }
+    let place = line.replace("--> ", "").replace("\\", "/")
+    let a = place.rfind(":") ?? return .None
+    let b = place[0..a].rfind(":") ?? return .None
+    let row = std.num.parse_u64(place[(b + 1)..a]) ?? return .None
+    .Some((place[0..b].clone(), row))
+}
+
+/// Take the markers out of the functions that don't compile with them. Returns false when that's none.
+fn Measure.spare(mut m: Measure, diagnostics: Vec<str>) -> bool {
+    let any = false
+    for d in diagnostics {
+        for l in d.split("\n") {
+            let (path, row) = place_in(l.trim()) ?? continue
+            for i in 0..m.list.len() {
+                // Markers don't add lines, so a line here is that line in the project.
+                if m.list[i].path == path && m.list[i].blocks.fun_at(if row > 0 { row - 1 } else { 0 }) is .Some(f) && m.list[i].plain.insert(f) { any = true }
+            }
+        }
+    }
+    any
+}
+
+fn Measure.test(mut m: Measure, mut j: Job) -> Went needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let real = real_cc() ?? return .Wrong("Can't find Clang, which measuring needs. Set BLOOD_CC to where it is.")
+    let _ = try std.sys.Fs.remove("${m.home}/hits")
+    let tool = stand_in(m.home) ?? return .Wrong("Can't set up the stand-in for the C compiler in ${m.home}")
+    m.stage = .Testing
+    // `blood` can compile tests by itself too, but then the stand-in has no say.
+    // Tests that need Blood's own interpreter can't be counted, and are refused here.
+    let env: Vec<str> = ["BLOOD_CC=$tool", "MARROW_CC=$real", "BLOOD_NO_VERDICT_CACHE=1", "BLOOD_TEST_CC=clang"]
+    for v in std.sys.Env.vars() {
+        let name = std.text.upper(v.0)
+        if !name.is_empty() && name != "BLOOD_CC" && name != "MARROW_CC" && name != "BLOOD_NO_VERDICT_CACHE" && name != "BLOOD_TEST_CC" && name != "BLOOD_TEST_VM" { env.push("${v.0}=${v.1}") }
+    }
+    if m.run(mut j, ["--json", "test", "--engine", "native"], env) { .On } else { .Wrong("Can't run blood") }
+}
+
+/// This program, under a name that `blood` takes for Clang.
+fn stand_in(home: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let me = std.sys.Process.self_path() ?? return .None
+    let to = "$home/tool/clang${if std.os.target() is .Windows { ".exe" } else { "" }}"
+    let a = std.sys.Fs.lstat(me) ?? return .None
+    if (try std.sys.Fs.lstat(to)).ok() is .Some(b) && b.len == a.len && b.modified.ns >= a.modified.ns { return .Some(to) }
+    try {
+        std.sys.Fs.make_dir_all("$home/tool")?
+        let _ = std.sys.Fs.copy_file(me, to)?
+        .Some(to)
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// The C compiler `blood` would use by itself.
+fn real_cc() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let win = std.os.target() is .Windows
+    let end: str = if win { ".exe" } else { "" }
+    let names: Vec<str> = []
+    if std.sys.Env.var("BLOOD_CC") is .Some(own) && !own.is_empty() {
+        if own.contains("/") || own.contains("\\") { return .Some(own) }
+        names.push(if win && !own.ends_with(".exe") { "$own.exe" } else { own })
+    }
+    names.push("clang$end")
+    for v in 16..30u64 { names.push("clang-${46 - v}$end") }
+    let dirs: Vec<str> = []
+    for d in (std.sys.Env.var("PATH") ?? "").split(if win { ";" } else { ":" }) { if !d.is_empty() { dirs.push(d.clone()) } }
+    if win {
+        // The places `blood` looks in by itself.
+        let files = "C:\\Program Files"
+        if std.sys.Env.var("USERPROFILE") is .Some(d) { dirs.push("$d\\scoop\\apps\\llvm\\current\\bin") }
+        dirs.push("$files\\LLVM\\bin")
+        for y in ["18", "2026", "2022", "2019"] {
+            for e in ["BuildTools", "Community", "Professional", "Enterprise", "Insiders"] { dirs.push("$files\\Microsoft Visual Studio\\$y\\$e\\VC\\Tools\\Llvm\\x64\\bin") }
+            dirs.push("$files (x86)\\Microsoft Visual Studio\\$y\\BuildTools\\VC\\Tools\\Llvm\\x64\\bin")
+        }
+        dirs.push("$files (x86)\\LLVM\\bin")
+    } else { for v in 16..30u64 { dirs.push("/usr/lib/llvm-${46 - v}/bin") } }
+    for n in names { for d in dirs { if std.sys.Fs.exists(std.path.join(d, n)) ?? false { return .Some(std.path.join(d, n)) } } }
+    .None
+}

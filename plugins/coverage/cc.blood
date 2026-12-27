@@ -1,0 +1,71 @@
+/// The stand-in for the C compiler. `blood` hands it the code of each function on the way to Clang. It fills in the
+/// marker, and passes everything on to the real one.
+namespace marrow.coverage
+
+/// Run as the C compiler, with what `blood` would have given that. Returns its exit code.
+pub fn cc(real: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.command(real)
+    let made: Vec<str> = []
+    for a in args {
+        if a.ends_with(".ll") && (try std.sys.Fs.read_text(a)).ok() is .Some(text) && fill(text) is .Some(new) {
+            let to = "$a.cov.ll"
+            if (try std.sys.write_text(to, new)).is_ok() {
+                std.sys.arg(mut cmd, to)
+                made.push(move to)
+                continue
+            }
+        }
+        std.sys.arg(mut cmd, a)
+    }
+    let done = try std.sys.Process.run_status(cmd)
+    for m in made { let _ = try std.sys.Fs.remove(m) }
+    match done {
+        .Ok(o) => {
+            let _ = try std.sys.Stdio.write_out(o.stdout)
+            let _ = try std.sys.Stdio.write_err_bytes(o.stderr)
+            if o.status is .Code { code } { code } else { 1 }
+        }
+        .Err(_) => {
+            let _ = try std.sys.Stdio.write_err_bytes("marrow: can't run $real\n")
+            1
+        }
+    }
+}
+
+const NAME: str = "marrow_cov.at$$"
+
+/// What Blood knows about a function that does nothing, and stops being true.
+const CLAIMS: [str; 6] = [" memory(none)", " memory(read)", " willreturn", " nofree", " nosync", " nounwind"]
+
+/// A module of LLVM's assembly with the marker filled in, if it has the marker. Where a module only calls it, the
+/// promise that it does nothing goes, or Clang would leave the calls out.
+pub fn fill(text: str) -> Option<str> {
+    let from: u64 = 0
+    loop {
+        let at = from + (text[from..text.len()].find(NAME) ?? return .None)
+        let line = if (try text[0..at].rfind("\n")).ok() is .Some(k) { k + 1 } else { 0 }
+        let head = text[line..text.len()].clone()
+        let declared = head.starts_with("declare ")
+        if !declared && !head.starts_with("define ") {
+            from = at + NAME.len()
+            continue
+        }
+        let open = head.find(if declared { "\n" } else { "{\n" }) ?? return .None
+        let first = head[0..open].clone()
+        for w in CLAIMS { first = first.replace(w, "") }
+        if declared { return .Some("${text[0..line]}$first${head[open..head.len()]}") }
+        let close = head.find("\n}\n") ?? return .None
+        let kind = if first.contains(" i8 @") { "ret i8 0" } else { "ret void" }
+        return .Some("${text[0..line]}declare void @marrow_cov_hit(i32)\n$first{\n  call void @marrow_cov_hit(i32 ${argument(first)})\n  $kind${head[close..head.len()]}")
+    }
+}
+
+/// The name of the number the marker is given.
+fn argument(head: str) -> str {
+    let open = head.find("(") ?? return "0"
+    let rest = head[open..head.len()].clone()
+    let at = rest.find("%") ?? return "0"
+    let end = at + 1
+    while end < rest.len() && (std.text.is_ascii_alnum(rest.byte(end)) || rest.byte(end) == '_' || rest.byte(end) == '.') { end += 1 }
+    rest[at..end].clone()
+}

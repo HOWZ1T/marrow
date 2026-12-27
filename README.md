@@ -38,6 +38,10 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
   you've seen, and next time look at only what's new. **Open the copy** shows it in another window, without running its
   tests or Git, since the agent may have changed those. Accepting changes comes next: see
   [docs/agent-review.md](docs/agent-review.md).
+- **Test coverage.** `Shift+F5` runs the tests and shows how much of each file and folder they run, in the **Coverage**
+  panel. `F5` measures too, after its own test run. Open a file there to see the code no test runs, or press `Shift+F8` to go from one piece to the
+  next. In the code, a green line runs down every block that ran, an amber one down what didn't, and the exact part that
+  never ran is shaded. Tests aren't counted. **Leave out** drops a folder, and `marrow.json` in the project remembers that.
 - **Terminals** in the bottom panel. Ctrl and the backtick key opens one in the project's folder, and full-screen programs work. Hold Ctrl and
   press a web address, or a place such as `src/main.blood:4:10`, to open it. Ctrl with a letter goes to the program, so use
   `Ctrl+Shift+P` or a menu for Marrow's own commands. Marrow starts PowerShell on Windows and your own shell elsewhere: set
@@ -60,6 +64,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 | Shift and the wheel | Scroll sideways |
 | Middle button | Scroll the way the pointer moves: hold and move, or click, move and click again |
 | Ctrl+Shift+V | Show or hide the Markdown preview |
+| Shift+F5 | Run the tests and measure coverage |
+| Shift+F8 | Go to the next code no test runs |
 | Ctrl+Shift+K, Ctrl+Shift+D | Commit, show changes to this file |
 | Ctrl+D, Ctrl+Alt+Up or Down, Alt+click | Add a cursor |
 | Ctrl+` and Ctrl+Shift+` | Show or hide the terminal, open another |
@@ -87,6 +93,7 @@ committed.
 | `parts/` | The modules, each with its own state, messages and view: `editor`, `panels`, `start`, `terminal`, `commands`, `project`, and `look` for the drawing they share |
 | `libs/` | Libraries that don't need Marrow, also in [Blood Bank](https://github.com/HOWZ1T/bloodbank). `marrow_plugin` is what plugins are written with |
 | `plugins/markdown/` | The Markdown preview. Built in and run the same way as Git |
+| `plugins/coverage/` | Test coverage: a marked copy of the project, a stand-in for the C compiler, and the panel |
 | `plugins/review/` | Proposals: copies for agents to work in, and what changed in them |
 | `plugins/git/` | The Git plugin. It's built into the program, and runs as a process of its own |
 | `examples/todos/` | A sample plugin to copy |

@@ -10,6 +10,11 @@ Nothing right now.
 
 ## Todo
 
+### Next
+
+- [ ] **Several projects at once.** Work in more than one project at the same time, and have agents at work across them.
+  The design needs a decision before work starts.
+
 ### Reviewing agent changes, in order
 
 How each one works is in [docs/agent-review.md](docs/agent-review.md).
@@ -20,22 +25,33 @@ How each one works is in [docs/agent-review.md](docs/agent-review.md).
   who uses it, checks, tests and the matching guide page.
 - [ ] **Safe runs.** Tests an agent wrote run without real disk or network, and Git runs without a project's hooks.
 - [ ] **Check gate.** Marrow runs the checks and tests itself after each round. Failures warn before you accept.
+- [ ] **Counterexample cards.** A failing input found by fuzzing, kept with a button that replays it.
 - [ ] **New access first.** Review starts with what the change can now reach: files, network, other programs.
 - [ ] **Fix it yourself.** Edit a proposal in the review, and the agent is told what you changed.
 - [ ] **Agent panel.** Start and talk to an existing agent, such as Claude Code or Codex, inside Marrow.
+- [ ] **Contract first.** The agent proposes signatures, access and test names. You approve those before it writes code.
 - [ ] **Finish.** A summary, a commit of the accepted pieces, and going back to before any round.
 
-### Proposed, from the research on agent-first IDEs
+### Debugger
 
-These aren't agreed yet. Accept, drop or reorder them.
+On Windows, Blood doesn't write the line information that ordinary debuggers need. Before the first of these starts, a
+small example has to show that markers in a copy of the code, as for coverage, can stop a program and read its variables.
 
-- [ ] **Contract first.** The agent proposes signatures, access and test names. You approve those before it writes code.
-- [ ] **Counterexample cards.** A failing input found by fuzzing, kept with a button that replays it.
+- [ ] **Step through code.** Run a program or a test, stop at a breakpoint, step over, into and out, and see the call stack.
+- [ ] **Conditional breakpoints.** Stop only when an expression is true, or after so many hits.
+- [ ] **Variables and watches.** See what's in scope where it stopped, and keep an eye on expressions as you step.
+
+### Speed and diagnosis
+
+- [ ] **Profiler.** Run the program or a test and see a flame graph: press a bar to go to its code, and heat beside the lines.
+  Blood samples programs by itself only on Linux and macOS, so Windows needs a way of its own.
+- [ ] **Memory.** What allocates, how much, and what's still held at the end.
+- [ ] **Benchmarks.** Run them, keep the results, and compare with an earlier commit.
+- [ ] **Live monitor.** Processor and memory use of a running program, over time.
+- [ ] **Sanitizer and replay runs.** Find races, bad memory use and undefined behavior, and replay a failing test exactly.
 
 ### Also planned
 
-- [ ] **Test coverage.** After a test run, how much of each file and folder the tests reach, with a way to jump to the
-  code they don't. Tests themselves don't count.
 - [ ] **Find references**, now that `blood show --callers` can answer it.
 - [ ] **Rename across files**, checked by the compiler.
 - [ ] **New, rename and delete files** in the file tree and the File menu.
@@ -46,6 +62,8 @@ These aren't agreed yet. Accept, drop or reorder them.
 
 ## Done
 
+- [x] **Test coverage.** How much of each file and folder your tests run, a line down every block that ran or didn't, and a
+  key that goes to the next code no test runs. `done/coverage`
 - [x] **Terminals.** As many as you like in the bottom panel, for shells, full-screen programs and agents. `done/terminal`
 - [x] **Review screen.** An agent's changes by definition, side by side or inline, who uses what changed, and only what's new
   since you last looked. `done/review-screen`

@@ -22,7 +22,10 @@ Then:
 - `plugins/review` never runs or trusts anything in a proposal's copy: not its Git repository, hooks or settings. It reads
   files, follows no links, and compares with Marrow's own `base`. With a copy open as the project (`App.is_copy`), tests and the
   Git plugin stay off.
-- `plugins/git`, `plugins/markdown` and `plugins/review` may use `libs/` and nothing from `app/` or `parts/`.
+- `plugins/coverage` never touches the project, except for `marrow.json`. It marks a copy in Marrow's own folder. Markers
+  never add a line, so a line in the copy is the same line in the project. When Marrow starts with `MARROW_CC` set, it's
+  acting as `blood`'s C compiler, and has to pass on everything it isn't there to change.
+- `plugins/git`, `plugins/markdown`, `plugins/coverage` and `plugins/review` may use `libs/` and nothing from `app/` or `parts/`.
 - `BOARD.md` lists the features. Move a feature to **In progress** when you start it. Finish it with one commit
   that also moves it to **Done**, and tag that commit `done/NAME`.
 - `ui` skips a node's content when it looks for who hears an input. Work out what an `on_input` handler needs

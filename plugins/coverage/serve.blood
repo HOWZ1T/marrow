@@ -1,0 +1,312 @@
+/// The plugin itself: when to measure, and what to show.
+namespace marrow.coverage
+
+pub struct State {
+    home: str = ""
+    root: str = ""
+    /// Measure after every test run, not only the ones asked for.
+    always: bool = false
+    /// Shade the code that didn't run.
+    shade: bool = true
+    /// Files with the most code that didn't run first, not in folders.
+    worst: bool = false
+    folded: Set<str> = Set.new()
+    open: Set<str> = Set.new()
+    leave: Vec<str> = []
+    result: Option<Outcome> = .None
+    /// What went wrong last time.
+    why: str = ""
+    /// Files that were saved after they were measured.
+    newer: Set<str> = Set.new()
+    /// The file in front.
+    front: str = ""
+    /// Files that have marks in the editor.
+    shaded: Vec<str> = []
+}
+
+pub fn serve() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let port = marrow_plugin.Port.new()
+    let s = State {}
+    let m = Measure { root: "", home: "" }
+    let j = Job.new()
+    while port.next() is .Some(e) {
+        for a in s.hear(e, mut m, mut j) { marrow_plugin.send(a) }
+    }
+    Job.close(move j)
+}
+
+fn note(text: str) -> marrow_plugin.Act { marrow_plugin.Act { verb: "note", text: text.clone() } }
+
+/// A folder's name for a project, so that each has its own copy.
+fn slug(root: str) -> str {
+    let h: u64 = 5381
+    for i in 0..root.len() { h = (h * 33 + root.byte(i).to_u64()) % 4_294_967_291 }
+    "${leaf(root)}-$h"
+}
+
+fn State.hear(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: Job) -> Vec<marrow_plugin.Act> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match e.on {
+        "start" => {
+            s.home = "${e.home.replace("\\", "/")}/${slug(e.root)}"
+            s.root = e.root.replace("\\", "/")
+            s.leave = read_leave(s.root)
+            s.front = e.path.replace("\\", "/")
+            if (try std.sys.Fs.read_text("${s.home}/result.json")).ok() is .Some(t) && (try std.json.decode<Outcome>(t)).ok() is .Some(o) {
+                for f in o.files { if (try std.sys.Fs.lstat("${s.root}/${f.path}")).ok() is .Some(now) && now.modified.ns / 1_000_000_000 > o.at { let _ = s.newer.insert(f.path.clone()) } }
+                s.result = .Some(o.clone())
+            }
+            let out: Vec<marrow_plugin.Act> = [marrow_plugin.Act { verb: "tick" }]
+            for c in [("coverage.run", "Run tests and measure coverage", "Shift+F5"), ("coverage.next", "Go to the next code no test runs", "Shift+F8")] { out.push(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Run" }) }
+            out.append_move(s.all(m))
+            out
+        }
+        "active" | "opened" => {
+            s.front = e.path.replace("\\", "/")
+            s.mark()
+        }
+        "tested" => if (s.always || e.arg == "asked") && m.stage is .Idle { s.begin(mut m, mut j) } else { [] }
+        "saved" => {
+            let path = e.path.replace("\\", "/").replace("${s.root}/", "")
+            if s.result is .Some(r) && r.files.any({ f => f.path == path }) && s.newer.insert(path) { [s.panel(m)] } else { [] }
+        }
+        "tick" => s.go_on(mut m, mut j)
+        "run" => s.obey(e, mut m, mut j)
+        _ => []
+    }
+}
+
+fn State.begin(mut s: State, mut m: Measure, mut j: Job) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    m.root = s.root.clone()
+    m.home = s.home.clone()
+    m.leave = s.leave.clone()
+    s.why = ""
+    s.after(m.start(mut j), mut m)
+}
+
+fn State.go_on(mut s: State, mut m: Measure, mut j: Job) -> Vec<marrow_plugin.Act> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if m.stage is .Idle { return [] }
+    let went = m.step(mut j)
+    if went is .Done {
+        let hits = read_hits(std.sys.Fs.read_text("${s.home}/hits") ?? "")
+        let got = Outcome { missed: missed(std.text.from_utf8_lossy(m.out.view_of())), at: std.time.wall_ns() / 1_000_000_000 }
+        for f in m.list { got.files.push(judge(f, hits)) }
+        if hits.is_empty() { s.why = "No test ran any of this project's code. If it has tests, check that they pass." } else {
+            let _ = try std.sys.write_text("${s.home}/result.json", std.json.encode(got))
+            s.result = .Some(move got)
+            s.newer = Set.new()
+        }
+        return s.all(m)
+    }
+    if went is .On { return [] }
+    s.after(went, mut m)
+}
+
+fn State.after(mut s: State, went: Went, mut m: Measure) -> Vec<marrow_plugin.Act> {
+    if went is .Wrong(why) {
+        s.why = why.clone()
+        m.stage = .Idle
+    }
+    [s.panel(m)]
+}
+
+fn State.obey(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: Job) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    match e.run {
+        "coverage.run" => if m.stage is .Idle {
+            let out: Vec<marrow_plugin.Act> = [marrow_plugin.Act { verb: "run", run: "panel.reveal", arg: "coverage" }]
+            out.append_move(s.begin(mut m, mut j))
+            out
+        } else { [note("Coverage is being measured already")] }
+        "coverage.stop" => {
+            j.stop()
+            m.stage = .Idle
+            [s.panel(m)]
+        }
+        "coverage.always" => {
+            s.always = !s.always
+            [s.panel(m)]
+        }
+        "coverage.shade" => {
+            s.shade = !s.shade
+            s.all(m)
+        }
+        "coverage.worst" => {
+            s.worst = !s.worst
+            [s.panel(m)]
+        }
+        "coverage.fold" => {
+            if s.folded.contains(e.arg) { let _ = s.folded.remove(e.arg) } else { let _ = s.folded.insert(e.arg.clone()) }
+            [s.panel(m)]
+        }
+        "coverage.open" => {
+            if s.open.contains(e.arg) { let _ = s.open.remove(e.arg) } else { let _ = s.open.insert(e.arg.clone()) }
+            [s.panel(m)]
+        }
+        "coverage.leave" => {
+            if s.leave.contains(e.arg) { s.leave.retain { l => l != e.arg } } else { s.leave.push(e.arg.clone()) }
+            let out: Vec<marrow_plugin.Act> = []
+            if !write_leave(s.root, s.leave) { out.push(note("Can't write marrow.json")) }
+            // What's left out goes from the result at once. What's taken back in needs measuring.
+            if s.result is .Some(r) {
+                let now = r.clone()
+                now.files.retain { f => !left_out(s.leave, f.path) }
+                s.result = .Some(move now)
+            }
+            out.append_move(s.all(m))
+            out
+        }
+        "coverage.next" => s.next(e)
+        _ => []
+    }
+}
+
+/// Go to the next gap after the caret, or to the next file with one.
+fn State.next(s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> {
+    let r = s.result ?? return [note("Nothing is measured yet. Press Shift+F5.")]
+    let here = e.path.replace("\\", "/")
+    let all: Vec<(str, u64, u64, str)> = []
+    for f in r.files { for g in f.gaps { all.push(("${s.root}/${f.path}", g.line, g.col, g.name.clone())) } }
+    if all.is_empty() { return [note("Tests run all of the code")] }
+    let to: u64 = 0
+    for i in 0..all.len() {
+        if all[i].0 == here && (all[i].1 > e.line || (all[i].1 == e.line && all[i].2 > e.col)) {
+            to = i
+            break
+        }
+        if all[i].0 > here {
+            to = i
+            break
+        }
+    }
+    [marrow_plugin.Act { verb: "run", run: "go.place", arg: "${all[to].0}:${all[to].1}:${all[to].2}" }, note("No test runs this part of ${all[to].3}")]
+}
+
+/// Everything there is to show: the panel, and the marks in the file in front.
+fn State.all(mut s: State, m: Measure) -> Vec<marrow_plugin.Act> {
+    let out: Vec<marrow_plugin.Act> = [s.panel(m)]
+    for p in s.shaded { out.push(marrow_plugin.Act { verb: "marks", path: p.clone() }) }
+    s.shaded.clear()
+    out.append_move(s.mark())
+    out
+}
+
+/// Mark the file in front: a bar down every block, for what ran and what didn't, and shading on the exact code that
+/// didn't. Once per result, since from then on the editor keeps marks in place as lines come and go.
+fn State.mark(mut s: State) -> Vec<marrow_plugin.Act> {
+    if !s.shade || s.shaded.contains(s.front) { return [] }
+    let marks: Vec<marrow_plugin.Mark> = []
+    if s.result is .Some(r) {
+        for f in r.files {
+            if "${s.root}/${f.path}" != s.front || s.newer.contains(f.path) { continue }
+            for b in f.bars { marks.push(marrow_plugin.Mark { line: b.line, end: b.last, tone: if b.ran { "good" } else { "warn" }, outer: true }) }
+            for g in f.gaps { marks.push(marrow_plugin.Mark { line: g.line, end: g.last, col: g.col, end_col: g.end_col, tone: "warn", shade: true }) }
+        }
+    }
+    if marks.is_empty() { return [] }
+    s.shaded.push(s.front.clone())
+    [marrow_plugin.Act { verb: "marks", path: s.front.clone(), marks: move marks }]
+}
+
+fn State.panel(s: State, m: Measure) -> marrow_plugin.Act {
+    let rows: Vec<marrow_plugin.Row> = []
+    match m.stage {
+        .Idle => if !s.why.is_empty() { rows.push(marrow_plugin.Row { text: s.why.clone(), dot: "bad" }) }
+        .Checking => rows.push(marrow_plugin.Row { text: "Getting the code ready to measure...", dot: "accent" })
+        .Testing => rows.push(marrow_plugin.Row { text: "Running the tests...", dot: "accent" })
+    }
+    let badge: str = ""
+    let tone: str = ""
+    if s.result is .Some(r) {
+        let (ran, lines) = total(r.files)
+        let p = percent(ran, lines)
+        if r.files.len() > 0 {
+            badge = "$p%"
+            rows.push(marrow_plugin.Row { text: "Everything", detail: score(ran, lines), dot: tone_of(p) })
+        }
+        if s.worst { s.by_worst(r, mut rows) } else { s.by_folder(r, mut rows) }
+        if r.missed > 0 { rows.push(marrow_plugin.Row { text: "${count(r.missed, "test")} only run in Blood's own interpreter, so what they cover isn't counted.", tone: "muted" }) }
+        let blind: Vec<str> = []
+        for f in r.files { for b in f.blind { blind.push(b.clone()) } }
+        if !blind.is_empty() { rows.push(marrow_plugin.Row { text: "${count(blind.len(), "function")} can't be measured, and ${if blind.len() == 1 { "isn't" } else { "aren't" }} counted: ${blind[0]}${if blind.len() > 1 { " and others" } else { "" }}.", tone: "muted" }) }
+    }
+    for l in s.leave { rows.push(marrow_plugin.Row { text: l.clone(), detail: "left out", tone: "muted", buttons: [marrow_plugin.Button { label: "Count it", run: "coverage.leave", arg: l.clone() }] }) }
+    marrow_plugin.Act {
+        verb: "panel", id: "coverage", title: "Coverage", slot: "bottom", rows: move rows, badge: move badge, tone: move tone
+        buttons: [
+            if m.stage is .Idle { marrow_plugin.Button { label: "Measure", run: "coverage.run" } } else { marrow_plugin.Button { label: "Stop", run: "coverage.stop" } }
+            marrow_plugin.Button { label: if s.always { "Measures after every test run" } else { "Measures when you press F5" }, run: "coverage.always" }
+            marrow_plugin.Button { label: if s.worst { "Show folders" } else { "Worst first" }, run: "coverage.worst" }
+            marrow_plugin.Button { label: if s.shade { "Hide in code" } else { "Show in code" }, run: "coverage.shade" }
+        ]
+        text: "Press Measure to see which code your tests run, file by file."
+    }
+}
+
+fn count(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" } }
+
+fn score(ran: f64, lines: f64) -> str {
+    let left = (lines - ran + 0.999).to_u64()
+    if ran >= lines - 0.001 { "100%" } else { "${percent(ran, lines)}%   ${count(left, "line")} no test runs" }
+}
+
+fn State.by_folder(s: State, r: Outcome, mut rows: Vec<marrow_plugin.Row>) {
+    let shut: Option<str> = .None
+    for n in tree_of(r.files) {
+        if shut is .Some(p) && n.path.starts_with("$p/") { continue }
+        shut = .None
+        if n.file is .Some(i) {
+            s.file_row(r.files[i], n.depth, n.name, mut rows)
+            continue
+        }
+        let folded = s.folded.contains(n.path)
+        if folded { shut = .Some(n.path.clone()) }
+        rows.push(marrow_plugin.Row {
+            text: n.name.clone(), detail: score(n.ran, n.lines), dot: tone_of(percent(n.ran, n.lines)), indent: n.depth, open: .Some(!folded), run: "coverage.fold", arg: n.path.clone()
+            buttons: [marrow_plugin.Button { label: "Leave out", run: "coverage.leave", arg: n.path.clone() }]
+        })
+    }
+}
+
+fn State.by_worst(s: State, r: Outcome, mut rows: Vec<marrow_plugin.Row>) {
+    let order: Vec<u64> = []
+    for i in 0..r.files.len() { if r.files[i].lines - r.files[i].ran > 0.001 { order.push(i) } }
+    order.sort_by { a, b => if r.files[a].lines - r.files[a].ran > r.files[b].lines - r.files[b].ran { .Less } else if r.files[a].lines - r.files[a].ran < r.files[b].lines - r.files[b].ran { .Greater } else { a.cmp(b) } }
+    for i in order { s.file_row(r.files[i], 0, r.files[i].path, mut rows) }
+}
+
+/// A file, and under it the parts no test runs, when it's open.
+fn State.file_row(s: State, f: FileResult, depth: u64, name: str, mut rows: Vec<marrow_plugin.Row>) {
+    let open = s.open.contains(f.path)
+    let some = !f.gaps.is_empty()
+    rows.push(marrow_plugin.Row {
+        text: name.clone(), detail: "${score(f.ran, f.lines)}${if s.newer.contains(f.path) { ", changed since" } else { "" }}", dot: tone_of(percent(f.ran, f.lines)), indent: depth, open: if some { .Some(open) } else { .None }
+        run: if some { "coverage.open" } else { "go.file" }, arg: if some { f.path.clone() } else { "${s.root}/${f.path}" }
+    })
+    if !open { return }
+    for g in f.gaps {
+        rows.push(marrow_plugin.Row {
+            text: g.name.clone(), detail: "${if g.line == g.last { "line ${g.line}" } else { "lines ${g.line} to ${g.last}" }}${if g.whole { ", never runs" } else { "" }}   ${g.code}"
+            icon: "fn", tone: "warn", indent: depth + 1, run: "go.place", arg: "${s.root}/${f.path}:${g.line}:${g.col}"
+        })
+    }
+}
+
+// ---- marrow.json ----
+
+@derive(std.Json)
+struct ProjectFile { coverage: CoverageFile = CoverageFile {} }
+
+@derive(std.Json)
+struct CoverageFile { leave: Vec<str> = [] }
+
+/// The folders this project leaves out, which everyone who works on it shares.
+fn read_leave(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$root/marrow.json") ?? return []
+    if (try std.json.decode<ProjectFile>(text)).ok() is .Some(f) { f.coverage.leave.clone() } else { [] }
+}
+
+fn write_leave(root: str, leave: Vec<str>) -> bool needs { std.sys.Fs } {
+    let raw = std.json.encode(ProjectFile { coverage: CoverageFile { leave: leave.clone() } })
+    let text = std.json.format_pretty(raw) ?? raw.clone()
+    text.push("\n")
+    (try std.sys.write_text("$root/marrow.json", text)).is_ok()
+}

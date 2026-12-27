@@ -31,3 +31,11 @@ test "the README's example works" {
     assert defs[0].name == "hi" && defs[0].public
     assert defs[1].kind == .Struct && defs[1].line == 2
 }
+
+test "a definition ends at the brace that's as far in as it" {
+    let code = ["test \"a\" {", "    if x {", "    }", "}", "", "fn b() { 1 }", "impl X {", "    fn y() {", "        1", "    }", "}"]
+    assert last_line(code, 0) == 3
+    assert last_line(code, 5) == 5
+    assert last_line(code, 7) == 9
+    assert last_line(code, 6) == 10
+}

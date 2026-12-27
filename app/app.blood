@@ -65,6 +65,8 @@ pub struct App {
 
     /// The first check has been asked for.
     started: bool = false
+    /// The check at work was asked for by the user, not by saving.
+    asked: bool = false
 
     /// The start screen, when it's up.
     home: Option<start.Home> = .None

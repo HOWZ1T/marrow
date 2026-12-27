@@ -1,0 +1,10 @@
+/// `marrow.coverage`: which code the tests run. It works on a copy of the project, so nothing of yours is touched.
+Package {
+    name: "marrow.coverage"
+    version: "0.1.0"
+    caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "marrow_plugin", source: .Path { path: "../../libs/marrow_plugin" }, caps: [.Stdio] }
+        Dep { name: "page", source: .Path { path: "../../libs/page" } }
+    ]
+}

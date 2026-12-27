@@ -1,0 +1,206 @@
+/// The copy of the project that's measured. It has a marker in every block, and lives in Marrow's own folder:
+///
+/// | Name | Holds |
+/// |---|---|
+/// | `copy` | the project, with markers |
+/// | `hits` | the number of every block that ran |
+/// | `tool/clang` | this program, standing in for the C compiler |
+/// | `result.json` | the last result |
+///
+/// A test in Blood can't count things on the side: a function that has effects has to say so. So a marker is a call to
+/// a function that does nothing, and the stand-in for the C compiler fills in what it does (see `cc.blood`).
+namespace marrow.coverage
+
+const SKIP: [str; 6] = [".git", ".blood", "target", "node_modules", ".DS_Store", "marrow_cov"]
+/// Files bigger than this aren't code or anything a test should need.
+const BIG: u64 = 8_000_000
+
+fn skipped(name: str) -> bool {
+    for s in SKIP { if s == name { return true } }
+    name.ends_with(".exe") || name.ends_with(".pdb")
+}
+
+/// One file of code that's measured.
+pub struct Source {
+    pub path: str
+    pub blocks: Blocks
+    /// The number its first block reports.
+    pub first: u64 = 0
+    /// Functions that can't be measured, because with markers they don't compile.
+    pub plain: Set<u64> = Set.new()
+}
+
+/// Every file under `root`, by path from it, with its size and when it changed.
+fn walk(root: str) -> Vec<(str, u64, i64)> needs { std.sys.Fs } {
+    let out: Vec<(str, u64, i64)> = []
+    let todo: Vec<str> = [""]
+    while (try todo.pop()).ok() is .Some(at) {
+        for e in std.sys.Fs.list(if at.is_empty() { root.clone() } else { "$root/$at" }) ?? [] {
+            if skipped(e.name) { continue }
+            let path = if at.is_empty() { e.name.clone() } else { "$at/${e.name}" }
+            if e.kind is .Dir { todo.push(move path) } else if e.kind is .File {
+                let s = std.sys.Fs.lstat("$root/$path") ?? continue
+                if s.len <= BIG { out.push((move path, s.len, s.modified.ns)) }
+            }
+        }
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+fn folder_of(path: str) -> str {
+    let cut = path.rfind("/") ?? return ""
+    path[0..cut].clone()
+}
+
+pub fn leaf(path: str) -> str {
+    let cut = path.rfind("/") ?? return path.clone()
+    path[(cut + 1)..path.len()].clone()
+}
+
+/// Whether a file is code to measure: Blood, and not tests or a package's own description.
+pub fn is_code(path: str) -> bool {
+    let name = leaf(path)
+    name.ends_with(".blood") && !name.ends_with("_tests.blood") && name != "package.blood" && name != "workspace.blood" && name != "package.lock"
+}
+
+/// Write a file when it isn't there or differs, so that `blood` only builds what changed.
+fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (try std.sys.Fs.read_text(path)).ok() is .Some(now) && now == text { return }
+    std.sys.Fs.make_dir_all(folder_of(path))?
+    std.sys.write_text(path, text)?
+}
+
+/// Bring the copy up to date with the project, but for the code that gets markers. Returns that code.
+pub fn mirror(root: str, copy: str, leave: Vec<str>) -> Vec<Source> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(copy)?
+    let out: Vec<Source> = []
+    let files = walk(root)
+    let kept: Set<str> = Set.new()
+    for f in files {
+        let _ = kept.insert(f.0.clone())
+        let from = "$root/${f.0}"
+        let to = "$copy/${f.0}"
+        let name = leaf(f.0)
+        if is_code(f.0) && !left_out(leave, f.0) && (try std.sys.Fs.read_text(from)).ok() is .Some(text) {
+            let b = Blocks.read(text)
+            if !b.list.is_empty() {
+                out.push(Source { path: f.0.clone(), blocks: move b })
+                continue
+            }
+        }
+        if name == "package.blood" || name == "workspace.blood" { continue }
+        let same = if (try std.sys.Fs.lstat(to)).ok() is .Some(s) { s.len == f.1 && s.modified.ns >= f.2 } else { false }
+        if same { continue }
+        std.sys.Fs.make_dir_all(folder_of(to))?
+        let _ = std.sys.Fs.copy_file(from, to)?
+    }
+    for f in walk(copy) { if !kept.contains(f.0) { let _ = try std.sys.Fs.remove("$copy/${f.0}") } }
+    let first: u64 = 1
+    for i in 0..out.len() {
+        out[i].first = first
+        first += out[i].blocks.list.len()
+    }
+    out
+}
+
+/// Whether a file is in a folder that's left out.
+pub fn left_out(leave: Vec<str>, path: str) -> bool {
+    for l in leave { if path == l || path.starts_with("$l/") { return true } }
+    false
+}
+
+/// Write the measured files with their markers, and tell their packages where the marker comes from.
+pub fn write_marks(root: str, copy: str, hits: str, list: Vec<Source>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for s in list { put("$copy/${s.path}", s.blocks.mark(s.first, s.plain))? }
+    let uses: Set<str> = Set.new()
+    for f in walk(root) {
+        if leaf(f.0) != "package.blood" { continue }
+        let here = folder_of(f.0)
+        let text = std.sys.Fs.read_text("$root/${f.0}") ?? continue
+        // A package's code is what's in its folder, less what's in a package further down.
+        for s in list { if package_of(root, s.path) == here { let _ = uses.insert(here.clone()) } }
+        put("$copy/${f.0}", if uses.contains(here) { with_dep(text) } else { text })?
+    }
+    let own = if (try std.sys.Fs.read_text("$root/workspace.blood")).ok() is .Some(t) { with_member(t) } else { "Workspace { members: [\".\", \"marrow_cov\"] }\n" }
+    put("$copy/workspace.blood", own)?
+    put("$copy/marrow_cov/package.blood", MARKER_PACKAGE)?
+    put("$copy/marrow_cov/cov.blood", MARKER)?
+    put("$copy/marrow_cov/cov.c", COUNTER.replace("@HITS@", hits))?
+}
+
+fn package_of(root: str, path: str) -> str needs { std.sys.Fs } {
+    let at = folder_of(path)
+    loop {
+        if std.sys.Fs.exists(if at.is_empty() { "$root/package.blood" } else { "$root/$at/package.blood" }) ?? false { return at }
+        if at.is_empty() { return "?" }
+        at = folder_of(at)
+    }
+}
+
+/// A package's description with the marker among its dependencies.
+pub fn with_dep(text: str) -> str {
+    let dep = "Dep { name: \"marrow_cov\", allow_ffi: true }"
+    let c = Code.read(text)
+    for i in 0..c.toks.len() {
+        if !c.is(i, "Package") || !c.is(i + 1, "{") { continue }
+        let k = i + 2
+        while k < c.pair[i + 1] {
+            if c.is(k, "deps") && c.is(k + 1, ":") && c.is(k + 2, "[") {
+                let at = c.toks[k + 2].to
+                return "${text[0..at]}$dep, ${text[at..text.len()]}"
+            }
+            k = if c.any(k, ["{", "[", "("]) { c.pair[k] + 1 } else { k + 1 }
+        }
+        let at = c.toks[i + 1].to
+        return "${text[0..at]}\n    deps: [$dep]${text[at..text.len()]}"
+    }
+    text.clone()
+}
+
+/// A workspace with the marker's package in it.
+pub fn with_member(text: str) -> str {
+    let c = Code.read(text)
+    for i in 0..c.toks.len() {
+        if c.is(i, "members") && c.is(i + 1, ":") && c.is(i + 2, "[") {
+            let at = c.toks[i + 2].to
+            return "${text[0..at]}\"marrow_cov\", ${text[at..text.len()]}"
+        }
+    }
+    text.clone()
+}
+
+const MARKER_PACKAGE: str = """
+    Package {
+        name: "marrow_cov"
+        version: "0.1.0"
+        caps: []
+        ffi: Ffi { symbols: ["marrow_cov_hit"], common: Link { c_sources: ["cov.c"], c_flags: ["-std=c11"] } }
+    }
+
+    """
+
+const MARKER: str = """
+    namespace marrow_cov
+
+    /// Does nothing here. The stand-in for the C compiler has it call `marrow_cov_hit`.
+    @inline(never)
+    pub fn at(n: u32) {}
+
+    """
+
+const COUNTER: str = """
+    #define _CRT_SECURE_NO_WARNINGS
+    #include <stdint.h>
+    #include <stdio.h>
+    static unsigned char seen[1 << 20];
+    void marrow_cov_hit(uint32_t n) {
+        if (n >= sizeof seen || seen[n]) return;
+        seen[n] = 1;
+        FILE *f = fopen("@HITS@", "ab");
+        if (!f) return;
+        fprintf(f, "%u\\n", (unsigned)n);
+        fclose(f);
+    }
+
+    """

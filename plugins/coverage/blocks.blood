@@ -1,0 +1,336 @@
+/// Where code can go more than one way: the blocks to watch in a file.
+///
+/// Every function has a block, and so has each branch, loop, match arm and closure in it. Where a statement may leave
+/// early, what comes after it is a block too. This reads the text and guesses a little. A guess that's wrong makes code
+/// that doesn't compile, and then that function goes without being measured.
+namespace marrow.coverage
+
+pub struct Block {
+    /// The function it's in.
+    pub name: str
+    /// The block it's inside, or nothing for a function's own.
+    pub inside: Option<u64>
+    /// The byte to put the marker at, and for an arm without braces, where to close the ones it gets.
+    pub put: u64
+    pub wrap: Option<u64> = .None
+    /// Its first and last token.
+    pub head: u64
+    pub tail: u64
+    /// Its first and last line, from 0.
+    pub line: u64
+    pub last: u64
+    /// Which function it's in, counted through the file.
+    pub fun: u64
+}
+
+pub struct Blocks {
+    pub code: Code
+    pub list: Vec<Block> = []
+    /// The innermost block of every token. Nothing for what's outside functions, and for tests.
+    pub owner: Vec<Option<u64>> = []
+    funs: u64 = 0
+}
+
+pub fn Blocks.read(text: str) -> Blocks {
+    let b = Blocks { code: Code.read(text) }
+    let n = b.code.toks.len()
+    b.owner = Vec.filled(n, .None)
+    let i: u64 = 0
+    // `@test_only` and the like go for the item right after.
+    let aside = false
+    while i < n {
+        if b.code.is(i, "@") {
+            if b.code.any(i + 1, ["test_only"]) { aside = true }
+            i += 2
+            if i < n && b.code.is(i, "(") { i = b.code.pair[i] + 1 }
+            continue
+        }
+        if b.code.is(i, "test") && i + 1 < n && (b.code.toks[i + 1].kind is .Text) {
+            i = b.code.body_from(i + 2, n) ?? n
+            i = if i < n { b.code.pair[i] + 1 } else { n }
+            aside = false
+            continue
+        }
+        if b.code.is(i, "fn") && b.code.word(i + 1) {
+            let at = b.function(i, n, aside)
+            aside = false
+            i = at
+            continue
+        }
+        // Anything else that's an item of its own takes the mark with it.
+        if b.code.any(i, ["struct", "enum", "const", "trait", "impl", "service", "layer", "type"]) { aside = false }
+        i += 1
+    }
+    b
+}
+
+/// The `{` of a body, from `i` on: the first at this depth that isn't a pattern's or a struct's.
+fn Code.body_from(c: Code, i: u64, end: u64) -> Option<u64> {
+    let k = i
+    while k < end {
+        if c.is(k, "{") {
+            let after = c.pair[k] + 1
+            let pattern = k > 0 && c.word(k - 1) && after < end && c.toks[after].line == c.toks[after - 1].line && c.any(after, ["{", "&&", "||", "|", "==", "!=", ")", "is", "<", ">", ".."])
+            if !pattern { return .Some(k) }
+        }
+        if c.any(k, ["}", ")", "]"]) { return .None }
+        k = if c.any(k, ["(", "[", "{"]) { c.pair[k] + 1 } else { k + 1 }
+    }
+    .None
+}
+
+/// Take in the function that starts at `i`. Returns where it ends.
+fn Blocks.function(mut b: Blocks, i: u64, n: u64, aside: bool) -> u64 {
+    let name = b.code.at(i + 1)
+    let k = i + 2
+    while b.code.is(k, ".") || b.code.is(k, "#") {
+        name.push(b.code.at(k))
+        name.push(b.code.at(k + 1))
+        k += 2
+    }
+    while k < n && !b.code.is(k, "(") {
+        if b.code.any(k, ["{", "}", ";", "="]) { return k }
+        k += 1
+    }
+    if k >= n { return n }
+    let args = b.code.pair[k]
+    k = args + 1
+    // After the type come `needs` and `fails`, with braces of their own.
+    while k < n {
+        if b.code.any(k, ["=", ";", "}", ",", "@"]) || (b.code.starts(k) && b.code.any(k, ["fn", "pub", "priv", "test", "const", "struct", "enum", "impl", "trait", "type", "linear", "namespace"])) { return k }
+        if b.code.is(k, "{") {
+            if !b.code.any(k - 1, ["needs", "fails"]) { break }
+            k = b.code.pair[k] + 1
+            continue
+        }
+        k = if b.code.any(k, ["(", "["]) { b.code.pair[k] + 1 } else { k + 1 }
+    }
+    if k >= n || b.code.pair[k] == k { return n }
+    let close = b.code.pair[k]
+    if aside { return close + 1 }
+    let id = b.add(name, .None, k, .None, i, close)
+    for t in i..(close + 1) { b.owner[t] = .Some(id) }
+    b.walk(k + 1, close, id)
+    b.funs += 1
+    close + 1
+}
+
+fn Blocks.add(mut b: Blocks, name: str, inside: Option<u64>, open: u64, wrap: Option<u64>, head: u64, tail: u64) -> u64 {
+    let put = if wrap is .Some(_) { b.code.toks[open].from } else { b.code.toks[open].to }
+    b.list.push(Block { name: name.clone(), inside, put, wrap, head, tail, line: b.code.toks[head].line, last: b.code.toks[tail].end_line, fun: b.funs })
+    b.list.len() - 1
+}
+
+/// A block between the braces at `open`, or after a closure's `=>` at `open`.
+fn Blocks.inner(mut b: Blocks, open: u64, close: u64, up: u64) {
+    let name = b.list[up].name.clone()
+    let id = b.add(name, .Some(up), open, .None, open, close)
+    for t in open..(close + 1) { b.owner[t] = .Some(id) }
+    b.walk(open + 1, close, id)
+}
+
+/// Go over the tokens of block `me` from `from` up to `end`.
+fn Blocks.walk(mut b: Blocks, from: u64, end: u64, me: u64) {
+    let i = from
+    let now = me
+    // Whether the statement at hand may leave the function, the loop or the block.
+    let leaves = false
+    let first = true
+    while i < end {
+        if !first && b.code.starts(i) && b.fresh(i) {
+            // A new statement, at this block's own depth. What comes after an early way out may never run.
+            if leaves {
+                let name = b.list[me].name.clone()
+                let id = b.list.len()
+                b.list.push(Block { name, inside: .Some(now), put: b.code.toks[i].from, head: i, tail: end - 1, line: b.code.toks[i].line, last: b.code.toks[end - 1].end_line, fun: b.funs })
+                now = id
+                for t in i..end { b.owner[t] = .Some(id) }
+            }
+            leaves = false
+        }
+        first = false
+        let c: view Code = b.code
+        if c.any(i, ["return", "fail", "break", "continue"]) { leaves = true }
+        if c.any(i, ["if", "while", "for"]) {
+            let open = c.body_from(i + 1, end) ?? {
+                i += 1
+                continue
+            }
+            // A closure in the condition is worth a look too.
+            b.walk_flat(i + 1, open, now)
+            if b.way_out(open) { leaves = true }
+            b.inner(open, b.code.pair[open], now)
+            i = b.code.pair[open] + 1
+            continue
+        }
+        if c.any(i, ["else", "??"]) && c.is(i + 1, "{") {
+            if b.way_out(i + 1) { leaves = true }
+            b.inner(i + 1, b.code.pair[i + 1], now)
+            i = b.code.pair[i + 1] + 1
+            continue
+        }
+        if c.is(i, "match") || (c.is(i, "catch") && c.is(i + 1, "{")) {
+            let open = c.body_from(i + 1, end) ?? {
+                i += 1
+                continue
+            }
+            b.walk_flat(i + 1, open, now)
+            if b.way_out(open) { leaves = true }
+            b.arms(open + 1, b.code.pair[open], now)
+            i = b.code.pair[open] + 1
+            continue
+        }
+        if c.is(i, "provide") && c.is(i + 1, "{") {
+            i = c.pair[i + 1] + 1
+            continue
+        }
+        if c.is(i, "{") && c.pair[i] > i {
+            let close = c.pair[i]
+            if c.arrow(i + 1, close) is .Some(at) {
+                b.inner(at, close, now)
+            } else if c.is_closure_body(i) { b.inner(i, close, now) } else { b.walk(i + 1, close, now) }
+            i = close + 1
+            continue
+        }
+        if c.any(i, ["(", "["]) && c.pair[i] > i {
+            let close = c.pair[i]
+            b.walk_flat(i + 1, close, now)
+            if b.way_out(i) { leaves = true }
+            i = close + 1
+            continue
+        }
+        i += 1
+    }
+}
+
+/// The same for a stretch that isn't statements, such as what's in parentheses.
+fn Blocks.walk_flat(mut b: Blocks, from: u64, end: u64, me: u64) {
+    let i = from
+    while i < end {
+        // One token at a time, so that a line break here never counts as the end of a statement.
+        let c: view Code = b.code
+        let to = i + 1
+        if c.any(i, ["if", "while", "for", "match"]) { to = if c.body_from(i + 1, end) is .Some(open) { c.pair[open] + 1 } else { i + 1 } }
+        else if c.any(i, ["else", "catch", "??", "provide"]) && c.is(i + 1, "{") { to = c.pair[i + 1] + 1 }
+        else if c.any(i, ["(", "[", "{"]) && c.pair[i] > i { to = c.pair[i] + 1 }
+        if to > i + 1 && to <= end { b.walk(i, to, me) }
+        i = to
+    }
+}
+
+/// Whether a line that starts at token `i` starts a statement, and not the rest of one.
+fn Blocks.fresh(b: Blocks, i: u64) -> bool {
+    if b.code.any(i, ["else", "??", "&&", "||", "|", "+", "*", "/", "=", "==", "!=", ",", ")", "]", "}", "catch", "is", "=>", "->", "."]) { return false }
+    !b.code.any(i - 1, ["&&", "||", "+", "-", "*", "/", "=", "==", "!=", ",", "(", "[", "??", "=>", "->", ".", "is", "<", ">", "<=", ">=", "|", "+=", "-="])
+}
+
+/// Whether anything between a bracket and its partner may leave early. A closure only leaves itself.
+fn Blocks.way_out(b: Blocks, open: u64) -> bool {
+    let i = open + 1
+    while i < b.code.pair[open] {
+        if b.code.any(i, ["return", "fail", "break", "continue"]) { return true }
+        i = if b.code.is(i, "{") && (b.code.arrow(i + 1, b.code.pair[i]) is .Some(_)) { b.code.pair[i] + 1 } else { i + 1 }
+    }
+    false
+}
+
+/// The `=>` after a closure's parameters, for a `{` whose first token is `i`.
+fn Code.arrow(c: Code, i: u64, close: u64) -> Option<u64> {
+    let k = i
+    while k < close {
+        if c.is(k, "=>") { return .Some(k) }
+        // Parameters are names and types, on one line.
+        if c.starts(k) && k > i { return .None }
+        if !(c.word(k) || c.any(k, [",", ":", "<", ">", ".", "(", ")", "[", "]", ";", "&", "->", "|"])) { return .None }
+        k += 1
+    }
+    .None
+}
+
+/// Whether the `{` at `i` is the body of a closure written with bars: `|x: u64| -> u64 { x }`.
+fn Code.is_closure_body(c: Code, i: u64) -> bool {
+    if i == 0 { return false }
+    if c.any(i - 1, ["|", "||"]) { return true }
+    let k = i
+    while k > 0 && c.toks[k - 1].line == c.toks[i].line {
+        k -= 1
+        if c.is(k, "->") { return k > 0 && c.any(k - 1, ["|", "||"]) }
+        if !(c.word(k) || c.any(k, ["<", ">", ".", ",", "(", ")", "[", "]"])) { return false }
+    }
+    false
+}
+
+/// The arms of a `match` or a `catch`.
+fn Blocks.arms(mut b: Blocks, from: u64, end: u64, up: u64) {
+    let i = from
+    while i < end {
+        // Past the pattern, and any `if` with it.
+        while i < end && !b.code.is(i, "=>") { i = if b.code.any(i, ["(", "[", "{"]) { b.code.pair[i] + 1 } else { i + 1 } }
+        if i >= end { return }
+        i += 1
+        if i >= end { return }
+        if b.code.is(i, "{") && b.code.arrow(i + 1, b.code.pair[i]) is .None && !b.goes_on(i, end) {
+            b.inner(i, b.code.pair[i], up)
+            i = b.code.pair[i] + 1
+        } else {
+            let to = b.arm_end(i, end)
+            let name = b.list[up].name.clone()
+            let id = b.add(name, .Some(up), i, .Some(b.code.toks[to - 1].to), i, to - 1)
+            for t in i..to { b.owner[t] = .Some(id) }
+            b.walk(i, to, id)
+            i = to
+        }
+        if i < end && b.code.is(i, ",") { i += 1 }
+    }
+}
+
+/// Whether an expression goes on after the braces that start it, as in `{ 1 } + 2`.
+fn Blocks.goes_on(b: Blocks, open: u64, end: u64) -> bool {
+    let k = b.code.pair[open] + 1
+    k < end && !b.code.starts(k) && !b.code.is(k, ",")
+}
+
+/// Where an arm without braces ends: at a comma, or at a line that starts something else.
+fn Blocks.arm_end(b: Blocks, from: u64, end: u64) -> u64 {
+    let k = from
+    while k < end {
+        if k > from && (b.code.is(k, ",") || (b.code.starts(k) && (b.fresh(k) || b.code.is(k, ".")))) { return k }
+        k = if b.code.any(k, ["(", "[", "{"]) { b.code.pair[k] + 1 } else { k + 1 }
+    }
+    end
+}
+
+// ---- marking ----
+
+/// The file with a marker in every block, except those of the functions in `skip`. Block `i` reports `first + i`.
+pub fn Blocks.mark(b: Blocks, first: u64, skip: Set<u64>) -> str {
+    let puts: Vec<(u64, u64, str)> = []
+    for i in 0..b.list.len() {
+        let k: view Block = b.list[i]
+        if skip.contains(k.fun) { continue }
+        if k.wrap is .Some(to) {
+            puts.push((k.put, i, "{ marrow_cov.at(${first + i}); "))
+            // A later block's end comes first, since it's inside.
+            puts.push((to, 1_000_000 - i, " }"))
+        } else { puts.push((k.put, 2_000_000 + i, " marrow_cov.at(${first + i}); ")) }
+    }
+    puts.sort_by { x, y => x.0.cmp(y.0).then(rank(x).cmp(rank(y))) }
+    let out: str = ""
+    let at: u64 = 0
+    for p in puts {
+        out.push(b.code.text[at..p.0])
+        out.push(p.2)
+        at = p.0
+    }
+    out.push(b.code.text[at..b.code.text.len()])
+    out
+}
+
+/// At one place, what closes goes before what opens.
+fn rank(p: (u64, u64, str)) -> u64 { if p.2 == " }" { p.1 } else { p.1 + 3_000_000 } }
+
+/// The function a line is in.
+pub fn Blocks.fun_at(b: Blocks, line: u64) -> Option<u64> {
+    for k in b.list { if k.inside is .None && line >= k.line && line <= k.last { return .Some(k.fun) } }
+    .None
+}

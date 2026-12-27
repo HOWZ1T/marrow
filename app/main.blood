@@ -64,7 +64,7 @@ fn seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000
 fn plan_plugins(mut a: App) needs { std.sys.Fs, std.sys.Process } {
     let me = std.sys.Process.self_path() ?? ""
     let list: Vec<Plugin> = []
-    if !me.is_empty() { for n in ["git", "markdown", "review"] { list.push(Plugin { name: n.clone(), folder: if a.config.is_empty() { "" } else { std.path.join(a.config, n) }, run: [me.clone(), "--plugin", n.clone()] }) } }
+    if !me.is_empty() { for n in ["git", "markdown", "review", "coverage"] { list.push(Plugin { name: n.clone(), folder: if a.config.is_empty() { "" } else { std.path.join(a.config, n) }, run: [me.clone(), "--plugin", n.clone()] }) } }
     let (found, themes) = find_plugins(a.config)
     list.append_move(move found)
     for i in 0..list.len() { if a.settings.off.contains(list[i].name) { list[i].on = false } }
@@ -88,7 +88,10 @@ fn advance(mut a: App, mut c: Crew, report: str) needs { std.sys.Process, std.sy
     match next {
         .Check => begin(mut a, mut c, .Checking)
         .Test => begin(mut a, mut c, .Testing)
-        .Nothing => refresh_tree(mut a.project.tree, a.project.root)
+        .Nothing => {
+            refresh_tree(mut a.project.tree, a.project.root)
+            if !a.project.tests.is_empty() { a.tell_tested() }
+        }
     }
 }
 
@@ -392,11 +395,14 @@ fn start(o: Options, config: str) -> bool needs { std.sys.Fs, std.sys.FsSys, std
 pub fn main() -> u8 {
     provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio, std.sys.Clock.Live, pty.PtySys, std.os.Libc, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.WindowHost } {
         let args = std.os.args()
+        // Measuring coverage has `blood` call this program as its C compiler.
+        if std.sys.Env.var("MARROW_CC") is .Some(real) && !real.is_empty() && !(args.len() > 0 && args[0] == "--plugin") { return marrow.coverage.cc(real, args) }
         if args.len() > 1 && args[0] == "--plugin" {
             // The IDE runs itself as the plugins it ships with, so there's one program to install.
             if args[1] == "git" { marrow.git.serve() }
             if args[1] == "markdown" { marrow.markdown.serve() }
             if args[1] == "review" { marrow.review.serve() }
+            if args[1] == "coverage" { marrow.coverage.serve() }
             return 0
         }
         let o = Options.read(args)

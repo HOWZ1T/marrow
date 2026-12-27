@@ -119,6 +119,7 @@ for line in sys.stdin:
 | `opened`, `saved`, `closed` | to a file | `path` |
 | `active` | another file came to the front | `path` |
 | `focus` | the window came back to the front | |
+| `tested` | a test run finished | `arg` is `asked` when the user started it, and empty after a save |
 | `tick` | about every two seconds, if the plugin sent `tick` | |
 | `changed` | the open file was edited, once typing pauses, if the plugin sent `watch` | `path`, `text` |
 | `run` | someone used a command, row, button or field | `run`, `arg`, and the open file's `path`, `line`, `col` and selected `text` |
@@ -161,7 +162,8 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
 - **A button** can have an `icon` in place of its label, and `on` when it's the choice in use.
 - **A field** has `hint` and `run`. Enter sends what's typed as `arg`.
 - **A mark** has `line`, `end`, `tone` and `text`. With `text` it's a note after the code. Without, it's
-  a bar beside the line number.
+  a bar beside the line number, or with `outer` in the next column, where test results are. With `shade` it shades the
+  code, from `col` on the first line to just before `end_col` on the last.
 - **A slot** is `left`, `left-bottom`, `right` or `bottom`.
 - **A tone** is `muted`, `faint`, `accent`, `good`, `bad`, `warn`, `keyword`, `string`, `number`,
   `kind` or `call`.

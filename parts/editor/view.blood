@@ -8,7 +8,7 @@ pub struct Near {
     /// Problems in this file, as marks.
     pub problems: Vec<marrow_plugin.Mark> = []
     /// Lines with a test on them, and whether it passed.
-    pub verdicts: Vec<(u64, bool)> = []
+    pub verdicts: Vec<(u64, u64, bool)> = []
     /// Commands to suggest when nothing is open, and their keys.
     pub hints: Vec<(str, str)> = []
 }
@@ -189,6 +189,8 @@ fn paint_code(e: Editor, near: Near, t: Type, p: look.Palette, width: f32, heigh
     }
     for c in d.buf.carets { if !c.is_empty() { paint_span(d, c, p.select, first, last, skew, lh, cw, gutter, mut v) } }
 
+    for m in e.marks { if m.mark.shade && m.mark.path == d.path { paint_shade(d, m.mark, ui.Color.over_srgb(p.code_bg, p.named(m.mark.tone), 0.15), first, last, skew, lh, cw, gutter, width, mut v) } }
+
     let lexer = if d.marks.len() > first / MARK_EVERY { d.marks[first / MARK_EVERY] } else { syntax.start(d.lang) }
     let spans: Vec<syntax.Span> = []
     for i in (first / MARK_EVERY * MARK_EVERY)..first {
@@ -199,7 +201,7 @@ fn paint_code(e: Editor, near: Near, t: Type, p: look.Palette, width: f32, heigh
     let tags: Vec<marrow_plugin.Mark> = []
     for m in e.marks {
         let end = if m.mark.end > m.mark.line { m.mark.end } else { m.mark.line }
-        if m.mark.line <= last && end > first && d.path == m.mark.path { tags.push(m.mark.clone()) }
+        if m.mark.line <= last && end > first && d.path == m.mark.path && !m.mark.shade { tags.push(m.mark.clone()) }
     }
     for q in near.problems { if q.line > first && q.line <= last { tags.push(q.clone()) } }
     for i in first..last {
@@ -215,7 +217,7 @@ fn paint_code(e: Editor, near: Near, t: Type, p: look.Palette, width: f32, heigh
             if i + 1 < m.line || i + 1 > (if m.end > m.line { m.end } else { m.line }) { continue }
             let c = p.named(m.tone)
             if m.text.is_empty() {
-                look.fill(mut v, gutter - 9.0, y, 3.0, lh, c)
+                look.fill(mut v, gutter - (if m.outer { 15.0 } else { 9.0 }), y, 3.0, lh, c)
             } else if !noted && i + 1 == m.line {
                 // The first note on a line has the room after the code.
                 noted = true
@@ -225,7 +227,13 @@ fn paint_code(e: Editor, near: Near, t: Type, p: look.Palette, width: f32, heigh
             }
         }
     }
-    for k in near.verdicts { if k.0 >= first && k.0 < last { look.round(mut v, gutter - 15.0, skew + (k.0 - first).to_f32() * lh + 3.0, 3.0, lh - 6.0, if k.1 { p.good } else { p.bad }, 1.5) } }
+    // A test's bar goes all the way down it.
+    for k in near.verdicts {
+        if k.1 < first || k.0 >= last { continue }
+        let from = if k.0 > first { k.0 } else { first }
+        let to = if k.1 < last { k.1 + 1 } else { last }
+        look.fill(mut v, gutter - 15.0, skew + (from - first).to_f32() * lh, 3.0, (to - from).to_f32() * lh, if k.2 { p.good } else { p.bad })
+    }
     for c in d.buf.carets {
         if c.head.line < first || c.head.line >= last { continue }
         let x = gutter + (look.cell_of(d.buf.lines[c.head.line], c.head.col).to_f32() - d.left) * cw
@@ -311,6 +319,22 @@ fn press_on(move m: pageview.Press, owner: Option<u64>) -> Msg {
 }
 
 /// Fill what a caret spans, line by line. A line break counts as half a character.
+/// Shade a stretch of code: only the part of a line where it starts or ends inside one.
+fn paint_shade(d: Doc, m: marrow_plugin.Mark, color: ui.Color, first: u64, last: u64, skew: f32, lh: f32, cw: f32, gutter: f32, width: f32, mut v: ui.View<Msg>) {
+    let to = if m.end > m.line { m.end } else { m.line }
+    for i in first..last {
+        if i + 1 < m.line || i + 1 > to { continue }
+        let text: view str = d.buf.lines[i]
+        let x = gutter - 6.0
+        if i + 1 == m.line && m.col > 0 && !text[0..text.floor_char_boundary(if m.col > text.len() { text.len() } else { m.col - 1 })].trim().is_empty() { x = gutter + (look.cell_of(text, m.col - 1).to_f32() - d.left) * cw - 2.0 }
+        let end = width
+        let past = text.floor_char_boundary(if m.end_col == 0 || m.end_col > text.len() { text.len() } else { m.end_col - 1 })
+        if i + 1 == to && m.end_col > 0 && (x > gutter - 6.0 || !text[past..text.len()].trim().is_empty()) { end = gutter + (look.cell_of(text, past).to_f32() - d.left) * cw + 2.0 }
+        if x < gutter - 6.0 { x = gutter - 6.0 }
+        if end > x { look.fill(mut v, x, skew + (i - first).to_f32() * lh, end - x, lh, color) }
+    }
+}
+
 fn paint_span(d: Doc, c: textbuf.Caret, color: ui.Color, first: u64, last: u64, skew: f32, lh: f32, cw: f32, gutter: f32, mut v: ui.View<Msg>) {
     let a = c.start()
     let z = c.end()

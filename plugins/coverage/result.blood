@@ -1,0 +1,199 @@
+/// What a measurement says: how much of each file ran, and where the rest is.
+namespace marrow.coverage
+
+/// Code that no test ran.
+@derive(std.Json)
+pub struct Gap {
+    /// The function it's in, and whether that never ran at all.
+    pub name: str
+    pub whole: bool = false
+    /// Its lines, from 1.
+    pub line: u64
+    pub last: u64
+    /// Where on its first line it starts and on its last it ends, in bytes from 1. The end is past it.
+    pub col: u64 = 0
+    pub end_col: u64 = 0
+    /// How it starts, to know it by.
+    pub code: str = ""
+}
+
+/// Lines in a row that all ran, or that didn't, from 1.
+@derive(std.Json)
+pub struct Bar { pub line: u64, pub last: u64, pub ran: bool }
+
+@derive(std.Json)
+pub struct FileResult {
+    pub path: str
+    /// Lines of code, and how many of them ran. A line that holds several branches counts in parts.
+    pub lines: f64 = 0.0
+    pub ran: f64 = 0.0
+    pub gaps: Vec<Gap> = []
+    /// Every function from its first line to its last, cut where what ran changes.
+    pub bars: Vec<Bar> = []
+    /// Functions that couldn't be measured.
+    pub blind: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Outcome {
+    pub files: Vec<FileResult> = []
+    /// Tests that couldn't be counted, since they only run in Blood's own interpreter.
+    pub missed: u64 = 0
+    /// When it was measured, in seconds since 1970.
+    pub at: i64 = 0
+}
+
+/// The numbers in the file of hits.
+pub fn read_hits(text: str) -> Set<u64> {
+    let out: Set<u64> = Set.new()
+    for l in text.split("\n") { if (try std.num.parse_u64(l.trim())).ok() is .Some(n) { let _ = out.insert(n) } }
+    out
+}
+
+pub fn judge(s: Source, hits: Set<u64>) -> FileResult {
+    let b: view Blocks = s.blocks
+    let out = FileResult { path: s.path.clone() }
+    for k in b.list { if k.inside is .None && s.plain.contains(k.fun) { out.blind.push(k.name.clone()) } }
+    out.bars = bars_of(s, hits)
+    // Go line by line, sharing each line between the blocks that have code on it.
+    let i: u64 = 0
+    while i < b.code.toks.len() {
+        let line = b.code.toks[i].line
+        let on: Vec<u64> = []
+        while i < b.code.toks.len() && b.code.toks[i].line == line {
+            if !is_filler(b.code, i) && b.owner[i] is .Some(o) && !s.plain.contains(b.list[o].fun) && !on.contains(o) { on.push(o) }
+            i += 1
+        }
+        if on.is_empty() { continue }
+        let ran: u64 = 0
+        for o in on { if hits.contains(s.first + o) { ran += 1 } }
+        out.lines += 1.0
+        out.ran += ran.to_f64() / on.len().to_f64()
+    }
+    // A block inside one that never ran is part of that one's gap.
+    for o in 0..b.list.len() {
+        let k: view Block = b.list[o]
+        if s.plain.contains(k.fun) || hits.contains(s.first + o) { continue }
+        if k.inside is .Some(up) && !hits.contains(s.first + up) { continue }
+        out.gaps.push(Gap { name: k.name.clone(), whole: k.inside is .None, line: k.line + 1, last: k.last + 1, col: b.code.col(b.code.toks[k.head].from), end_col: b.code.col(b.code.toks[k.tail].to), code: line_of(b.code, k) })
+    }
+    out
+}
+
+/// Which lines ran. A line counts when all the code on it ran. One with only brackets, a comment or nothing goes with
+/// the block it's in.
+fn bars_of(s: Source, hits: Set<u64>) -> Vec<Bar> {
+    let b: view Blocks = s.blocks
+    let out: Vec<Bar> = []
+    let i: u64 = 0
+    for k in b.list {
+        if !(k.inside is .None) || s.plain.contains(k.fun) { continue }
+        while i < b.code.toks.len() && i < k.head { i += 1 }
+        let now = true
+        for line in k.line..(k.last + 1) {
+            let first = true
+            let code = false
+            let ran = now
+            while i <= k.tail && b.code.toks[i].line <= line {
+                if b.owner[i] is .Some(o) {
+                    let hit = hits.contains(s.first + o)
+                    if is_filler(b.code, i) { if first { ran = hit } } else {
+                        ran = hit && (ran || !code)
+                        code = true
+                    }
+                    first = false
+                }
+                i += 1
+            }
+            let n = out.len()
+            if line > k.line && n > 0 && out[n - 1].ran == ran { out[n - 1].last = line + 1 } else { out.push(Bar { line: line + 1, last: line + 1, ran }) }
+            now = ran
+        }
+    }
+    out
+}
+
+/// Brackets and `else` are nobody's work.
+fn is_filler(c: Code, i: u64) -> bool { c.any(i, ["{", "}", "(", ")", "[", "]", ",", "else", "=>", ";"]) }
+
+/// The code a block starts with, on one line.
+fn line_of(c: Code, k: Block) -> str {
+    // From the marker when code follows it there, and else from the block's first full line.
+    let at = k.put
+    // Without the brace that closes it.
+    let stop = if k.wrap is .None && c.is(k.tail, "}") { c.toks[k.tail].from } else { c.toks[k.tail].to }
+    while at < stop {
+        let end = at
+        while end < stop && c.text.byte(end) != '\n' { end += 1 }
+        let one = c.text[at..end].trim().clone()
+        at = end + 1
+        if one.is_empty() || one.starts_with("//") { continue }
+        return if one.len() > 60 { "${one[0..one.floor_char_boundary(60)]}..." } else { one }
+    }
+    ""
+}
+
+/// How much ran, from 0 to 100. It only says 100 when everything did.
+pub fn percent(ran: f64, lines: f64) -> u64 {
+    if lines <= 0.0 { return 100 }
+    let p = (ran * 100.0 / lines + 0.5).to_u64()
+    if p >= 100 && ran < lines - 0.001 { 99 } else if p > 100 { 100 } else { p }
+}
+
+pub fn tone_of(p: u64) -> str { if p >= 80 { "good" } else if p >= 50 { "warn" } else { "bad" } }
+
+/// A folder or a file, with everything below it added up.
+pub struct Node { pub path: str, pub name: str, pub depth: u64, pub file: Option<u64>, pub lines: f64, pub ran: f64 }
+
+/// The files as a tree, folders before files, each with its own numbers.
+pub fn tree_of(files: Vec<FileResult>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    grow(files, "", 0, mut out)
+    out
+}
+
+fn grow(files: Vec<FileResult>, at: str, depth: u64, mut out: Vec<Node>) {
+    let start = if at.is_empty() { 0 } else { at.len() + 1 }
+    let folders: Vec<str> = []
+    for f in files {
+        if !at.is_empty() && !f.path.starts_with("$at/") { continue }
+        let rest = f.path[start..f.path.len()].clone()
+        if (try rest.find("/")).ok() is .Some(cut) {
+            let name = rest[0..cut].clone()
+            if !folders.contains(name) { folders.push(name) }
+        }
+    }
+    folders.sort()
+    for name in folders {
+        let path = if at.is_empty() { name.clone() } else { "$at/$name" }
+        let (lines, ran): (f64, f64) = (0.0, 0.0)
+        for f in files {
+            if !f.path.starts_with("$path/") { continue }
+            lines += f.lines
+            ran += f.ran
+        }
+        out.push(Node { path: path.clone(), name: name.clone(), depth, file: .None, lines, ran })
+        grow(files, path, depth + 1, mut out)
+    }
+    for i in 0..files.len() {
+        if folder_of(files[i].path) == at { out.push(Node { path: files[i].path.clone(), name: leaf(files[i].path), depth, file: .Some(i), lines: files[i].lines, ran: files[i].ran }) }
+    }
+}
+
+pub fn total(files: Vec<FileResult>) -> (f64, f64) {
+    let (lines, ran): (f64, f64) = (0.0, 0.0)
+    for f in files {
+        lines += f.lines
+        ran += f.ran
+    }
+    (ran, lines)
+}
+
+@derive(std.Json)
+struct TestReport { refusals: Vec<TestRefusal> = [] }
+
+@derive(std.Json)
+struct TestRefusal { name: str = "" }
+
+/// How many tests `blood` couldn't run this way.
+pub fn missed(report: str) -> u64 { if (try std.json.decode<TestReport>(report)).ok() is .Some(r) { r.refusals.len() } else { 0 } }

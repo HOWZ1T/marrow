@@ -306,9 +306,10 @@ pub fn Editor.settle(mut e: Editor) -> Option<Moved> {
     let moved = Moved { path: e.docs[i].path.clone(), from, was: e.docs[i].tall, now: e.docs[i].buf.lines.len() }
     e.docs[i].tall = moved.now
     for k in 0..e.marks.len() {
-        if moved.now == moved.was || e.marks[k].mark.path != moved.path || e.marks[k].mark.line <= from + 1 { continue }
-        e.marks[k].mark.line = words.shifted(e.marks[k].mark.line, moved.was, moved.now)
-        if e.marks[k].mark.end > 0 { e.marks[k].mark.end = words.shifted(e.marks[k].mark.end, moved.was, moved.now) }
+        if moved.now == moved.was || e.marks[k].mark.path != moved.path { continue }
+        if e.marks[k].mark.line > from + 1 { e.marks[k].mark.line = words.shifted(e.marks[k].mark.line, moved.was, moved.now) }
+        // An edit inside a stretch makes it longer or shorter.
+        if e.marks[k].mark.end > from + 1 { e.marks[k].mark.end = words.shifted(e.marks[k].mark.end, moved.was, moved.now) }
     }
     e.docs[i].refresh()
     if e.search is .Some(_) { research(mut e, false) }

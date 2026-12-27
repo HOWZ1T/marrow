@@ -66,6 +66,15 @@ fn App.tell_all(mut a: App, on: str, path: str) {
     for i in 0..a.plugins.len() { if a.plugins[i].live { a.outbox.push((i, line.clone())) } }
 }
 
+/// Tell plugins that a test run finished, and whether the user asked for it.
+pub fn App.tell_tested(mut a: App) {
+    let e = a.event("tested")
+    if a.asked { e.arg = "asked" }
+    a.asked = false
+    let line = e.encode()
+    for i in 0..a.plugins.len() { if a.plugins[i].live { a.outbox.push((i, line.clone())) } }
+}
+
 /// Tell the plugins that asked that time has passed.
 pub fn App.tell_time(mut a: App) {
     let line = a.event("tick").encode()

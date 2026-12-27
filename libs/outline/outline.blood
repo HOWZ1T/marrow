@@ -51,6 +51,20 @@ priv fn next_word(line: str, at: u64) -> (str, u64) {
     (line[from..to].clone(), to)
 }
 
+/// The last line of what starts on `line`: that line itself, or the first `}` after it that's as far in.
+pub fn last_line(lines: [str], line: u64) -> u64 {
+    if line >= lines.len() { return line }
+    let one: view str = lines[line]
+    if one.trim_end().ends_with("}") || one.trim_end().ends_with(";") { return line }
+    let deep: u64 = 0
+    while deep < one.len() && (one.byte(deep) == ' ' || one.byte(deep) == '\t') { deep += 1 }
+    for i in (line + 1)..lines.len() {
+        let l: view str = lines[i]
+        if l.len() > deep && l.byte(deep) == '}' && l[0..deep].trim().is_empty() { return i }
+    }
+    line
+}
+
 pub fn read(lines: [str]) -> Vec<Def> {
     let out: Vec<Def> = []
     let space: str = ""

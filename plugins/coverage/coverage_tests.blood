@@ -1,0 +1,129 @@
+namespace marrow.coverage
+
+test "a place is read from a diagnostic" {
+    assert place_in("--> src/a.blood:4:10") == .Some(("src/a.blood", 4))
+    assert place_in("--> src\\a.blood:4:10") == .Some(("src/a.blood", 4))
+    assert place_in("4 | let x = 1") is .None
+}
+
+test "a function that doesn't compile with markers goes without" {
+    let text = "fn a() -> u64 { 1 }\n\nfn b(x: u64) -> u64 {\n    let y = 1\n    (if x > 1 { x } else { 0 })\n}\n"
+    let m = Measure { root: "", home: "", list: [Source { path: "src/a.blood", blocks: Blocks.read(text), first: 1 }] }
+    assert m.spare(["[check] rejected untyped_literal: no (b) at src/a.blood:5:9 (expr 2)\n   --> src/a.blood:5:9\n    |\n  5 |     (if"])
+    let out = m.list[0].blocks.mark(1, m.list[0].plain)
+    assert out.starts_with("fn a() -> u64 { marrow_cov.at(1);")
+    assert out.contains("(if x > 1 { x } else { 0 })")
+    assert !m.spare(["   --> src/a.blood:5:9"])
+}
+
+test "the marker counts where it's defined, and its calls stay where it isn't" {
+    let sig = "fastcc i8 @blood$$marrow_cov_marrow_cov.at$$88a9(i32 noundef"
+    let defined = "define hidden fastcc i8 @other(i32 %a) memory(none) {\n  ret i8 0\n}\ndefine hidden $sig %arg_0) noinline memory(none) willreturn #0 {\nbb:\n  ret i8 0\n}\n; end\n"
+    let now = fill(defined) ?? ""
+    assert now.contains("@other(i32 %a) memory(none) {")
+    assert now.contains("define hidden $sig %arg_0) noinline #0 {\n  call void @marrow_cov_hit(i32 %arg_0)\n  ret i8 0\n}\n; end\n")
+    let called = "define void @f() {\n  %r = call $sig 3)\n  ret void\n}\ndeclare hidden $sig) memory(none) willreturn mustprogress #0\n"
+    assert (fill(called) ?? "").contains("declare hidden $sig) mustprogress #0\n")
+    assert fill("define void @f() {\n}\n") is .None
+}
+
+/// A file with every marker in it, numbered from 1.
+fn marked(text: str) -> str { Blocks.read(text).mark(1, Set.new()) }
+
+test "every way through a function gets a marker" {
+    assert marked("fn a(x: u64) -> u64 { if x > 1 { 2 } else { 3 } }\n") == "fn a(x: u64) -> u64 { marrow_cov.at(1);  if x > 1 { marrow_cov.at(2);  2 } else { marrow_cov.at(3);  3 } }\n"
+    let arms = marked("fn a(x: Option<u64>) -> u64 { match x { .Some(n) => n, .None => 0 } }\n")
+    assert arms.contains(".Some(n) => { marrow_cov.at(2); n }")
+    assert arms.contains(".None => { marrow_cov.at(3); 0 }")
+}
+
+test "what follows an early way out counts by itself" {
+    let out = marked("fn a(x: bool) -> u64 {\n    if x { return 1 }\n    let y = 2\n    y\n}\n")
+    assert out == "fn a(x: bool) -> u64 { marrow_cov.at(1); \n    if x { marrow_cov.at(2);  return 1 }\n     marrow_cov.at(3); let y = 2\n    y\n}\n"
+}
+
+test "tests, texts and comments get no markers" {
+    let text = "/// fn no() { }\ntest \"a { b\" { assert f() }\n\n@test_only\nfn helper() { f() }\n\nconst A: str = \"fn x() { }\"\n"
+    assert marked(text) == text
+}
+
+test "adding markers never adds a line" {
+    let text = "fn a(xs: Vec<u64>) -> u64 {\n    let n: u64 = 0\n    for x in xs {\n        if x == 3 { continue }\n        n += x\n    }\n    n\n}\n"
+    assert marked(text).split("\n").len() == text.split("\n").len()
+}
+
+test "a file's result says what no test ran" {
+    let text = "fn a(x: bool) -> u64 {\n    if x {\n        1\n    } else {\n        2\n    }\n}\n\nfn b() -> u64 { 7 }\n"
+    let s = Source { path: "src/a.blood", blocks: Blocks.read(text), first: 10 }
+    let r = judge(s, read_hits("10\n12\n"))
+    assert r.gaps.len() == 2
+    assert r.gaps[0].name == "a" && r.gaps[0].line == 2 && r.gaps[0].last == 4 && !r.gaps[0].whole
+    assert r.gaps[0].code == "1" && r.gaps[0].col == 10 && r.gaps[0].end_col == 6
+    // The bars go down each whole function, and change where what ran does.
+    assert r.bars.map { b => "${b.line}-${b.last} ${b.ran}" } == ["1-2 true", "3-4 false", "5-7 true", "9-9 false"]
+    assert r.gaps[1].name == "b" && r.gaps[1].line == 9 && r.gaps[1].whole
+    assert percent(r.ran, r.lines) > 0 && percent(r.ran, r.lines) < 100
+    let all = judge(s, read_hits("10\n11\n12\n13\n"))
+    assert all.gaps.is_empty() && percent(all.ran, all.lines) == 100
+}
+
+test "it only says 100% when everything ran" {
+    assert percent(9999.0, 10000.0) == 99
+    assert percent(10000.0, 10000.0) == 100
+    assert percent(0.0, 0.0) == 100
+}
+
+fn one(path: str, ran: f64) -> FileResult { FileResult { path: path.clone(), lines: 10.0, ran } }
+
+test "folders add up what's in them" {
+    let t = tree_of([one("src/a.blood", 10.0), one("src/deep/b.blood", 0.0), one("z.blood", 5.0)])
+    assert t.map { n => n.path.clone() } == ["src", "src/deep", "src/deep/b.blood", "src/a.blood", "z.blood"]
+    assert t[0].lines == 20.0 && t[0].ran == 10.0
+}
+
+test "a package learns where the marker comes from" {
+    assert with_dep("Package {\n    name: \"a\"\n    deps: [\n        Dep { name: \"b\" }\n    ]\n}\n").contains("deps: [Dep { name: \"marrow_cov\", allow_ffi: true }, \n")
+    assert with_dep("Package { name: \"a\", test_deps: [Dep { name: \"b\" }] }").starts_with("Package {\n    deps: [Dep { name: \"marrow_cov\", allow_ffi: true }]")
+    assert with_member("Workspace { members: [\"a\"] }") == "Workspace { members: [\"marrow_cov\", \"a\"] }"
+}
+
+test "only code is measured, less what's left out" {
+    assert is_code("src/a.blood") && !is_code("src/a_tests.blood") && !is_code("package.blood") && !is_code("README.md")
+    assert left_out(["pkg"], "pkg/ui/a.blood") && !left_out(["pkg"], "pkgs/a.blood")
+}
+
+fn shown() -> State {
+    let gap = Gap { name: "b", line: 4, last: 4, col: 9, end_col: 12, code: "x" }
+    let a = FileResult { path: "src/a.blood", lines: 4.0, ran: 3.0, gaps: [gap.clone(), Gap { name: "c", whole: true, line: 9, last: 11, col: 1, end_col: 2 }] }
+    State { root: "/p", result: .Some(Outcome { files: [a, FileResult { path: "src/z.blood", lines: 4.0, ran: 0.0, gaps: [gap] }, FileResult { path: "src/ok.blood", lines: 4.0, ran: 4.0 }] }) }
+}
+
+test "the panel is a tree that opens down to the code no test runs" {
+    let s = shown()
+    let m = Measure { root: "/p", home: "" }
+    let p = s.panel(m)
+    assert p.badge == "58%"
+    assert p.rows.map { r => r.text.clone() } == ["Everything", "src", "a.blood", "z.blood", "ok.blood"]
+    let _ = s.open.insert("src/a.blood")
+    let _ = s.newer.insert("src/a.blood")
+    let rows = s.panel(m).rows
+    assert rows[2].detail == "75%   1 line no test runs, changed since"
+    assert rows[3].arg == "/p/src/a.blood:4:9" && rows[3].detail == "line 4   x"
+    assert rows[4].detail.starts_with("lines 9 to 11, never runs")
+    s.worst = true
+    assert s.panel(m).rows.map { r => r.text.clone() } == ["Everything", "src/z.blood", "src/a.blood", "b", "c"]
+}
+
+fn next_from(s: State, path: str, line: u64) -> str {
+    let t = s.clone()
+    t.next(marrow_plugin.Event { on: "run", path: path.clone(), line, col: 1 })[0].arg.clone()
+}
+
+test "the next gap is after the caret, then in the next file, then back at the first" {
+    let s = shown()
+    assert next_from(s, "/p/src/a.blood", 1) == "/p/src/a.blood:4:9"
+    assert next_from(s, "/p/src/a.blood", 5) == "/p/src/a.blood:9:1"
+    assert next_from(s, "/p/src/a.blood", 20) == "/p/src/z.blood:4:9"
+    assert next_from(s, "/p/src/z.blood", 20) == "/p/src/a.blood:4:9"
+    assert next_from(s, "/p/README.md", 1) == "/p/src/a.blood:4:9"
+}

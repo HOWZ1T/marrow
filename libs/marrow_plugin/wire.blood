@@ -17,6 +17,7 @@ pub const VERSION: u64 = 1
 /// | `changed` | the open file was edited, after `watch` | `path`, `text` |
 /// | `tick` | about every two seconds, after `tick` was asked for | |
 /// | `active` | another file came to the front | `path` |
+/// | `tested` | a test run finished | `arg` is `asked` when the user started it, and empty after a save |
 /// | `run` | a command, a button or a field was used | `run`, `arg`, and the file, place and selected `text` |
 @derive(std.Json)
 pub struct Event {
@@ -92,6 +93,14 @@ pub struct Mark {
     pub tone: str
     /// A note after the code. Without one, the mark is a bar beside the line number.
     @std.Json(omit_empty: true) pub text: str = ""
+    /// Shade the code in place of the bar.
+    pub shade: bool = false
+    /// Put the bar in the outer column, where test results are.
+    pub outer: bool = false
+    /// For shading: where on the first line it starts, and the column after where it ends on the last. Without them,
+    /// it's whole lines.
+    pub col: u64 = 0
+    pub end_col: u64 = 0
 }
 
 /// Something a plugin asks of the IDE.

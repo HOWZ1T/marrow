@@ -178,7 +178,7 @@ fn App.near(a: App) -> editor.Near {
     }
     let d: view editor.Doc = a.editor.docs[a.editor.active]
     for q in a.project.problems { if q.is_in(d.path) { near.problems.push(marrow_plugin.Mark { line: q.line + 1, tone: "bad", text: q.message.clone() }) } }
-    for k in d.defs { if project.verdict_of(a.project.tests, k) is .Some(got) { near.verdicts.push((k.line, got is .Pass)) } }
+    for k in d.defs { if project.verdict_of(a.project.tests, k) is .Some(got) { near.verdicts.push((k.line, outline.last_line(d.buf.lines, k.line), got is .Pass)) } }
     near
 }
 

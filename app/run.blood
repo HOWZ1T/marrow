@@ -101,6 +101,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
         return
     }
     match run {
+        "panel.reveal" => a.panels.reveal(mut a.settings.layout, arg)
         "panel.fold" => a.panels.fold(arg)
         "panel.type" => {
             a.panels.type_in(mut a.settings.layout, arg)
@@ -187,7 +188,11 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
         .FindTheme => open_finder(mut a, .Themes)
         .ToggleSide => a.panels.side_open = !a.panels.side_open
         .TogglePanel => a.panels.panel_open = !a.panels.panel_open
-        .RunChecks => asks.push(.Check)
+        .RunChecks => {
+            // The one at the start isn't the user's doing.
+            a.asked = a.started
+            asks.push(.Check)
+        }
         .Reload => a.reload_files()
         .OpenSettings => open_settings(mut a, mut asks)
         .ShowSettings => a.go_home(.Settings)
