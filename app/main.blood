@@ -324,7 +324,7 @@ fn open_app(o: Options, config: str) -> App needs { std.sys.Fs, std.sys.FsSys, s
         remember(config, full, a.now)
         for f in first { let _ = a.open_file(f) }
         for f in o.files { let _ = a.open_file(std.path.join(full, f)) }
-        a.active = 0
+        a.editor.active = 0
     }
     a.rebuild()
     a

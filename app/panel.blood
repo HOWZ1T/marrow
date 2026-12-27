@@ -56,12 +56,6 @@ pub fn Panel.follow(mut p: Panel, rows: u64) {
     }
 }
 
-/// Marks a plugin, or the IDE itself, has put on a file.
-pub struct Tag {
-    owner: Option<u64>
-    mark: marrow_plugin.Mark
-}
-
 fn plugin_rows(plugins: Vec<Plugin>) -> Vec<marrow_plugin.Row> {
     let out: Vec<marrow_plugin.Row> = []
     for p in plugins {

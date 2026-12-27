@@ -1,0 +1,18 @@
+/// `editor`: the open files, as state, messages, updates and views.
+Package {
+    name: "editor"
+    version: "0.2.0"
+    // The messages it shares with plugins come from the package that also sends them.
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "marrow_plugin", source: .Path { path: "../../libs/marrow_plugin" }, caps: [.Stdio] }
+        Dep { name: "outline", source: .Path { path: "../../libs/outline" } }
+        Dep { name: "page", source: .Path { path: "../../libs/page" } }
+        Dep { name: "textbuf", source: .Path { path: "../../libs/textbuf" } }
+        Dep { name: "look", source: .Path { path: "../look" } }
+        Dep { name: "pageview", source: .Path { path: "../pageview" } }
+        Dep { name: "words", source: .Path { path: "../words" } }
+        Dep { name: "syntax", source: .Blood }
+        Dep { name: "ui", allow_ffi: true }
+    ]
+}

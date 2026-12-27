@@ -27,7 +27,7 @@ fn Rig.send(mut r: Rig, move i: ui.Input) needs { std.sys.Fs } {
     })
     let asks: Vec<Ask> = []
     for m in move std.mem.take(mut r.held.sent) { update(mut r.held.app, move m, mut asks) }
-    ui.dispatch_with(mut r.scene, mut r.held, .Release, { h, mut v => draw(h.app, mut v) }, { mut h, move _m, move c =>
+    ui.dispatch_with(mut r.scene, mut r.held, .Edit(.Release), { h, mut v => draw(h.app, mut v) }, { mut h, move _m, move c =>
         c.focus(focus_id(h.app))
         move c
     })
@@ -47,12 +47,12 @@ test "clicking a file opens it, and typing goes straight to the code" {
     provide { std.sys.MemFs } {
         let r = Rig.open("fn a() {}\nfn b() {}")
         r.click(row("files", 1), 30.0, 10.0)
-        assert r.held.app.docs.len() == 1
-        assert r.held.app.docs[0].name == "main.blood"
+        assert r.held.app.editor.docs.len() == 1
+        assert r.held.app.editor.docs[0].name == "main.blood"
         r.send(.Commit { text: "x" })
-        assert r.held.app.docs[0].buf.to_text() == "xfn a() {}\nfn b() {}"
+        assert r.held.app.editor.docs[0].buf.to_text() == "xfn a() {}\nfn b() {}"
         r.send(.Key { key: .Enter })
-        assert r.held.app.docs[0].buf.lines.len() == 3
+        assert r.held.app.editor.docs[0].buf.lines.len() == 3
     }
 }
 
@@ -61,7 +61,7 @@ test "clicking a definition jumps to it" {
         let r = Rig.open("fn a() {}\n\nfn b() {}")
         r.click(row("files", 1), 30.0, 10.0)
         r.click(row("definitions", 2), 30.0, 10.0)
-        assert r.held.app.docs[0].buf.main().head == textbuf.Pos { line: 2, col: 0 }
+        assert r.held.app.editor.docs[0].buf.main().head == textbuf.Pos { line: 2, col: 0 }
     }
 }
 
@@ -73,12 +73,12 @@ test "a click lands on the character under it and a drag selects" {
         let cw = r.scene.draft.measure_text("MMMMMMMMMM", look.mono(14.0)) / 10.0
         let x0 = at.x + 3.0 * cw + 34.0
         r.send(.Down { x: x0 + 6.0 * cw, y: at.y + 10.0 })
-        assert r.held.app.docs[0].buf.main().head == textbuf.Pos { line: 0, col: 6 }
+        assert r.held.app.editor.docs[0].buf.main().head == textbuf.Pos { line: 0, col: 6 }
         r.send(.Move { x: x0 + 11.0 * cw, y: at.y + 10.0 })
         r.send(.Up { x: x0 + 11.0 * cw, y: at.y + 10.0 })
-        assert r.held.app.docs[0].buf.copy_text() == "world"
+        assert r.held.app.editor.docs[0].buf.copy_text() == "world"
         r.send(.Move { x: x0, y: at.y + 40.0 })
-        assert r.held.app.docs[0].buf.copy_text() == "world"
+        assert r.held.app.editor.docs[0].buf.copy_text() == "world"
     }
 }
 
@@ -100,8 +100,8 @@ test "the finder hears the keyboard, picks by click, and closes on a press outsi
         r.send(.Commit { text: "oth" })
         r.send(.Key { key: .Enter })
         assert r.held.app.finder is .None
-        assert r.held.app.docs[1].name == "other.blood"
-        assert !r.held.app.docs[0].buf.is_dirty()
+        assert r.held.app.editor.docs[1].name == "other.blood"
+        assert !r.held.app.editor.docs[0].buf.is_dirty()
 
         r.send(.Key { key: .Char { ch: 'p' }, mods: ui.Mods { cmd: true } })
         let box = ui.key("root").child("finder").child("veil").child("finder")
@@ -109,13 +109,13 @@ test "the finder hears the keyboard, picks by click, and closes on a press outsi
         assert r.held.app.finder is .Some(_)
         r.click(box.index(0), 60.0, 10.0)
         assert r.held.app.finder is .None
-        assert r.held.app.docs[r.held.app.active].name == "main.blood"
+        assert r.held.app.editor.docs[r.held.app.editor.active].name == "main.blood"
 
         r.send(.Key { key: .Char { ch: 'p' }, mods: ui.Mods { cmd: true } })
         r.click(ui.key("root").child("finder").child("veil"), 5.0, 600.0)
         assert r.held.app.finder is .None
         r.send(.Commit { text: "z" })
-        assert r.held.app.docs[0].buf.is_dirty()
+        assert r.held.app.editor.docs[0].buf.is_dirty()
     }
 }
 
@@ -125,11 +125,11 @@ test "typing in find leaves the code alone" {
         r.click(row("files", 1), 30.0, 10.0)
         r.send(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
         r.send(.Commit { text: "fn b" })
-        assert r.held.app.docs[0].buf.copy_text() == "fn b"
-        assert !r.held.app.docs[0].buf.is_dirty()
+        assert r.held.app.editor.docs[0].buf.copy_text() == "fn b"
+        assert !r.held.app.editor.docs[0].buf.is_dirty()
         r.send(.Key { key: .Escape })
         r.send(.Commit { text: "x" })
-        assert r.held.app.docs[0].buf.to_text() == "fn a() {}\nx() {}"
+        assert r.held.app.editor.docs[0].buf.to_text() == "fn a() {}\nx() {}"
     }
 }
 
@@ -194,7 +194,7 @@ test "the start screen hears the keyboard, and Remove doesn't open the project" 
         r.click(home.child("rail").child("back"), 20.0, 15.0)
         assert r.held.app.home is .None
         r.send(.Commit { text: "x" })
-        assert r.held.app.docs.is_empty()
+        assert r.held.app.editor.docs.is_empty()
     }
 }
 
@@ -213,17 +213,17 @@ test "a page follows its links, copies code and scrolls no further than its end"
         let asks: Vec<Ask> = []
         r.held.app.take(0, marrow_plugin.Act { verb: "show", id: "p", title: "Page", blocks: move blocks }, mut asks)
         r.frame()
-        assert r.held.app.on_page()
+        assert r.held.app.editor.on_page()
         let code = code_id()
         let at = r.scene.rect_of(code) ?? return assert false
-        let start = r.held.app.docs[r.held.app.active].top
+        let start = r.held.app.editor.docs[r.held.app.editor.active].top
         assert start == 0.0
         r.click(code, pageview.page_left(at.w) + 8.0, pageview.page_top(at.w) + 12.0)
-        let after = r.held.app.docs[r.held.app.active].top
+        let after = r.held.app.editor.docs[r.held.app.editor.active].top
         assert after > 200.0
         // The end is as far as it goes.
         r.send(.Key { key: .End })
-        assert r.held.app.docs[r.held.app.active].top >= after
+        assert r.held.app.editor.docs[r.held.app.editor.active].top >= after
     }
 }
 

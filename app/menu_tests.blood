@@ -41,12 +41,12 @@ test "menus open by press and by key, and run what's picked" {
         r.click(ui.key("root").child("menus").child("menu-veil"), 600.0, 500.0)
         assert r.held.app.menu is .None
         r.send(.Commit { text: "x" })
-        assert r.held.app.docs[0].buf.is_dirty()
+        assert r.held.app.editor.docs[0].buf.is_dirty()
         r.send(.Key { key: .Char { ch: 'e' }, mods: ui.Mods { opt: true } })
         assert r.held.app.menu is .Some(_)
         r.send(.Key { key: .Down })
         r.send(.Key { key: .Enter })
-        assert !r.held.app.docs[0].buf.is_dirty()
+        assert !r.held.app.editor.docs[0].buf.is_dirty()
         assert r.held.app.menu is .None
     }
 }

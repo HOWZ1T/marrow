@@ -3,7 +3,7 @@ namespace marrow
 priv fn with_doc(text: str) -> App {
     let a = App { root: "/p", name: "p", tree: [], panels: own_panels() }
     a.wire()
-    a.docs.push(Doc.open("/p/main.blood", text))
+    a.editor.docs.push(editor.Doc.open("/p/main.blood", text))
     a
 }
 
@@ -24,23 +24,23 @@ test "saving writes the file, clears the dirty mark and asks for a check" {
         assert a.open_file("/p/main.blood")
         let asks: Vec<Ask> = []
         update(mut a, .Text { text: "x", ext: Extent {} }, mut asks)
-        assert a.docs[0].buf.is_dirty()
+        assert a.editor.docs[0].buf.is_dirty()
         let asked = key(mut a, .Char { ch: 's' }, CTRL)
         assert asked.len() == 1 && (asked[0] is .Check)
         assert std.sys.Fs.read_text("/p/main.blood")? == "xab"
-        assert !a.docs[0].buf.is_dirty()
+        assert !a.editor.docs[0].buf.is_dirty()
     }
 }
 
 test "a file that can't be saved keeps its changes and says so" {
     provide { std.sys.MemFs } {
         let a = with_doc("ab")
-        a.docs[0].path = "/no/such/dir/main.blood"
-        a.docs[0].buf.insert("x", true)
-        a.docs[0].refresh()
+        a.editor.docs[0].path = "/no/such/dir/main.blood"
+        a.editor.docs[0].buf.insert("x", true)
+        a.editor.docs[0].refresh()
         let asked = key(mut a, .Char { ch: 's' }, CTRL)
         assert asked.is_empty()
-        assert a.docs[0].buf.is_dirty()
+        assert a.editor.docs[0].buf.is_dirty()
         assert a.note == "Can't save main.blood"
     }
 }
@@ -48,13 +48,13 @@ test "a file that can't be saved keeps its changes and says so" {
 test "closing a changed file takes a second press" {
     provide { std.sys.MemFs } {
         let a = with_doc("ab")
-        a.docs[0].buf.insert("x", true)
-        a.docs[0].refresh()
+        a.editor.docs[0].buf.insert("x", true)
+        a.editor.docs[0].refresh()
         let _ = key(mut a, .Char { ch: 'w' }, CTRL)
-        assert a.docs.len() == 1
+        assert a.editor.docs.len() == 1
         assert a.note.contains("unsaved")
         let _ = key(mut a, .Char { ch: 'w' }, CTRL)
-        assert a.docs.is_empty()
+        assert a.editor.docs.is_empty()
     }
 }
 
@@ -71,7 +71,7 @@ test "the file picker narrows as you type and opens the pick" {
         assert f.picks.len() == 1
         let _ = key(mut a, .Enter, NONE)
         assert a.finder is .None
-        assert a.docs[0].name == "view.blood"
+        assert a.editor.docs[0].name == "view.blood"
     }
 }
 
@@ -118,7 +118,7 @@ test "the first settings file is valid and changes nothing" {
         let before = a.in_slot(.Bottom).len()
         let asks: Vec<Ask> = []
         a.act("settings.open", "", .None, mut asks, Extent {})
-        assert a.docs[0].name == "settings.json"
+        assert a.editor.docs[0].name == "settings.json"
         a.load_config()
         assert a.note.is_empty()
         assert a.in_slot(.Bottom).len() == before
@@ -132,12 +132,12 @@ test "find selects matches in turn and escape leaves the caret there" {
         let _ = key(mut a, .Char { ch: 'f' }, CTRL)
         let asks: Vec<Ask> = []
         update(mut a, .Text { text: "cat", ext: Extent {} }, mut asks)
-        assert a.docs[0].buf.main().start() == textbuf.Pos { line: 0, col: 0 }
+        assert a.editor.docs[0].buf.main().start() == textbuf.Pos { line: 0, col: 0 }
         let _ = key(mut a, .Enter, NONE)
-        assert a.docs[0].buf.main().start() == textbuf.Pos { line: 2, col: 0 }
+        assert a.editor.docs[0].buf.main().start() == textbuf.Pos { line: 2, col: 0 }
         let _ = key(mut a, .Escape, NONE)
-        assert a.search is .None
-        assert a.docs[0].buf.copy_text() == "Cat"
+        assert a.editor.search is .None
+        assert a.editor.docs[0].buf.copy_text() == "Cat"
     }
 }
 
@@ -148,9 +148,9 @@ test "problems open their file even when it's named from a folder above" {
         let a = App.open("/w/app", "app")
         a.set_problems([project.Problem { file: "app/main.blood", line: 2, col: 1, message: "no" }])
         let _ = key(mut a, .F { n: 8 }, NONE)
-        assert a.docs[0].path == "/w/app/main.blood"
-        assert a.docs[0].buf.main().head == textbuf.Pos { line: 2, col: 1 }
-        assert a.problems[0].is_in(a.docs[0].path)
+        assert a.editor.docs[0].path == "/w/app/main.blood"
+        assert a.editor.docs[0].buf.main().head == textbuf.Pos { line: 2, col: 1 }
+        assert a.problems[0].is_in(a.editor.docs[0].path)
         assert !a.problems[0].is_in("/w/app/other.blood")
     }
 }
@@ -159,24 +159,24 @@ test "the caret stays in sight" {
     let a = with_doc("x\n".replace("x", "line") )
     let many: str = ""
     for _ in 0..200u64 { many.push("line\n") }
-    a.docs[0] = Doc.open("/p/main.blood", many)
+    a.editor.docs[0] = editor.Doc.open("/p/main.blood", many)
     provide { std.sys.MemFs } {
         let _ = key(mut a, .End, CTRL)
-        let first = a.docs[0].top.to_u64()
+        let first = a.editor.docs[0].top.to_u64()
         assert first <= 200 && 200 < first + 30
         let _ = key(mut a, .Home, CTRL)
-        assert a.docs[0].top == 0.0
+        assert a.editor.docs[0].top == 0.0
     }
 }
 
 test "highlighter marks after an edit match a fresh file" {
     let text: str = ""
     for i in 0..300u64 { text.push(if i == 70 { "let s = \"\"\"\n" } else if i == 200 { "\"\"\"\n" } else { "let x = 1\n" }) }
-    let d = Doc.open("/p/main.blood", text)
+    let d = editor.Doc.open("/p/main.blood", text)
     d.buf.set_caret(textbuf.Pos { line: 130, col: 0 })
     d.buf.insert("fn a() {}\n", false)
     d.refresh()
-    let fresh = Doc.open("/p/main.blood", d.buf.to_text())
+    let fresh = editor.Doc.open("/p/main.blood", d.buf.to_text())
     assert d.marks.len() == fresh.marks.len()
     for i in 0..d.marks.len() { assert d.marks[i] == fresh.marks[i] }
 }
@@ -184,7 +184,7 @@ test "highlighter marks after an edit match a fresh file" {
 test "quitting warns once, and again after more work" {
     provide { std.sys.MemFs } {
         let a = with_doc("ab")
-        a.docs[0].refresh()
+        a.editor.docs[0].refresh()
         let asks: Vec<Ask> = []
         update(mut a, .Text { text: "x", ext: Extent {} }, mut asks)
         assert key(mut a, .Char { ch: 'q' }, CTRL).is_empty()
@@ -220,13 +220,13 @@ test "coming back to the window takes in outside changes, but never over unsaved
         std.sys.write_text("/p/b.blood", "two")?
         let a = App.open("/p", "p")
         assert a.open_file("/p/a.blood") && a.open_file("/p/b.blood")
-        a.docs[1].buf.insert("mine ", true)
+        a.editor.docs[1].buf.insert("mine ", true)
         std.sys.write_text("/p/a.blood", "one!")?
         std.sys.write_text("/p/b.blood", "two!")?
         let asks: Vec<Ask> = []
         update(mut a, .Focus, mut asks)
-        assert a.docs[0].buf.to_text() == "one!" && !a.docs[0].buf.is_dirty()
-        assert a.docs[1].buf.to_text() == "mine two"
+        assert a.editor.docs[0].buf.to_text() == "one!" && !a.editor.docs[0].buf.is_dirty()
+        assert a.editor.docs[1].buf.to_text() == "mine two"
     }
 }
 

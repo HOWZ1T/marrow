@@ -32,3 +32,6 @@ fn upper_first(s: str) -> str {
     let first = std.text.from_utf8_lossy([s.byte(0) - 32])
     "$first${s[1..s.len()]}"
 }
+
+/// Where a line ends up when lines were added or removed above it.
+pub fn shifted(line: u64, was: u64, now: u64) -> u64 { if now > was { line + (now - was) } else if line > was - now { line - (was - now) } else { 0 } }

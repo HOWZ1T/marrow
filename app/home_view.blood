@@ -114,7 +114,7 @@ fn project_row(a: App, h: Home, p: look.Palette, i: u64, mut v: ui.View<Msg>) {
             v.text("p", a.short_path(words.folder_of(r.path)), soft)
         }
         if gone { v.text("g", "Not found", bad) } else { v.text("t", ago(r.opened, h.now), soft) }
-        draw_button(p, marrow_plugin.Button { label: "Remove", run: "project.forget", arg: r.path.clone() }, .None, 0, mut v)
+        look.bar_button(p, 0, "", "Remove", false, press("project.forget", r.path), mut v)
     }
 }
 

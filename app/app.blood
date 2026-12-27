@@ -5,71 +5,27 @@
 /// palette, keys, panel rows, buttons and plugins, so whatever the IDE can do, a plugin can too.
 namespace marrow
 
-pub struct Doc {
-    path: str
-    name: str
-    buf: textbuf.Buffer
-    /// First visible line and cell.
-    top: f32 = 0.0
-    left: f32 = 0.0
-    lang: str
-    /// The highlighter's state at the start of every `MARK_EVERY`th line.
-    marks: Vec<syntax.Lexer> = []
-    defs: Vec<outline.Def> = []
-    /// Shown by a plugin. It isn't a file and can't be changed.
-    read_only: bool = false
-    /// Formatted text, in place of code. Then `top` is in points.
-    page: Vec<page.Block> = []
-    /// The plugin that shows it.
-    owner: Option<u64> = .None
-    /// Where the code was scrolled to before a page took its place.
-    back: f32 = 0.0
-    /// The file as last read or written, to notice when something else changes it.
-    disk: str = ""
-    /// How many lines there were when marks were last placed.
-    tall: u64 = 1
-    /// The revision plugins last heard about.
-    told: u64 = 1
-    /// The edit seen last and when, in nanoseconds, to tell when typing pauses.
-    rev_at: u64 = 1
-    edited: i64 = 0
-    /// The edit that couldn't be saved by itself. The next one tries again.
-    stuck: u64 = 0
-}
-
-const MARK_EVERY: u64 = 64
-
 @derive(Copy, Eq)
 pub enum Split { Side, Low, Right, Panel }
 
 @derive(Copy, Eq)
 pub enum Stage { Idle, Checking, Testing }
 
-pub struct Search {
-    query: str = ""
-    hits: Vec<textbuf.Caret> = []
-    at: u64 = 0
-}
-
-/// How much of each part the window shows. The view measures it and sends it along with input.
+/// How much of each part the window shows. The view measures it and sends it along with keys.
 @derive(Copy, Eq)
 pub struct Extent {
-    rows: u64 = 30
-    cols: u64 = 80
+    edit: editor.Extent = editor.Extent {}
     /// Rows in the list of definitions.
     defs: u64 = 10
-    /// How far a page can scroll, and how much of it shows, in points.
-    end: f32 = 0.0
-    tall: f32 = 0.0
 }
 
 @derive(Copy, Eq)
 pub enum Cmd {
     Save, CloseTab, NextTab, PrevTab
     FindFile, FindCommand, FindSymbol, FindTheme, Search, NextHit, PrevHit
-    Undo, Redo, Cut, Copy, Paste, SelectAll, SelectLine
-    NextMatch, CaretAbove, CaretBelow
-    Comment, LineUp, LineDown
+    /// A change to the text or the carets in the front tab.
+    Edit(editor.Edit)
+    Paste
     ToggleSide, TogglePanel, NextProblem
     RunChecks, ToggleTheme, FollowTheme, Reload, OpenSettings, ReloadPlugins, Quit
     ShowProjects, NewProject, BrowseFolder, ShowSettings
@@ -79,16 +35,9 @@ pub enum Cmd {
 pub enum Msg {
     Key { key: ui.KeyIn, mods: ui.Mods, ext: Extent }
     Text { text: str, ext: Extent }
-    Press { line: u64, cell: u64, clicks: u32, mods: ui.Mods, gutter: bool }
-    DragTo { line: u64, cell: u64, ext: Extent }
-    Release
-    /// In lines and cells.
-    /// Scroll the front tab by lines and cells, no further than `end` and `wide`.
-    Wheel { dx: f32, dy: f32, end: f32, wide: f32 }
-    /// In rows.
+    Edit(editor.Msg)
     Scroll(look.ScrollMsg)
     Resize { split: Split, to: f32 }
-    Tab(u64)
     CloseAt(u64)
     Menu(commands.MenuMsg)
     Find(commands.FinderMsg)
@@ -98,9 +47,6 @@ pub enum Msg {
     /// The window came to the front.
     Focus
 }
-
-/// Buttons a plugin shows at the end of the tab bar, for one tab.
-pub struct Tools { owner: u64, path: str, buttons: Vec<marrow_plugin.Button> }
 
 /// Something a plugin shows in the status bar.
 pub struct StatusItem { owner: u64, id: str, text: str, tone: str, run: str }
@@ -112,8 +58,7 @@ pub struct App {
     config: str = ""
     settings: settings.Settings = settings.Settings.new()
     tree: Vec<project.Entry>
-    docs: Vec<Doc> = []
-    active: u64 = 0
+    editor: editor.Editor = editor.Editor {}
     /// The file plugins last heard was in front.
     front_path: str = ""
     /// When plugins last heard that time had passed, in nanoseconds.
@@ -142,9 +87,7 @@ pub struct App {
     plugins: Vec<Plugin> = []
     plugin_commands: Vec<commands.Command> = []
     status: Vec<StatusItem> = []
-    marks: Vec<Tag> = []
-    paths: Vec<Tag> = []
-    tools: Vec<Tools> = []
+    paths: Vec<editor.Tag> = []
     /// Lines waiting to go to plugins, with who gets them.
     outbox: Vec<(u64, str)> = []
 
@@ -167,13 +110,10 @@ pub struct App {
 
     menu: Option<commands.MenuAt> = .None
     finder: Option<commands.Finder> = .None
-    search: Option<Search> = .None
     /// One line for the status bar, such as why a save failed.
     note: str = ""
     /// The last cut or copy, for when there's no window to ask.
     clip: str = ""
-    /// The mouse button went down in the code and is still held.
-    selecting: bool = false
     /// The window is the one in front.
     focused: bool = true
     scroller: look.Scroller = look.Scroller {}
@@ -227,8 +167,6 @@ pub fn App.palette(a: App) -> look.Palette {
     p
 }
 
-pub fn App.has_doc(a: App) -> bool { a.active < a.docs.len() }
-
 /// Things the window or the system does for `update`.
 pub enum Ask {
     WriteClip(str)
@@ -272,18 +210,18 @@ fn built() -> Vec<Built> {
         Built { cmd: .FindTheme, id: "view.theme", label: "Choose a theme", keys: "" }
         Built { cmd: .ToggleTheme, id: "view.light", label: "Switch between light and dark", keys: "" }
         Built { cmd: .FollowTheme, id: "view.system", label: "Follow the system's light or dark setting", keys: "" }
-        Built { cmd: .NextMatch, id: "edit.next-match", label: "Add next match to selection", keys: "Ctrl+D" }
-        Built { cmd: .CaretAbove, id: "edit.cursor-above", label: "Add cursor above", keys: "Ctrl+Alt+Up" }
-        Built { cmd: .CaretBelow, id: "edit.cursor-below", label: "Add cursor below", keys: "Ctrl+Alt+Down" }
-        Built { cmd: .Comment, id: "edit.comment", label: "Comment or uncomment lines", keys: "Ctrl+/" }
-        Built { cmd: .LineUp, id: "edit.line-up", label: "Move line up", keys: "Alt+Up" }
-        Built { cmd: .LineDown, id: "edit.line-down", label: "Move line down", keys: "Alt+Down" }
-        Built { cmd: .SelectLine, id: "edit.select-line", label: "Select line", keys: "Ctrl+L" }
-        Built { cmd: .SelectAll, id: "edit.select-all", label: "Select all", keys: "Ctrl+A" }
-        Built { cmd: .Undo, id: "edit.undo", label: "Undo", keys: "Ctrl+Z" }
-        Built { cmd: .Redo, id: "edit.redo", label: "Redo", keys: "Ctrl+Y Ctrl+Shift+Z" }
-        Built { cmd: .Cut, id: "edit.cut", label: "Cut", keys: "Ctrl+X" }
-        Built { cmd: .Copy, id: "edit.copy", label: "Copy", keys: "Ctrl+C" }
+        Built { cmd: .Edit(.NextMatch), id: "edit.next-match", label: "Add next match to selection", keys: "Ctrl+D" }
+        Built { cmd: .Edit(.CaretAbove), id: "edit.cursor-above", label: "Add cursor above", keys: "Ctrl+Alt+Up" }
+        Built { cmd: .Edit(.CaretBelow), id: "edit.cursor-below", label: "Add cursor below", keys: "Ctrl+Alt+Down" }
+        Built { cmd: .Edit(.Comment), id: "edit.comment", label: "Comment or uncomment lines", keys: "Ctrl+/" }
+        Built { cmd: .Edit(.LineUp), id: "edit.line-up", label: "Move line up", keys: "Alt+Up" }
+        Built { cmd: .Edit(.LineDown), id: "edit.line-down", label: "Move line down", keys: "Alt+Down" }
+        Built { cmd: .Edit(.SelectLine), id: "edit.select-line", label: "Select line", keys: "Ctrl+L" }
+        Built { cmd: .Edit(.SelectAll), id: "edit.select-all", label: "Select all", keys: "Ctrl+A" }
+        Built { cmd: .Edit(.Undo), id: "edit.undo", label: "Undo", keys: "Ctrl+Z" }
+        Built { cmd: .Edit(.Redo), id: "edit.redo", label: "Redo", keys: "Ctrl+Y Ctrl+Shift+Z" }
+        Built { cmd: .Edit(.Cut), id: "edit.cut", label: "Cut", keys: "Ctrl+X" }
+        Built { cmd: .Edit(.Copy), id: "edit.copy", label: "Copy", keys: "Ctrl+C" }
         Built { cmd: .Paste, id: "edit.paste", label: "Paste", keys: "Ctrl+V" }
         Built { cmd: .CloseTab, id: "file.close", label: "Close tab", keys: "Ctrl+W" }
         Built { cmd: .NextTab, id: "view.next-tab", label: "Next tab", keys: "Ctrl+Tab" }
@@ -334,7 +272,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             for i in 0..a.panels.len() { if a.panels[i].id == arg && !a.is_front(i) { show_panel(mut a, arg) } }
             a.panel_open = true
             a.typing = arg.clone()
-            a.search = .None
+            a.editor.search = .None
         }
         "files.toggle" => {
             for i in 0..a.tree.len() {
@@ -352,9 +290,9 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
         "app.browse" => asks.push(.Url(arg.clone()))
         "app.about" => a.note = "Marrow $VERSION, an IDE for Blood written in Blood"
         "window.open" => asks.push(.Window(arg.clone()))
-        "go.line" => if a.has_doc() {
+        "go.line" => if a.editor.has_doc() {
             let line = words.less_one(words.number(arg) ?? 1)
-            center(mut a.docs[a.active], textbuf.Pos { line, col: 0 })
+            a.editor.go(line, 0)
         }
         "go.place" => {
             let (file, line, col) = project.read_place(arg)
@@ -385,12 +323,12 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             let e = a.event("run")
             e.run = run.clone()
             e.arg = arg.clone()
-            if a.has_doc() {
-                let c = a.docs[a.active].buf.main()
-                e.path = a.docs[a.active].path.clone()
+            if a.editor.has_doc() {
+                let c = a.editor.docs[a.editor.active].buf.main()
+                e.path = a.editor.docs[a.editor.active].path.clone()
                 e.line = c.head.line + 1
                 e.col = c.head.col + 1
-                if !c.is_empty() { e.text = a.docs[a.active].buf.text_in(c.start(), c.end()) }
+                if !c.is_empty() { e.text = a.editor.docs[a.editor.active].buf.text_in(c.start(), c.end()) }
             }
             a.outbox.push((i, e.encode()))
         }
@@ -418,19 +356,19 @@ pub fn App.greeting(a: App, i: u64) -> str {
     let e = a.event("start")
     e.version = marrow_plugin.VERSION
     e.home = a.plugins[i].folder.clone()
-    if a.has_doc() && !a.docs[a.active].read_only { e.path = a.docs[a.active].path.clone() }
+    if a.editor.has_doc() && !a.editor.docs[a.editor.active].read_only { e.path = a.editor.docs[a.editor.active].path.clone() }
     e.encode()
 }
 
 /// Tell plugins when another file comes to the front.
 pub fn App.tell_front(mut a: App) -> bool {
-    let path: str = if a.has_doc() { a.docs[a.active].path.clone() } else { "" }
+    let path: str = if a.editor.has_doc() { a.editor.docs[a.editor.active].path.clone() } else { "" }
     if path == a.front_path { return false }
     a.front_path = path.clone()
-    if a.on_page() { a.search = .None }
-    if !a.has_doc() || a.docs[a.active].read_only { return false }
+    if a.editor.on_page() { a.editor.search = .None }
+    if !a.editor.has_doc() || a.editor.docs[a.editor.active].read_only { return false }
     a.tell_all("active", path)
-    if a.docs[a.active].buf.is_dirty() { a.docs[a.active].told = 0 }
+    if a.editor.docs[a.editor.active].buf.is_dirty() { a.editor.docs[a.editor.active].told = 0 }
     true
 }
 
@@ -438,19 +376,16 @@ pub fn App.tell_front(mut a: App) -> bool {
 /// tests nor Git there.
 pub fn App.is_copy(a: App) -> bool { !a.config.is_empty() && a.root.starts_with("${words.slashes(a.config)}/review/") }
 
-/// Whether the front tab is a page.
-pub fn App.on_page(a: App) -> bool { a.has_doc() && !a.docs[a.active].page.is_empty() }
-
 /// Tell the plugins that asked about an edit, once typing pauses. Returns whether there was one.
 pub fn App.tell_edits(mut a: App) -> bool {
-    if !a.has_doc() || a.docs[a.active].read_only || a.docs[a.active].told == a.docs[a.active].buf.rev { return false }
-    a.docs[a.active].told = a.docs[a.active].buf.rev
+    if !a.editor.has_doc() || a.editor.docs[a.editor.active].read_only || a.editor.docs[a.editor.active].told == a.editor.docs[a.editor.active].buf.rev { return false }
+    a.editor.docs[a.editor.active].told = a.editor.docs[a.editor.active].buf.rev
     let any = false
     for p in a.plugins { if p.live && p.watches { any = true } }
     if !any { return false }
     let e = a.event("changed")
-    e.path = a.docs[a.active].path.clone()
-    e.text = a.docs[a.active].buf.to_text()
+    e.path = a.editor.docs[a.editor.active].path.clone()
+    e.text = a.editor.docs[a.editor.active].buf.to_text()
     let line = e.encode()
     for i in 0..a.plugins.len() { if a.plugins[i].live && a.plugins[i].watches { a.outbox.push((i, line.clone())) } }
     true
@@ -460,6 +395,11 @@ pub fn App.tell_edits(mut a: App) -> bool {
 
 /// Do what plugin `i` asks.
 pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if a.editor.take(i, act) {
+        if act.verb == "edit" { a.armed = "" }
+        a.rebuild()
+        return
+    }
     match act.verb {
         "panel" => a.put_panel(i, act)
         "remove" => {
@@ -477,37 +417,11 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
             a.status.retain { s => !(s.owner == i && s.id == act.id) }
             if !act.text.is_empty() { a.status.push(StatusItem { owner: i, id: act.id.clone(), text: act.text.clone(), tone: act.tone.clone(), run: act.run.clone() }) }
         }
-        "marks" => {
-            a.marks.retain { t => !(t.owner == .Some(i) && t.mark.path == act.path) }
-            for m in act.marks {
-                let mine = m.clone()
-                mine.path = act.path.clone()
-                a.marks.push(Tag { owner: .Some(i), mark: move mine })
-            }
-        }
         "paths" => {
             a.paths.retain { t => t.owner != .Some(i) }
-            for m in act.marks { a.paths.push(Tag { owner: .Some(i), mark: m.clone() }) }
+            for m in act.marks { a.paths.push(editor.Tag { owner: .Some(i), mark: m.clone() }) }
         }
         "open" => go_to(mut a, words.slashes(act.path), words.less_one(act.line), words.less_one(act.col))
-        "show" => show_text(mut a, i, act, true)
-        "refresh" => show_text(mut a, i, act, false)
-        "view" => for k in 0..a.docs.len() { if !a.docs[k].read_only && a.docs[k].path == words.slashes(act.path) { a.docs[k].show_page(act.blocks, i) } }
-        "tools" => {
-            let path = if act.id.is_empty() { words.slashes(act.path) } else { "show:$i:${act.id}" }
-            a.tools.retain { t => !(t.owner == i && t.path == path) }
-            if !act.buttons.is_empty() { a.tools.push(Tools { owner: i, path: move path, buttons: act.buttons.clone() }) }
-        }
-        "edit" => {
-            for k in 0..a.docs.len() {
-                if a.docs[k].read_only || a.docs[k].path != words.slashes(act.path) { continue }
-                let from = textbuf.Pos { line: words.less_one(act.line), col: words.less_one(act.col) }
-                let to = textbuf.Pos { line: words.less_one(act.end_line), col: words.less_one(act.end_col) }
-                a.docs[k].buf.replace_range(from, to, act.text)
-                a.docs[k].refresh()
-                a.armed = ""
-            }
-        }
         "clear" => for k in 0..a.panels.len() { if a.panels[k].owner == .Some(i) && a.panels[k].id == act.id { a.panels[k].typed = "" } }
         "reload" => a.reload_files()
         "note" => a.note = act.text.clone()
@@ -515,7 +429,7 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
         "watch" => {
             a.plugins[i].watches = true
             // Work that isn't saved yet can't be read from disk, so tell it now.
-            for k in 0..a.docs.len() { if a.docs[k].buf.is_dirty() { a.docs[k].told = 0 } }
+            for k in 0..a.editor.docs.len() { if a.editor.docs[k].buf.is_dirty() { a.editor.docs[k].told = 0 } }
         }
         "tick" => a.plugins[i].ticks = true
         _ => {}
@@ -547,43 +461,6 @@ fn App.put_panel(mut a: App, i: u64, act: marrow_plugin.Act) {
 
 const PAGE_W: f32 = 460.0
 
-/// Show a page where the code was, or the code again when there's no page.
-fn Doc.show_page(mut d: Doc, blocks: Vec<page.Block>, owner: u64) {
-    if d.page.is_empty() && !blocks.is_empty() {
-        d.back = d.top
-        d.top = 0.0
-    } else if !d.page.is_empty() && blocks.is_empty() { d.top = d.back }
-    d.page = blocks.clone()
-    d.owner = if blocks.is_empty() { .None } else { .Some(owner) }
-}
-
-/// Whether typing does nothing here: it isn't a file, or a page has taken the code's place.
-fn Doc.locked(d: Doc) -> bool { d.read_only || !d.page.is_empty() }
-
-fn show_text(mut a: App, i: u64, act: marrow_plugin.Act, front: bool) {
-    let path = "show:$i:${act.id}"
-    let d = Doc.open(path, act.text)
-    d.name = act.title.clone()
-    d.lang = act.lang.clone()
-    d.read_only = true
-    d.page = act.blocks.clone()
-    d.owner = .Some(i)
-    d.marks.clear()
-    d.buf.dirty_from = .Some(0)
-    d.refresh()
-    for k in 0..a.docs.len() {
-        if a.docs[k].path == path {
-            d.top = a.docs[k].top
-            a.docs[k] = move d
-            if front { a.active = k }
-            return
-        }
-    }
-    if !front { return }
-    a.docs.push(move d)
-    a.active = a.docs.len() - 1
-}
-
 /// Take away everything plugin `i` added, because it stopped.
 pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
     a.plugins[i].live = false
@@ -597,9 +474,7 @@ pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
     a.panels.retain { p => p.owner != .Some(i) }
     a.plugin_commands.retain { c => c.owner != .Some(i) }
     a.status.retain { s => s.owner != i }
-    a.tools.retain { t => t.owner != i }
-    for k in 0..a.docs.len() { if !a.docs[k].read_only && a.docs[k].owner == .Some(i) { a.docs[k].show_page([], i) } }
-    a.marks.retain { t => t.owner != .Some(i) }
+    a.editor.drop_owner(i)
     a.paths.retain { t => t.owner != .Some(i) }
     a.outbox.retain { m => m.0 != i }
     a.typing = ""
@@ -619,13 +494,13 @@ pub fn App.rebuild(mut a: App) {
                 "files" => {
                     a.panels[k].title = a.name.clone()
                     a.panels[k].rows = project.tree_rows(a.tree, a.paths.map { t => t.mark.clone() }, a.problems)
-                    a.panels[k].at = if a.has_doc() { a.docs[a.active].path.clone() } else { "" }
+                    a.panels[k].at = if a.editor.has_doc() { a.editor.docs[a.editor.active].path.clone() } else { "" }
                 }
                 "definitions" => {
                     a.panels[k].at = ""
-                    if a.has_doc() {
-                        a.panels[k].rows = project.defs_rows(a.docs[a.active].defs, a.tests)
-                        if outline.def_at(a.docs[a.active].defs, a.docs[a.active].buf.main().head.line) is .Some(d) { a.panels[k].at = project.def_id(a.docs[a.active].defs[d]) }
+                    if a.editor.has_doc() {
+                        a.panels[k].rows = project.defs_rows(a.editor.docs[a.editor.active].defs, a.tests)
+                        if outline.def_at(a.editor.docs[a.editor.active].defs, a.editor.docs[a.editor.active].buf.main().head.line) is .Some(d) { a.panels[k].at = project.def_id(a.editor.docs[a.editor.active].defs[d]) }
                         a.panels[k].empty = "Nothing defined in this file"
                     } else {
                         a.panels[k].rows = []
@@ -757,41 +632,9 @@ fn open_settings(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
 
 // ---- documents ----
 
-pub fn Doc.open(path: str, text: str) -> Doc {
-    let name = words.leaf(path)
-    let d = Doc { path: path.clone(), lang: words.ext_of(name), name: move name, buf: textbuf.Buffer.from_text(text), disk: text.clone() }
-    d.tall = d.buf.lines.len()
-    d.refresh()
-    d
-}
-
-/// Bring the outline and the highlighter up to date with the text.
-pub fn Doc.refresh(mut d: Doc) {
-    let .Some(from) = d.buf.dirty_from else { return }
-    d.buf.dirty_from = .None
-    if d.lang == "blood" { d.defs = outline.read(d.buf.lines) }
-    let keep = from / MARK_EVERY + 1
-    if d.marks.is_empty() { d.marks.push(syntax.start(d.lang)) }
-    if d.marks.len() > keep { d.marks.truncate(keep) }
-    let at = (d.marks.len() - 1) * MARK_EVERY
-    let lexer = d.marks[d.marks.len() - 1]
-    let spans: Vec<syntax.Span> = []
-    while at < d.buf.lines.len() {
-        if at % MARK_EVERY == 0 && at > 0 && at / MARK_EVERY >= d.marks.len() { d.marks.push(lexer) }
-        spans.clear()
-        syntax.lex_line(mut lexer, d.buf.lines[at], mut spans)
-        at += 1
-    }
-}
-
 pub fn App.open_file(mut a: App, path: str) -> bool needs { std.sys.Fs } {
     a.typing = ""
-    for i in 0..a.docs.len() {
-        if a.docs[i].path == path {
-            a.active = i
-            return true
-        }
-    }
+    if a.editor.front(path) { return true }
     let text = try { std.sys.Fs.read_text(path)? } catch {
         std.Malformed { .. } => {
             a.note = "${words.leaf(path)} isn't text"
@@ -802,19 +645,18 @@ pub fn App.open_file(mut a: App, path: str) -> bool needs { std.sys.Fs } {
             return false
         }
     }
-    a.docs.push(Doc.open(path, text))
-    a.active = a.docs.len() - 1
+    a.editor.add(editor.Doc.open(path, text))
     a.note = ""
     a.tell_all("opened", path)
     true
 }
 
 pub fn App.save(mut a: App) -> bool needs { std.sys.Fs } {
-    if !a.has_doc() || a.docs[a.active].read_only { return false }
-    let i = a.active
-    let text = a.docs[i].buf.to_text()
-    let path = a.docs[i].path.clone()
-    if (try std.sys.Fs.read_text(path)).ok() is .Some(now) && now != a.docs[i].disk && now != text && a.armed != "over:$path" {
+    if !a.editor.has_doc() || a.editor.docs[a.editor.active].read_only { return false }
+    let i = a.editor.active
+    let text = a.editor.docs[i].buf.to_text()
+    let path = a.editor.docs[i].path.clone()
+    if (try std.sys.Fs.read_text(path)).ok() is .Some(now) && now != a.editor.docs[i].disk && now != text && a.armed != "over:$path" {
         a.armed = "over:$path"
         a.note = "${words.leaf(path)} changed on disk since you opened it. Save again to overwrite it."
         return false
@@ -825,8 +667,8 @@ pub fn App.save(mut a: App) -> bool needs { std.sys.Fs } {
             return false
         }
     }
-    a.docs[i].buf.mark_saved()
-    a.docs[i].disk = move text
+    a.editor.docs[i].buf.mark_saved()
+    a.editor.docs[i].disk = move text
     a.note = ""
     a.armed = ""
     a.tell_all("saved", path)
@@ -837,79 +679,38 @@ pub fn App.save(mut a: App) -> bool needs { std.sys.Fs } {
 pub fn App.reload_files(mut a: App) needs { std.sys.Fs } {
     if a.root.is_empty() { return }
     refresh_tree(mut a.tree, a.root)
-    for i in 0..a.docs.len() {
-        if a.docs[i].read_only || a.docs[i].buf.is_dirty() { continue }
-        let text = std.sys.Fs.read_text(a.docs[i].path) ?? continue
-        if text == a.docs[i].disk { continue }
-        let caret = a.docs[i].buf.main().head
-        a.docs[i].buf = textbuf.Buffer.from_text(text)
-        a.docs[i].buf.set_caret(caret)
-        a.docs[i].disk = move text
-        a.docs[i].tall = a.docs[i].buf.lines.len()
-        a.docs[i].refresh()
+    for i in 0..a.editor.docs.len() {
+        if a.editor.docs[i].read_only || a.editor.docs[i].buf.is_dirty() { continue }
+        let text = std.sys.Fs.read_text(a.editor.docs[i].path) ?? continue
+        if text == a.editor.docs[i].disk { continue }
+        let caret = a.editor.docs[i].buf.main().head
+        a.editor.docs[i].buf = textbuf.Buffer.from_text(text)
+        a.editor.docs[i].buf.set_caret(caret)
+        a.editor.docs[i].disk = move text
+        a.editor.docs[i].tall = a.editor.docs[i].buf.lines.len()
+        a.editor.docs[i].refresh()
     }
 }
 
 fn close_tab(mut a: App, i: u64) {
-    if i >= a.docs.len() { return }
-    let key = "close:${a.docs[i].path}"
-    if a.docs[i].buf.is_dirty() && a.armed != key {
+    if i >= a.editor.docs.len() { return }
+    let key = "close:${a.editor.docs[i].path}"
+    if a.editor.docs[i].buf.is_dirty() && a.armed != key {
         a.armed = move key
-        a.active = i
-        a.note = "${a.docs[i].name} has unsaved changes. Close it again to discard them."
+        a.editor.active = i
+        a.note = "${a.editor.docs[i].name} has unsaved changes. Close it again to discard them."
         return
     }
     a.armed = ""
     a.note = ""
-    if !a.docs[i].read_only {
-        let path = a.docs[i].path.clone()
+    if !a.editor.docs[i].read_only {
+        let path = a.editor.docs[i].path.clone()
         a.tell_all("closed", path)
     }
-    let _ = try a.docs.remove(i)
-    if a.active > i || (a.active == a.docs.len() && a.active > 0) { a.active -= 1 }
+    a.editor.remove(i)
 }
 
 // ---- cells: a column counted in character widths, with tabs to every fourth ----
-
-/// Scroll just enough to show the main caret, with a line to spare.
-fn reveal(mut d: Doc, ext: Extent) {
-    let p = d.buf.main().head
-    let first = d.top.to_u64()
-    let rows = if ext.rows > 3 { ext.rows - 1 } else { 2 }
-    if p.line < first + 1 {
-        d.top = words.less_one(p.line).to_f32()
-    } else if p.line + 2 > first + rows {
-        d.top = (p.line + 2 - rows).to_f32()
-    }
-    let cell = look.cell_of(d.buf.lines[p.line], p.col)
-    let left = d.left.to_u64()
-    if cell < left { d.left = (if cell > 8 { cell - 8 } else { 0 }).to_f32() }
-    if cell + 4 > left + ext.cols { d.left = (cell + 4 - ext.cols).to_f32() }
-}
-
-/// Put `p` in the middle of the window, for a jump.
-fn center(mut d: Doc, p: textbuf.Pos) {
-    d.buf.set_caret(p)
-    let line = d.buf.main().head.line
-    d.top = (if line > 10 { line - 10 } else { 0 }).to_f32()
-    d.left = 0.0
-}
-
-
-fn motion(key: ui.KeyIn, mods: ui.Mods, rows: u64) -> Option<textbuf.Motion> {
-    let page = if rows > 3 { rows - 2 } else { 1 }
-    match key {
-        .Left => .Some(if mods.cmd { .WordLeft } else { .Left })
-        .Right => .Some(if mods.cmd { .WordRight } else { .Right })
-        .Up if !mods.cmd => .Some(.Up)
-        .Down if !mods.cmd => .Some(.Down)
-        .Home => .Some(if mods.cmd { .FileStart } else { .LineStart })
-        .End => .Some(if mods.cmd { .FileEnd } else { .LineEnd })
-        .PageUp => .Some(.Page { rows: page, down: false })
-        .PageDown => .Some(.Page { rows: page, down: true })
-        _ => .None
-    }
-}
 
 // ---- finder and search ----
 
@@ -933,8 +734,8 @@ fn open_finder(mut a: App, kind: commands.FinderKind) needs { std.sys.Fs } {
                 more.push(commands.Extra { keys: commands.key_for(c, keys) })
             }
         }
-        .Symbols => if a.has_doc() {
-            for d in a.docs[a.active].defs {
+        .Symbols => if a.editor.has_doc() {
+            for d in a.editor.docs[a.editor.active].defs {
                 let (icon, tone) = project.icon_of(d.kind, project.verdict_of(a.tests, d))
                 items.push(d.name.clone())
                 more.push(commands.Extra { icon, tone })
@@ -960,49 +761,13 @@ fn App.on_finder(mut a: App, move m: commands.FinderMsg, mut asks: Vec<Ask>, ext
                 let c = a.listed()[pick].clone()
                 a.act(c.id, "", c.owner, mut asks, ext)
             }
-            .Symbols => if a.has_doc() && pick < a.docs[a.active].defs.len() {
-                let line = a.docs[a.active].defs[pick].line
-                center(mut a.docs[a.active], textbuf.Pos { line, col: 0 })
+            .Symbols => if a.editor.has_doc() && pick < a.editor.docs[a.editor.active].defs.len() {
+                let line = a.editor.docs[a.editor.active].defs[pick].line
+                a.editor.go(line, 0)
             }
             .Themes => a.set_setting("theme=${f.items[pick]}", mut asks)
         }
     }
-}
-
-fn research(mut a: App, jump: bool) {
-    if !a.has_doc() { return }
-    let .Some(s) = std.mem.take(mut a.search) else { return }
-    let exact = false
-    for i in 0..s.query.len() { if s.query.byte(i) >= 'A' && s.query.byte(i) <= 'Z' { exact = true } }
-    s.hits = a.docs[a.active].buf.find_all(s.query, exact)
-    s.at = 0
-    let from = a.docs[a.active].buf.main().start()
-    for i in 0..s.hits.len() {
-        if from <= s.hits[i].start() {
-            s.at = i
-            break
-        }
-    }
-    if jump { show_hit(mut a.docs[a.active], s) }
-    a.search = .Some(move s)
-}
-
-fn show_hit(mut d: Doc, s: Search) {
-    if s.at >= s.hits.len() { return }
-    let hit = s.hits[s.at]
-    let first = d.top.to_u64()
-    if hit.head.line < first + 2 || hit.head.line > first + 20 { center(mut d, hit.head) }
-    d.buf.carets = [hit]
-}
-
-fn step_hit(mut a: App, forward: bool) {
-    let .Some(s) = std.mem.take(mut a.search) else { return }
-    let n = s.hits.len()
-    if n > 0 && a.has_doc() {
-        s.at = if forward { (s.at + 1) % n } else { (s.at + n - 1) % n }
-        show_hit(mut a.docs[a.active], s)
-    }
-    a.search = .Some(move s)
 }
 
 /// Open a file at a place.
@@ -1011,7 +776,7 @@ fn go_to(mut a: App, file: str, line: u64, col: u64) needs { std.sys.Fs } {
         a.note = "Can't find $file"
         return
     }
-    if a.open_file(path) { center(mut a.docs[a.active], textbuf.Pos { line, col }) }
+    if a.open_file(path) { a.editor.go(line, col) }
 }
 
 /// The file `blood` means by a name. It names files from the workspace root, which can sit above
@@ -1038,10 +803,10 @@ fn next_problem(mut a: App) needs { std.sys.Fs } {
     if a.problems.is_empty() { return }
     // Start after the caret when it's already on one, so repeated presses walk the list.
     let next: u64 = 0
-    if a.has_doc() {
-        let at = a.docs[a.active].buf.main().head.line
+    if a.editor.has_doc() {
+        let at = a.editor.docs[a.editor.active].buf.main().head.line
         for i in 0..a.problems.len() {
-            if a.problems[i].is_in(a.docs[a.active].path) && a.problems[i].line == at { next = (i + 1) % a.problems.len() }
+            if a.problems[i].is_in(a.editor.docs[a.editor.active].path) && a.problems[i].line == at { next = (i + 1) % a.problems.len() }
         }
     }
     let p = a.problems[next].clone()
@@ -1058,25 +823,25 @@ fn go_to_test(mut a: App, name: str) needs { std.sys.Fs } {
             return
         }
     }
-    if a.has_doc() && jump_to_test(mut a.docs[a.active], name) { return }
+    if a.editor.has_doc() && jump_to_test(mut a.editor.docs[a.editor.active], name) { return }
     for rel in all_files(a.root) {
         if !rel.ends_with(".blood") { continue }
         let path = std.path.join(a.root, rel)
         let text = std.sys.Fs.read_text(path) ?? continue
         for d in outline.read(textbuf.split_lines(text)) {
             if d.kind is .Test && name == "${d.space}.${d.name}" {
-                if a.open_file(path) { center(mut a.docs[a.active], textbuf.Pos { line: d.line, col: 0 }) }
+                if a.open_file(path) { a.editor.go(d.line, 0) }
                 return
             }
         }
     }
 }
 
-priv fn jump_to_test(mut d: Doc, full: str) -> bool {
+priv fn jump_to_test(mut d: editor.Doc, full: str) -> bool {
     for i in 0..d.defs.len() {
         if d.defs[i].kind is .Test && full == "${d.defs[i].space}.${d.defs[i].name}" {
             let line = d.defs[i].line
-            center(mut d, textbuf.Pos { line, col: 0 })
+            editor.center(mut d, textbuf.Pos { line, col: 0 })
             return true
         }
     }
@@ -1089,7 +854,7 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
     match cmd {
         .Quit => {
             let _ = a.save_all()
-            for d in a.docs {
+            for d in a.editor.docs {
                 if d.buf.is_dirty() && a.armed != "quit" {
                     a.armed = "quit"
                     a.note = "${d.name} has unsaved changes. Quit again to discard them."
@@ -1125,7 +890,7 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
         .NextProblem => next_problem(mut a)
         .Save => if a.save() {
             asks.push(.Check)
-            if a.docs[a.active].path == settings_path(a.config) {
+            if a.editor.docs[a.editor.active].path == settings_path(a.config) {
                 a.load_config()
                 for i in 0..a.plugins.len() { a.plugins[i].on = !a.settings.off.contains(a.plugins[i].name) && a.plugins[i].why.is_empty() }
                 asks.push(.Plugins { fresh: false })
@@ -1133,54 +898,20 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
             }
         }
         .CloseTab => {
-            let i = a.active
+            let i = a.editor.active
             let _ = a.save_all()
             close_tab(mut a, i)
         }
-        .NextTab => if a.docs.len() > 0 { a.active = (a.active + 1) % a.docs.len() }
-        .PrevTab => if a.docs.len() > 0 { a.active = (a.active + a.docs.len() - 1) % a.docs.len() }
-        .Search => if a.on_page() { a.note = "Find works in code, not in a preview" } else if a.has_doc() {
+        .NextTab => a.editor.step(true)
+        .PrevTab => a.editor.step(false)
+        .Search => if a.editor.on_page() { a.note = "Find works in code, not in a preview" } else if a.editor.has_doc() {
             a.typing = ""
-            let query: str = ""
-            let c = a.docs[a.active].buf.main()
-            if !c.is_empty() && c.anchor.line == c.head.line { query = a.docs[a.active].buf.text_in(c.start(), c.end()) }
-            a.search = .Some(Search { query: move query })
-            research(mut a, false)
+            a.editor.find()
         }
-        .NextHit => step_hit(mut a, true)
-        .PrevHit => step_hit(mut a, false)
+        .NextHit => a.editor.step_hit(true)
+        .PrevHit => a.editor.step_hit(false)
         .Paste => asks.push(.ReadClip)
-        _ => if a.has_doc() {
-            edit(mut a, cmd, mut asks)
-            reveal(mut a.docs[a.active], ext)
-        }
-    }
-}
-
-fn edit(mut a: App, cmd: Cmd, mut asks: Vec<Ask>) {
-    let i = a.active
-    let locked = a.docs[i].locked()
-    match cmd {
-        .Copy => asks.push(.WriteClip(a.docs[i].buf.copy_text()))
-        .SelectAll => a.docs[i].buf.select_all()
-        .SelectLine => {
-            let line = a.docs[i].buf.main().head.line
-            a.docs[i].buf.select_line(line)
-        }
-        .NextMatch => a.docs[i].buf.add_next_match()
-        .CaretAbove => a.docs[i].buf.add_caret_line(false)
-        .CaretBelow => a.docs[i].buf.add_caret_line(true)
-        _ if locked => {}
-        .Undo => { let _ = a.docs[i].buf.undo_step() }
-        .Redo => { let _ = a.docs[i].buf.redo_step() }
-        .Cut => {
-            asks.push(.WriteClip(a.docs[i].buf.copy_text()))
-            a.docs[i].buf.cut()
-        }
-        .Comment => a.docs[i].buf.toggle_comment()
-        .LineUp => a.docs[i].buf.move_lines(false)
-        .LineDown => a.docs[i].buf.move_lines(true)
-        _ => {}
+        .Edit(what) => if a.editor.run(what, ext.edit) is .Some(text) { asks.push(.WriteClip(text)) }
     }
 }
 
@@ -1207,43 +938,14 @@ fn type_into(mut a: App, text: str, ext: Extent) {
         a.panels[i].typed.push(text)
         return
     }
-    if std.mem.take(mut a.search) is .Some(s) {
-        s.query.push(text)
-        a.search = .Some(move s)
-        research(mut a, true)
-        return
-    }
-    if !a.has_doc() || a.docs[a.active].locked() { return }
-    a.docs[a.active].buf.type_text(text)
-    reveal(mut a.docs[a.active], ext)
+    a.editor.type_in(text, ext.edit)
 }
 
 /// Text from the clipboard, wherever typing currently goes.
 pub fn App.paste(mut a: App, text: str) {
-    if (a.finder is .Some(_)) || (a.home is .Some(_)) || (a.search is .Some(_)) || (a.typing_at() is .Some(_)) {
+    if (a.finder is .Some(_)) || (a.home is .Some(_)) || (a.typing_at() is .Some(_)) {
         type_into(mut a, textbuf.split_lines(text)[0], Extent {})
-    } else if a.has_doc() && !a.docs[a.active].locked() {
-        a.docs[a.active].buf.insert(text, false)
-        a.docs[a.active].refresh()
-        a.armed = ""
-    }
-}
-
-fn search_key(mut a: App, key: ui.KeyIn, mods: ui.Mods) -> bool {
-    match key {
-        .Escape => a.search = .None
-        .Enter => step_hit(mut a, !mods.shift)
-        .Down => step_hit(mut a, true)
-        .Up => step_hit(mut a, false)
-        .Backspace | .Space => {
-            let .Some(s) = std.mem.take(mut a.search) else { return true }
-            if key is .Space { s.query.push(" ") } else { s.query = words.drop_last(s.query) }
-            a.search = .Some(move s)
-            research(mut a, true)
-        }
-        _ => return false
-    }
-    true
+    } else if a.editor.paste(text) { a.armed = "" }
 }
 
 fn field_key(mut a: App, i: u64, key: ui.KeyIn, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
@@ -1292,60 +994,13 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
         field_key(mut a, i, key, mut asks, ext)
         return
     }
-    if a.search is .Some(_) && search_key(mut a, key, mods) { return }
-    if !a.has_doc() { return }
-    let i = a.active
-    if a.on_page() {
-        page_key(mut a.docs[i], key, mods, ext)
-        return
-    }
-    if motion(key, mods, ext.rows) is .Some(m) {
-        a.docs[i].buf.go(m, mods.shift)
-    } else if key is .Escape {
-        a.docs[i].buf.collapse()
-    } else {
-        if a.docs[i].read_only { return }
-        match key {
-            .Enter => a.docs[i].buf.newline()
-            .Backspace => a.docs[i].buf.erase(if mods.cmd { .WordLeft } else { .Left })
-            .Delete => a.docs[i].buf.erase(if mods.cmd { .WordRight } else { .Right })
-            .Space => a.docs[i].buf.type_text(" ")
-            .Tab => if mods.shift { a.docs[i].buf.outdent() } else { a.docs[i].buf.indent() }
-            _ => return
-        }
-    }
-    reveal(mut a.docs[i], ext)
-}
-
-/// Keys scroll a page, since there's nothing in it to edit.
-fn page_key(mut d: Doc, key: ui.KeyIn, mods: ui.Mods, ext: Extent) {
-    let screen = ext.tall - 40.0
-    let to = match key {
-        .Up => d.top - 40.0
-        .Down => d.top + 40.0
-        .PageUp => d.top - screen
-        .PageDown => d.top + screen
-        .Space => if mods.shift { d.top - screen } else { d.top + screen }
-        .Home => 0.0
-        .End => ext.end
-        _ => return
-    }
-    d.top = look.clamp_f(to, 0.0, ext.end)
+    a.editor.key(key, mods, ext.edit)
 }
 
 /// Scroll whatever a shift is about: the front tab when it has no name, or a panel.
 fn App.shift(mut a: App, to: look.Shift) {
-    if to.what.is_empty() && a.has_doc() {
-        a.docs[a.active].top = to.from(a.docs[a.active].top)
-        a.docs[a.active].left = to.across(a.docs[a.active].left)
-    }
+    if to.what.is_empty() { a.editor.shift(to) }
     for i in 0..a.panels.len() { if a.panels[i].id == to.what { a.panels[i].top = to.from(a.panels[i].top) } }
-}
-
-fn App.place_at(a: App, line: u64, cell: u64) -> textbuf.Pos {
-    let d: view Doc = a.docs[a.active]
-    let row = if line < d.buf.lines.len() { line } else { d.buf.lines.len() - 1 }
-    textbuf.Pos { line: row, col: look.col_of(d.buf.lines[row], cell) }
 }
 
 pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs } {
@@ -1357,45 +1012,18 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             follow = .Some(ext.defs)
         }
         .Text { text, ext } => type_into(mut a, text, ext)
-        .Press { line, cell, clicks, mods, gutter } => {
-            a.typing = ""
-            if a.has_doc() {
-                let i = a.active
-                let p = a.place_at(line, cell)
-                a.selecting = !gutter && clicks < 2 && !mods.opt
-                if gutter || clicks >= 3 { a.docs[i].buf.select_line(p.line) }
-                else if clicks == 2 { a.docs[i].buf.select_word(p) }
-                else if mods.opt { a.docs[i].buf.toggle_caret(p) }
-                else if mods.shift { a.docs[i].buf.drag_to(p) }
-                else { a.docs[i].buf.set_caret(p) }
-            }
-        }
-        .DragTo { line, cell, ext } => if a.has_doc() {
-            let i = a.active
-            let p = a.place_at(line, cell)
-            a.docs[i].buf.drag_to(p)
-            reveal(mut a.docs[i], ext)
+        .Edit(m) => {
+            if m is .Press { .. } | .Tab(_) { a.typing = "" }
+            a.editor.update(move m)
         }
         .Menu(m) => a.on_menu(move m, mut asks, Extent {})
         .Find(m) => a.on_finder(move m, mut asks, Extent {})
-        .Release => {
-            a.selecting = false
-        }
-        .Wheel { dx, dy, end, wide } => if a.has_doc() {
-            let i = a.active
-            a.docs[i].top = look.clamp_f(a.docs[i].top + dy, 0.0, end)
-            a.docs[i].left = look.clamp_f(a.docs[i].left + dx, 0.0, wide)
-        }
         .Scroll(m) => if a.scroller.update(move m) is .Some(to) { a.shift(to) }
         .Resize { split, to } => match split {
             .Side => a.side_w = look.clamp_f(to, 160.0, 560.0)
             .Right => a.right_w = look.clamp_f(to, 160.0, 640.0)
             .Low => a.low_h = look.clamp_f(to, 72.0, 900.0)
             .Panel => a.panel_h = look.clamp_f(to, 90.0, 700.0)
-        }
-        .Tab(i) => if i < a.docs.len() {
-            a.active = i
-            a.typing = ""
         }
         .CloseAt(i) => {
             let _ = a.save_all()
@@ -1409,37 +1037,15 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             a.tell_all("focus", "")
         }
     }
-    if a.has_doc() {
-        let stale = a.docs[a.active].buf.dirty_from is .Some(_)
-        if a.docs[a.active].buf.dirty_from is .Some(from) { a.move_marks(from) }
-        a.docs[a.active].refresh()
-        if stale {
-            // New work needs a new warning before anything can discard it.
-            a.armed = ""
-            a.note = ""
-            if a.search is .Some(_) { research(mut a, false) }
-        }
+    if a.editor.settle() is .Some(m) {
+        project.move_problems(mut a.problems, m.path, m.from, m.was, m.now)
+        // New work needs a new warning before anything can discard it.
+        a.armed = ""
+        a.note = ""
     }
     a.rebuild()
     if follow is .Some(rows) { for i in 0..a.panels.len() { if a.panels[i].id == "definitions" { a.panels[i].follow(rows) } } }
 }
-
-/// Keep marks and problems on their lines when an edit at `from` adds or removes lines above them.
-fn App.move_marks(mut a: App, from: u64) {
-    let now = a.docs[a.active].buf.lines.len()
-    let was = a.docs[a.active].tall
-    a.docs[a.active].tall = now
-    if now == was { return }
-    let path = a.docs[a.active].path.clone()
-    for i in 0..a.marks.len() {
-        if a.marks[i].mark.path != path || a.marks[i].mark.line <= from + 1 { continue }
-        a.marks[i].mark.line = moved(a.marks[i].mark.line, was, now)
-        if a.marks[i].mark.end > 0 { a.marks[i].mark.end = moved(a.marks[i].mark.end, was, now) }
-    }
-    for i in 0..a.problems.len() { if a.problems[i].is_in(path) && a.problems[i].line > from { a.problems[i].line = moved(a.problems[i].line, was, now) } }
-}
-
-fn moved(line: u64, was: u64, now: u64) -> u64 { if now > was { line + (now - was) } else if line > was - now { line - (was - now) } else { 0 } }
 
 /// A press on a row, a button or a field. One that asks for confirmation needs a second press.
 fn press_act(mut a: App, run: str, arg: str, confirm: str, owner: Option<u64>, mut asks: Vec<Ask>) needs { std.sys.Fs } {

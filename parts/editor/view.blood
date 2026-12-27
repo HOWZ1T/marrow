@@ -1,0 +1,327 @@
+/// How the open files look: tabs, code, pages, and the search field over them.
+///
+/// The code is painted rather than built from nodes: `ui`'s own multi-line editor draws all its text in one style.
+namespace editor
+
+/// What other parts of the program know about the front tab.
+pub struct Near {
+    /// Problems in this file, as marks.
+    pub problems: Vec<marrow_plugin.Mark> = []
+    /// Lines with a test on them, and whether it passed.
+    pub verdicts: Vec<(u64, bool)> = []
+    /// Commands to suggest when nothing is open, and their keys.
+    pub hints: Vec<(str, str)> = []
+}
+
+/// A tab's room beside its name: the space around it and the cross.
+const TAB_PAD: f32 = 48.0
+
+const TAB_H: f32 = 36.0
+
+/// The size of code, from the settings.
+@derive(Copy)
+struct Type { size: f32, line: f32 }
+
+pub fn Type.of(points: f64) -> Type {
+    let size = look.clamp_f(points.to_f32(), 8.0, 40.0)
+    Type { size, line: std.f32.round(size * 1.5) }
+}
+
+fn Type.font(t: Type) -> ui.Font { ui.Font { line_height: t.line, trim_line_height: false, ..look.mono(t.size) } }
+
+/// Buttons for the file in front, at the end of the tab bar.
+fn draw_tools(t: Tools, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
+    v.row("tools", ui.Box { align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), ..ui.Box.fixed(width, TAB_H) }) { mut v =>
+        for i in 0..t.buttons.len() {
+            let b: view marrow_plugin.Button = t.buttons[i]
+            look.bar_button(p, i, b.icon, b.label, b.on, Msg.Act { run: b.run.clone(), arg: b.arg.clone(), confirm: b.confirm.clone(), owner: .Some(t.owner) }, mut v)
+        }
+    }
+}
+
+pub fn Editor.draw_tabs(e: Editor, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
+    let bar = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
+    let on = v.style(ui.Style { bg: .Some(p.code_bg), clip_children: true })
+    let off = v.style(ui.Style { hover_bg: .Some(p.hover), clip_children: true })
+    let shut = v.style(ui.Style { hover_bg: .Some(p.line), radius: 4.0 })
+    let clip = v.style(ui.Style { clip_children: true })
+    // Tabs are as wide as their names until they no longer fit. Then the long ones give way.
+    let wides: Vec<f32> = []
+    let all: f32 = 0.0
+    for d in e.docs {
+        let w = std.f32.ceil(v.measure_text(d.name, look.face(13.0))) + 1.0
+        wides.push(w)
+        all += w + TAB_PAD
+    }
+    let tools: Option<u64> = .None
+    if e.has_doc() { for i in 0..e.tools.len() { if e.tools[i].path == e.docs[e.active].path { tools = .Some(i) } } }
+    let side = if tools is .Some(i) { e.tools[i].buttons.len().to_f32() * (look.TOOL_W + 2.0) + 12.0 } else { 0.0 }
+    let room = width - side
+    let most = if all > room { std.num.max(room / e.docs.len().to_f32() - TAB_PAD, 24.0) } else { room }
+    v.row("bar", ui.Box { style: bar, ..ui.Box.fixed(width, TAB_H) }) { mut v =>
+    v.row("tabs", ui.Box { style: bar, ..ui.Box.fixed(room, TAB_H) }) { mut v =>
+        for i in 0..e.docs.len() {
+            let live = i == e.active
+            let dirty = e.docs[i].buf.is_dirty()
+            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: TAB_H }, align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: if live { on } else { off } }) { mut v =>
+                v.on_click(.Tab(i))
+                v.stack("n", ui.Box { style: clip, ..ui.Box.fixed(look.at_most(wides[i], most), 20.0) }) { mut v =>
+                    look.put(mut v, e.docs[i].name, 0.0, 0.0, wides[i] + 8.0, 20.0, if live { p.text } else { p.muted }, ui.Font { line_height: 20.0, trim_line_height: false, ..look.face(13.0) })
+                }
+                v.stack("x", ui.Box { style: shut, ..ui.Box.fixed(18.0, 18.0) }) { mut v =>
+                    v.on_click(.CloseAt(i))
+                    if dirty { look.round(mut v, 5.5, 5.5, 7.0, 7.0, p.accent, 3.5) } else {
+                        v.canvas_static("c", ui.Size { w: 18.0, h: 18.0 }, { mut c =>
+                            let st = ui.canvas.StrokeStyle { width: 1.2, ink: p.faint, caps: ui.CAP_ROUND }
+                            c.line(ui.canvas.Pt { x: 6.0, y: 6.0 }, ui.canvas.Pt { x: 12.0, y: 12.0 }, st)
+                            c.line(ui.canvas.Pt { x: 12.0, y: 6.0 }, ui.canvas.Pt { x: 6.0, y: 12.0 }, st)
+                        })
+                    }
+                }
+            }
+        }
+    }
+        if tools is .Some(i) { draw_tools(e.tools[i], p, side, mut v) }
+    }
+}
+
+fn digits(n: u64) -> u64 { if n < 10 { 1 } else { 1 + digits(n / 10) } }
+
+pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let cw = v.measure_text("MMMMMMMMMM", look.mono(t.size)) / 10.0
+    if !(cw > 1.0) { cw = t.size * 0.6 }
+    let lines = if e.has_doc() { e.docs[e.active].buf.lines.len() } else { 1 }
+    let wide = digits(lines)
+    let gutter = (if wide < 3 { 3 } else { wide }).to_f32() * cw + 34.0
+    let room = (width - gutter - 12.0) / cw
+    let ext = Extent { rows: (height / t.line).to_u64(), cols: if room > 10.0 { room.to_u64() } else { 10 } }
+    let top = if e.has_doc() { e.docs[e.active].top } else { 0.0 }
+    let left = if e.has_doc() { e.docs[e.active].left } else { 0.0 }
+    if e.on_page() {
+        draw_page_tab(e, s, p, width, height, ext, mut v)
+        return
+    }
+    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
+    // The last line can come up to the top, but a file that fits stays put.
+    let end = if lines.to_f32() * t.line > height { (lines - 1).to_f32() * t.line } else { 0.0 }
+    let bar = look.Bar.of(width, height, end)
+    v.stack("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
+        if e.has_doc() {
+            paint_code(e, near, t, p, width, height, cw, gutter, mut v)
+            bar.paint(top * t.line, s.holds(""), p, mut v)
+            s.paint("", p, mut v)
+            if e.search is .Some(q) { paint_search(q, p, width, mut v) }
+        } else { paint_welcome(near.hints, p, width, height, mut v) }
+    }
+    v.on_input({ move i =>
+        let x = i.x
+        let y = i.y
+        let line = if y / t.line + top > 0.0 { (y / t.line + top).to_u64() } else { 0 }
+        let across = (x - gutter) / cw + left + 0.5
+        let cell = if across > 0.0 { across.to_u64() } else { 0 }
+        let wide = if e.has_doc() && (i.kind is .Wheel { .. } | .Down { .. }) { std.num.max(longest(e.docs[e.active].buf.lines) + 4.0 - room, 0.0) } else { 0.0 }
+        if s.hear(i, look.Scroll { what: "", bar, top: top * t.line, unit: t.line, wide, cell: cw }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
+            match i.kind {
+                .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext })
+                .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
+                .Down { button, clicks } => if button is .Left { .Send(Msg.Press { line, cell, clicks, mods: i.mods, gutter: x < gutter - 10.0 }) } else { .Pass }
+                .Move => if e.selecting { .Send(Msg.DragTo { line, cell, ext }) } else { .Pass }
+                .Up { button: _ } | .Cancel => .Send(Msg.Release)
+                .Wheel { dx, dy, precise: _ } => {
+                    let (h, u) = look.wheel(i, dx, dy)
+                    .Send(Msg.Wheel { dx: h / cw, dy: u / t.line, end: end / t.line, wide })
+                }
+                _ => .Pass
+            }
+        }
+    })
+}
+
+/// About how many cells the longest line takes.
+fn longest(lines: Vec<str>) -> f32 {
+    let most: u64 = 0
+    for l in lines { if l.len() * 4 > most { most = std.num.max(most, look.cell_of(l, l.len())) } }
+    most.to_f32()
+}
+
+/// The page in the front tab. It takes the code view's place, and the keyboard with it.
+fn draw_page_tab(e: Editor, s: look.Scroller, p: look.Palette, width: f32, height: f32, base_ext: Extent, mut v: ui.View<Msg>) {
+    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
+    let d: view Doc = e.docs[e.active]
+    let l = pageview.lay_page(d.page, d.top, p, width, height, mut v)
+    let bar = look.Bar.of(width, height, l.end)
+    v.stack("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
+        pageview.paint_page(d.page, l, p, mut v)
+        bar.paint(l.top, s.holds(""), p, mut v)
+        s.paint("", p, mut v)
+    }
+    let ext = Extent { tall: height, end: l.end, ..base_ext }
+    let owner = d.owner
+    v.on_input({ move i =>
+        if s.hear(i, look.Scroll { what: "", bar, top: l.top, unit: 1.0 }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
+            match i.kind {
+                .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext })
+                .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
+                .Down { button, clicks: _ } => if button is .Left && pageview.hit_at(l.hits, i.x, i.y) is .Some(m) { .Send(press_on(move m, owner)) } else { .Take }
+                .Wheel { dx: _, dy, precise: _ } => .Send(Msg.Scroll(.To { what: "", top: look.clamp_f(l.top + dy, 0.0, l.end) }))
+                _ => .Pass
+            }
+        }
+    })
+}
+
+fn paint_code(e: Editor, near: Near, t: Type, p: look.Palette, width: f32, height: f32, cw: f32, gutter: f32, mut v: ui.View<Msg>) {
+    let d: view Doc = e.docs[e.active]
+    let lh = t.line
+    let font = t.font()
+    let first = d.top.to_u64()
+    let last = first + (height / lh).to_u64() + 2
+    if last > d.buf.lines.len() { last = d.buf.lines.len() }
+    let skew = (first.to_f32() - d.top) * lh
+    let lone = d.buf.carets.len() == 1 && d.buf.main().is_empty()
+    let here = d.buf.main().head.line
+
+    // Backgrounds first: `ui` draws rectangles under text whatever the order, and this keeps
+    // selections over the current line.
+    if lone && here >= first && here < last { look.fill(mut v, 0.0, skew + (here - first).to_f32() * lh, width, lh, p.current) }
+    if e.search is .Some(s) {
+        for hit in s.hits { if hit.head.line >= first && hit.head.line < last { paint_span(d, hit, p.match_bg, first, last, skew, lh, cw, gutter, mut v) } }
+    }
+    for c in d.buf.carets { if !c.is_empty() { paint_span(d, c, p.select, first, last, skew, lh, cw, gutter, mut v) } }
+
+    let lexer = if d.marks.len() > first / MARK_EVERY { d.marks[first / MARK_EVERY] } else { syntax.start(d.lang) }
+    let spans: Vec<syntax.Span> = []
+    for i in (first / MARK_EVERY * MARK_EVERY)..first {
+        spans.clear()
+        syntax.lex_line(mut lexer, d.buf.lines[i], mut spans)
+    }
+    let number_w = gutter - 24.0
+    let tags: Vec<marrow_plugin.Mark> = []
+    for m in e.marks {
+        let end = if m.mark.end > m.mark.line { m.mark.end } else { m.mark.line }
+        if m.mark.line <= last && end > first && d.path == m.mark.path { tags.push(m.mark.clone()) }
+    }
+    for q in near.problems { if q.line > first && q.line <= last { tags.push(q.clone()) } }
+    for i in first..last {
+        let y = skew + (i - first).to_f32() * lh
+        let line: view str = d.buf.lines[i]
+        spans.clear()
+        syntax.lex_line(mut lexer, line, mut spans)
+        paint_line(line, spans, p, font, y, cw, gutter - d.left * cw, gutter, width, mut v)
+        let n = "${i + 1}"
+        look.put(mut v, n, number_w - n.len().to_f32() * cw, y, n.len().to_f32() * cw + 4.0, lh, if i == here { p.muted } else { p.faint }, font)
+        let noted = false
+        for m in tags {
+            if i + 1 < m.line || i + 1 > (if m.end > m.line { m.end } else { m.line }) { continue }
+            let c = p.named(m.tone)
+            if m.text.is_empty() {
+                look.fill(mut v, gutter - 9.0, y, 3.0, lh, c)
+            } else if !noted && i + 1 == m.line {
+                // The first note on a line has the room after the code.
+                noted = true
+                look.round(mut v, 7.0, y + lh / 2.0 - 3.5, 7.0, 7.0, c, 3.5)
+                let end = gutter + (look.cell_of(line, line.len()).to_f32() - d.left + 3.0) * cw
+                look.put(mut v, m.text, end, y, 2000.0, lh, c, ui.Font { size_pt: t.size - 1.5, ..font })
+            }
+        }
+    }
+    for k in near.verdicts { if k.0 >= first && k.0 < last { look.round(mut v, gutter - 15.0, skew + (k.0 - first).to_f32() * lh + 3.0, 3.0, lh - 6.0, if k.1 { p.good } else { p.bad }, 1.5) } }
+    for c in d.buf.carets {
+        if c.head.line < first || c.head.line >= last { continue }
+        let x = gutter + (look.cell_of(d.buf.lines[c.head.line], c.head.col).to_f32() - d.left) * cw
+        if x >= gutter - 1.0 { look.fill(mut v, x - 0.5, skew + (c.head.line - first).to_f32() * lh + 2.0, 2.0, lh - 4.0, p.accent) }
+    }
+}
+
+/// One line of code. Plain ASCII goes down in whole runs; anything else is pinned character by
+/// character, so a font's own widths can't push the caret off its column.
+fn paint_line(line: str, spans: Vec<syntax.Span>, p: look.Palette, font: ui.Font, y: f32, cw: f32, x0: f32, edge: f32, width: f32, mut v: ui.View<Msg>) {
+    let ascii = std.bytes.is_ascii(line) && !line.contains("\t")
+    let cell: u64 = 0
+    for s in spans {
+        if ascii {
+            if s.tone is .Space { continue }
+            let x = x0 + s.start.to_f32() * cw
+            let from = s.start
+            if x < edge {
+                // Drop what has scrolled under the gutter.
+                let hidden = ((edge - x) / cw + 0.99).to_u64()
+                if from + hidden >= s.end { continue }
+                from += hidden
+                x += hidden.to_f32() * cw
+            }
+            if x > width { return }
+            look.put(mut v, line[from..s.end], x, y, (s.end - from).to_f32() * cw + 8.0, font.line_height, p.tone(s.tone), font)
+            continue
+        }
+        let i = s.start
+        while i < s.end {
+            let c = std.text.decode_char(line, i)
+            let w = look.char_cells(c.c, cell)
+            let x = x0 + cell.to_f32() * cw
+            if x >= edge && x <= width && c.c != '\t' && c.c != ' ' {
+                look.put(mut v, line[i..(i + c.len)], x, y, w.to_f32() * cw + 8.0, font.line_height, p.tone(s.tone), font)
+            }
+            cell += w
+            i += c.len
+        }
+    }
+}
+
+fn paint_search(s: Search, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
+    let w: f32 = if width < 380.0 { width - 24.0 } else { 340.0 }
+    let x = width - w - 20.0
+    let box = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(p.raised), border: .Some(p.line), border_w: 1.0, radius: 7.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.18 })
+    let count = if s.query.is_empty() { "" } else if s.hits.is_empty() { "No matches" } else { "${s.at + 1} of ${s.hits.len()}" }
+    v.row("find", ui.Box { w: .Fill, pad: ui.Insets { left: x, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("box", ui.Box { style: box, align: .Center, gap: 1.0, pad: ui.Insets.xy(12.0, 0.0), ..ui.Box.fixed(w, 36.0) }) { mut v =>
+            look.query_line(s.query, "Find", p, mut v)
+            v.space()
+            let note = look.ink(mut v, if s.hits.is_empty() { p.bad } else { p.muted }, look.face(12.0))
+            v.text("n", count, note)
+        }
+    }
+}
+
+fn paint_welcome(hints: Vec<(str, str)>, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let title = look.ink(mut v, p.text, look.strong(20.0))
+    let label = look.ink(mut v, p.muted, look.face(13.5))
+    let keys = look.ink(mut v, p.faint, look.mono(12.5))
+    let pad_x = if width > 420.0 { (width - 340.0) / 2.0 } else { 24.0 }
+    let pad_y = if height > 320.0 { (height - 230.0) / 2.5 } else { 20.0 }
+    v.col("welcome", ui.Box { gap: 10.0, pad: ui.Insets.xy(pad_x, pad_y) }) { mut v =>
+        v.text("t", "Open a file to start", title)
+        v.spacer("s", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 })
+        for i in 0..hints.len() {
+            v.row_ix(i, ui.Box { w: .Fixed { pt: 340.0 }, align: .Center }) { mut v =>
+                v.text("l", hints[i].0, label)
+                v.space()
+                v.text("k", hints[i].1, keys)
+            }
+        }
+    }
+}
+
+/// What a press on a page asks for.
+fn press_on(move m: pageview.Press, owner: Option<u64>) -> Msg {
+    match move m {
+        .To(top) => .Scroll(.To { what: "", top })
+        .Run { run, arg } => .Act { run, arg, confirm: "", owner }
+    }
+}
+
+/// Fill what a caret spans, line by line. A line break counts as half a character.
+fn paint_span(d: Doc, c: textbuf.Caret, color: ui.Color, first: u64, last: u64, skew: f32, lh: f32, cw: f32, gutter: f32, mut v: ui.View<Msg>) {
+    let a = c.start()
+    let z = c.end()
+    let from = if a.line > first { a.line } else { first }
+    let to = if z.line + 1 < last { z.line + 1 } else { last }
+    for line in from..to {
+        let text: view str = d.buf.lines[line]
+        let x = gutter + ((if line == a.line { look.cell_of(text, a.col) } else { 0 }).to_f32() - d.left) * cw
+        let end = gutter + (look.cell_of(text, if line == z.line { z.col } else { text.len() }).to_f32() - d.left) * cw
+        if line != z.line { end += cw / 2.0 }
+        if x < gutter { x = gutter }
+        if end > x { look.fill(mut v, x, skew + (line - first).to_f32() * lh, end - x, lh, color) }
+    }
+}

@@ -1,0 +1,131 @@
+/// One open file, or a page or text that a plugin shows in its place.
+namespace editor
+
+pub struct Doc {
+    path: str
+    name: str
+    buf: textbuf.Buffer
+    /// First visible line and cell.
+    top: f32 = 0.0
+    left: f32 = 0.0
+    lang: str
+    /// The highlighter's state at the start of every `MARK_EVERY`th line.
+    marks: Vec<syntax.Lexer> = []
+    defs: Vec<outline.Def> = []
+    /// Shown by a plugin. It isn't a file and can't be changed.
+    read_only: bool = false
+    /// Formatted text, in place of code. Then `top` is in points.
+    page: Vec<page.Block> = []
+    /// The plugin that shows it.
+    owner: Option<u64> = .None
+    /// Where the code was scrolled to before a page took its place.
+    back: f32 = 0.0
+    /// The file as last read or written, to notice when something else changes it.
+    disk: str = ""
+    /// How many lines there were when marks were last placed.
+    tall: u64 = 1
+    /// The revision plugins last heard about.
+    told: u64 = 1
+    /// The edit seen last and when, in nanoseconds, to tell when typing pauses.
+    rev_at: u64 = 1
+    edited: i64 = 0
+    /// The edit that couldn't be saved by itself. The next one tries again.
+    stuck: u64 = 0
+}
+
+const MARK_EVERY: u64 = 64
+
+pub fn Doc.open(path: str, text: str) -> Doc {
+    let name = words.leaf(path)
+    let d = Doc { path: path.clone(), lang: words.ext_of(name), name: move name, buf: textbuf.Buffer.from_text(text), disk: text.clone() }
+    d.tall = d.buf.lines.len()
+    d.refresh()
+    d
+}
+
+/// Bring the outline and the highlighter up to date with the text.
+pub fn Doc.refresh(mut d: Doc) {
+    let .Some(from) = d.buf.dirty_from else { return }
+    d.buf.dirty_from = .None
+    if d.lang == "blood" { d.defs = outline.read(d.buf.lines) }
+    let keep = from / MARK_EVERY + 1
+    if d.marks.is_empty() { d.marks.push(syntax.start(d.lang)) }
+    if d.marks.len() > keep { d.marks.truncate(keep) }
+    let at = (d.marks.len() - 1) * MARK_EVERY
+    let lexer = d.marks[d.marks.len() - 1]
+    let spans: Vec<syntax.Span> = []
+    while at < d.buf.lines.len() {
+        if at % MARK_EVERY == 0 && at > 0 && at / MARK_EVERY >= d.marks.len() { d.marks.push(lexer) }
+        spans.clear()
+        syntax.lex_line(mut lexer, d.buf.lines[at], mut spans)
+        at += 1
+    }
+}
+
+/// Show a page where the code was, or the code again when there's no page.
+fn Doc.show_page(mut d: Doc, blocks: Vec<page.Block>, owner: u64) {
+    if d.page.is_empty() && !blocks.is_empty() {
+        d.back = d.top
+        d.top = 0.0
+    } else if !d.page.is_empty() && blocks.is_empty() { d.top = d.back }
+    d.page = blocks.clone()
+    d.owner = if blocks.is_empty() { .None } else { .Some(owner) }
+}
+
+/// Whether typing does nothing here: it isn't a file, or a page has taken the code's place.
+fn Doc.locked(d: Doc) -> bool { d.read_only || !d.page.is_empty() }
+
+/// Scroll just enough to show the main caret, with a line to spare.
+fn reveal(mut d: Doc, ext: Extent) {
+    let p = d.buf.main().head
+    let first = d.top.to_u64()
+    let rows = if ext.rows > 3 { ext.rows - 1 } else { 2 }
+    if p.line < first + 1 {
+        d.top = words.less_one(p.line).to_f32()
+    } else if p.line + 2 > first + rows {
+        d.top = (p.line + 2 - rows).to_f32()
+    }
+    let cell = look.cell_of(d.buf.lines[p.line], p.col)
+    let left = d.left.to_u64()
+    if cell < left { d.left = (if cell > 8 { cell - 8 } else { 0 }).to_f32() }
+    if cell + 4 > left + ext.cols { d.left = (cell + 4 - ext.cols).to_f32() }
+}
+
+/// Put `p` in the middle of the window, for a jump.
+fn center(mut d: Doc, p: textbuf.Pos) {
+    d.buf.set_caret(p)
+    let line = d.buf.main().head.line
+    d.top = (if line > 10 { line - 10 } else { 0 }).to_f32()
+    d.left = 0.0
+}
+
+fn motion(key: ui.KeyIn, mods: ui.Mods, rows: u64) -> Option<textbuf.Motion> {
+    let page = if rows > 3 { rows - 2 } else { 1 }
+    match key {
+        .Left => .Some(if mods.cmd { .WordLeft } else { .Left })
+        .Right => .Some(if mods.cmd { .WordRight } else { .Right })
+        .Up if !mods.cmd => .Some(.Up)
+        .Down if !mods.cmd => .Some(.Down)
+        .Home => .Some(if mods.cmd { .FileStart } else { .LineStart })
+        .End => .Some(if mods.cmd { .FileEnd } else { .LineEnd })
+        .PageUp => .Some(.Page { rows: page, down: false })
+        .PageDown => .Some(.Page { rows: page, down: true })
+        _ => .None
+    }
+}
+
+/// Keys scroll a page, since there's nothing in it to edit.
+fn page_key(mut d: Doc, key: ui.KeyIn, mods: ui.Mods, ext: Extent) {
+    let screen = ext.tall - 40.0
+    let to = match key {
+        .Up => d.top - 40.0
+        .Down => d.top + 40.0
+        .PageUp => d.top - screen
+        .PageDown => d.top + screen
+        .Space => if mods.shift { d.top - screen } else { d.top + screen }
+        .Home => 0.0
+        .End => ext.end
+        _ => return
+    }
+    d.top = look.clamp_f(to, 0.0, ext.end)
+}

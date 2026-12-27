@@ -8,20 +8,20 @@ const PAUSE: i64 = 1_000_000_000
 /// Whether Marrow may save this file by itself. Settings take effect as they're saved, so half a line of those would
 /// do harm.
 fn App.saves_alone(a: App, i: u64) -> bool {
-    let d: view Doc = a.docs[i]
+    let d: view editor.Doc = a.editor.docs[i]
     a.settings.autosave && !d.read_only && d.buf.is_dirty() && d.stuck != d.buf.rev && d.path != words.slashes(settings_path(a.config))
 }
 
 /// Save what's due, given the time in nanoseconds. Returns whether anything was saved.
 pub fn App.autosave(mut a: App, now: i64) -> bool needs { std.sys.Fs } {
     let any = false
-    for i in 0..a.docs.len() {
-        if a.docs[i].rev_at != a.docs[i].buf.rev {
-            a.docs[i].rev_at = a.docs[i].buf.rev
-            a.docs[i].edited = now
+    for i in 0..a.editor.docs.len() {
+        if a.editor.docs[i].rev_at != a.editor.docs[i].buf.rev {
+            a.editor.docs[i].rev_at = a.editor.docs[i].buf.rev
+            a.editor.docs[i].edited = now
         }
         if !a.saves_alone(i) { continue }
-        if a.active == i && a.focused && now - a.docs[i].edited < PAUSE { continue }
+        if a.editor.active == i && a.focused && now - a.editor.docs[i].edited < PAUSE { continue }
         if a.save_quietly(i) { any = true }
     }
     any
@@ -30,26 +30,26 @@ pub fn App.autosave(mut a: App, now: i64) -> bool needs { std.sys.Fs } {
 /// Save everything that may be, right now.
 pub fn App.save_all(mut a: App) -> bool needs { std.sys.Fs } {
     let any = false
-    for i in 0..a.docs.len() { if a.saves_alone(i) && a.save_quietly(i) { any = true } }
+    for i in 0..a.editor.docs.len() { if a.saves_alone(i) && a.save_quietly(i) { any = true } }
     any
 }
 
 /// Save a file, unless something else changed it on disk. Then that's the user's to settle.
 fn App.save_quietly(mut a: App, i: u64) -> bool needs { std.sys.Fs } {
-    let path = a.docs[i].path.clone()
-    let text = a.docs[i].buf.to_text()
-    if (try std.sys.Fs.read_text(path)).ok() is .Some(disk) && disk != a.docs[i].disk && disk != text {
-        a.docs[i].stuck = a.docs[i].buf.rev
+    let path = a.editor.docs[i].path.clone()
+    let text = a.editor.docs[i].buf.to_text()
+    if (try std.sys.Fs.read_text(path)).ok() is .Some(disk) && disk != a.editor.docs[i].disk && disk != text {
+        a.editor.docs[i].stuck = a.editor.docs[i].buf.rev
         a.note = "${words.leaf(path)} changed on disk, so it wasn't saved. Save it yourself to overwrite it."
         return false
     }
     if (try std.sys.write_text(path, text)).is_err() {
-        a.docs[i].stuck = a.docs[i].buf.rev
+        a.editor.docs[i].stuck = a.editor.docs[i].buf.rev
         a.note = "Can't save ${words.leaf(path)}"
         return false
     }
-    a.docs[i].buf.mark_saved()
-    a.docs[i].disk = move text
+    a.editor.docs[i].buf.mark_saved()
+    a.editor.docs[i].disk = move text
     a.tell_all("saved", path)
     true
 }

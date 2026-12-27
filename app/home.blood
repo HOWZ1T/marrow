@@ -166,10 +166,10 @@ fn App.ask_open(mut a: App, path: str, mut asks: Vec<Ask>) needs { std.sys.Fs } 
     }
     let _ = a.save_all()
     let key = "leave:$full"
-    for i in 0..a.docs.len() {
-        if a.docs[i].buf.is_dirty() && a.armed != key {
+    for i in 0..a.editor.docs.len() {
+        if a.editor.docs[i].buf.is_dirty() && a.armed != key {
             a.armed = move key
-            a.complain("${a.docs[i].name} has unsaved changes. Open it again to discard them.")
+            a.complain("${a.editor.docs[i].name} has unsaved changes. Open it again to discard them.")
             return
         }
     }
@@ -202,7 +202,7 @@ fn App.ask_create(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     a.home = .Some(move h)
     let key = "leave:$path"
     if why.is_empty() && a.armed != key {
-        for d in a.docs { if d.buf.is_dirty() { why = "${d.name} has unsaved changes. Create it again to discard them." } }
+        for d in a.editor.docs { if d.buf.is_dirty() { why = "${d.name} has unsaved changes. Create it again to discard them." } }
         if !why.is_empty() { a.armed = move key }
     }
     if !why.is_empty() {

@@ -98,7 +98,7 @@ test "leaving unsaved work for another project takes a second press" {
         // Its own project is only a step back, with the work as it was.
         assert opens(doing(mut a, "project.open", "/u/code/ledger")) == ""
         assert a.home is .None
-        assert a.docs[0].buf.is_dirty()
+        assert a.editor.docs[0].buf.is_dirty()
     }
 }
 
@@ -185,7 +185,7 @@ test "code keys do nothing while the start screen is up" {
         let _ = doing(mut a, "project.recent", "")
         write(mut a, "zzz")
         let _ = tap(mut a, .Enter)
-        assert !a.docs[0].buf.is_dirty()
+        assert !a.editor.docs[0].buf.is_dirty()
         let _ = tap(mut a, .Escape)
         let _ = tap(mut a, .Escape)
         assert a.home is .None

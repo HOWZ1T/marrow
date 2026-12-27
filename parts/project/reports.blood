@@ -157,3 +157,9 @@ fn read_failure(detail: str) -> Problem {
 }
 
 pub fn Problem.is_in(p: Problem, path: str) -> bool { !p.path.is_empty() && p.path == path }
+
+/// Keep a file's problems on their lines when an edit at `from` adds or removes lines above them.
+pub fn move_problems(mut problems: Vec<Problem>, path: str, from: u64, was: u64, now: u64) {
+    if now == was { return }
+    for i in 0..problems.len() { if problems[i].is_in(path) && problems[i].line > from { problems[i].line = words.shifted(problems[i].line, was, now) } }
+}

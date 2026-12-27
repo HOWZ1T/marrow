@@ -48,9 +48,9 @@ test "an edit from a plugin is one undo step" {
     provide { std.sys.MemFs } {
         let a = hosted()
         let _ = ask(mut a, marrow_plugin.Act { verb: "edit", path: "/p/main.blood", line: 2, col: 1, end_line: 2, end_col: 4, text: "2\n2.5" })
-        assert a.docs[0].buf.to_text() == "one\n2\n2.5\nthree"
-        assert a.docs[0].buf.undo_step()
-        assert a.docs[0].buf.to_text() == "one\ntwo\nthree"
+        assert a.editor.docs[0].buf.to_text() == "one\n2\n2.5\nthree"
+        assert a.editor.docs[0].buf.undo_step()
+        assert a.editor.docs[0].buf.to_text() == "one\ntwo\nthree"
     }
 }
 
@@ -58,11 +58,11 @@ test "marks stay on their lines while you type above them" {
     provide { std.sys.MemFs } {
         let a = hosted()
         let _ = ask(mut a, marrow_plugin.Act { verb: "marks", path: "/p/main.blood", marks: [marrow_plugin.Mark { line: 1, tone: "good" }, marrow_plugin.Mark { line: 3, end: 3, tone: "bad" }] })
-        a.docs[0].buf.set_caret(textbuf.Pos { line: 1, col: 0 })
+        a.editor.docs[0].buf.set_caret(textbuf.Pos { line: 1, col: 0 })
         let asks: Vec<Ask> = []
         update(mut a, .Key { key: .Enter, mods: ui.Mods {}, ext: Extent {} }, mut asks)
-        assert a.marks[0].mark.line == 1
-        assert a.marks[1].mark.line == 4 && a.marks[1].mark.end == 4
+        assert a.editor.marks[0].mark.line == 1
+        assert a.editor.marks[1].mark.line == 4 && a.editor.marks[1].mark.end == 4
     }
 }
 
@@ -70,7 +70,7 @@ test "text a plugin shows can be read and copied but not changed" {
     provide { std.sys.MemFs } {
         let a = hosted()
         let _ = ask(mut a, marrow_plugin.Act { verb: "show", id: "d", title: "Changes", lang: "diff", text: "+new" })
-        assert a.docs[a.active].read_only && a.docs[a.active].name == "Changes"
+        assert a.editor.docs[a.editor.active].read_only && a.editor.docs[a.editor.active].name == "Changes"
         let asks: Vec<Ask> = []
         update(mut a, .Text { text: "z", ext: Extent {} }, mut asks)
         a.paste("z")
@@ -78,10 +78,10 @@ test "text a plugin shows can be read and copied but not changed" {
         assert asks.is_empty()
         a.act("edit.copy", "", .None, mut asks, Extent {})
         assert asks.len() == 1
-        assert a.docs[a.active].buf.to_text() == "+new"
+        assert a.editor.docs[a.editor.active].buf.to_text() == "+new"
         assert !a.save()
         let _ = ask(mut a, marrow_plugin.Act { verb: "show", id: "d", title: "Changes", text: "+newer" })
-        assert a.docs.len() == 2
+        assert a.editor.docs.len() == 2
     }
 }
 
@@ -96,7 +96,7 @@ test "a plugin that stops takes its things with it and leaves the others alone" 
         a.take(1, marrow_plugin.Act { verb: "status", id: "y", text: "y" }, mut asks)
         a.drop_plugin(0, "it exited")
         assert a.panels.len() == own_panels().len()
-        assert a.plugin_commands.is_empty() && a.marks.is_empty() && a.paths.is_empty()
+        assert a.plugin_commands.is_empty() && a.editor.marks.is_empty() && a.paths.is_empty()
         assert a.status.len() == 1 && a.status[0].owner == 1
         assert a.panels[0].rows[0].tone == ""
         assert a.note.contains("x plugin stopped")
@@ -110,7 +110,7 @@ test "nonsense from a plugin changes nothing" {
         let _ = ask(mut a, marrow_plugin.Act { verb: "run", run: "no.such" })
         let _ = ask(mut a, marrow_plugin.Act { verb: "edit", path: "/p/main.blood", line: 90, col: 7, end_line: 1, end_col: 1, text: "x" })
         let _ = ask(mut a, marrow_plugin.Act { verb: "open", path: "nowhere.blood", line: 5 })
-        assert a.docs.len() == 1 && a.docs[0].buf.to_text() == "one\ntwo\nthree"
+        assert a.editor.docs.len() == 1 && a.editor.docs[0].buf.to_text() == "one\ntwo\nthree"
     }
 }
 

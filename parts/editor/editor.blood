@@ -1,0 +1,379 @@
+/// The open files: tabs, typing, selecting and searching. The shell reads and writes the files themselves.
+namespace editor
+
+/// How much of the front tab the window shows. The view measures it and sends it along with input.
+@derive(Copy, Eq)
+pub struct Extent {
+    rows: u64 = 30
+    cols: u64 = 80
+    /// How far a page can scroll, and how much of it shows, in points.
+    end: f32 = 0.0
+    tall: f32 = 0.0
+}
+
+/// Buttons a plugin shows at the end of the tab bar, for one tab.
+pub struct Tools { owner: u64, path: str, buttons: Vec<marrow_plugin.Button> }
+
+/// Marks a plugin, or the IDE itself, has put on a file.
+pub struct Tag {
+    owner: Option<u64>
+    mark: marrow_plugin.Mark
+}
+
+pub struct Search {
+    query: str = ""
+    hits: Vec<textbuf.Caret> = []
+    at: u64 = 0
+}
+
+/// The open files, and what's going on in the front one.
+pub struct Editor {
+    pub docs: Vec<Doc> = []
+    pub active: u64 = 0
+    pub search: Option<Search> = .None
+    /// The mouse button went down in the code and is still held.
+    pub selecting: bool = false
+    /// Marks on lines, and buttons beside the tabs, that plugins put there.
+    pub marks: Vec<Tag> = []
+    pub tools: Vec<Tools> = []
+}
+
+pub enum Msg {
+    /// Keys and typed text. The shell looks for shortcuts first, then passes the rest to `key` and `type_in`.
+    Key { key: ui.KeyIn, mods: ui.Mods, ext: Extent }
+    Text { text: str, ext: Extent }
+    Press { line: u64, cell: u64, clicks: u32, mods: ui.Mods, gutter: bool }
+    DragTo { line: u64, cell: u64, ext: Extent }
+    Release
+    /// Scroll the front tab by lines and cells, no further than `end` and `wide`.
+    Wheel { dx: f32, dy: f32, end: f32, wide: f32 }
+    Scroll(look.ScrollMsg)
+    Tab(u64)
+    CloseAt(u64)
+    /// Run a command by name. `owner` is the plugin whose page or button it came from.
+    /// One with a `confirm` text needs a second press.
+    Act { run: str, arg: str, confirm: str, owner: Option<u64> }
+}
+
+/// What a command does to the text or the carets.
+@derive(Copy, Eq)
+pub enum Edit { Undo, Redo, Cut, Copy, SelectAll, SelectLine, NextMatch, CaretAbove, CaretBelow, Comment, LineUp, LineDown }
+
+/// Lines that an edit at `from` added or removed.
+pub struct Moved { pub path: str, pub from: u64, pub was: u64, pub now: u64 }
+
+pub fn Editor.has_doc(e: Editor) -> bool { e.active < e.docs.len() }
+
+/// Whether the front tab is a page.
+pub fn Editor.on_page(e: Editor) -> bool { e.has_doc() && !e.docs[e.active].page.is_empty() }
+
+// ---- tabs ----
+
+/// Bring an open file to the front. Returns false when it isn't open.
+pub fn Editor.front(mut e: Editor, path: str) -> bool {
+    for i in 0..e.docs.len() {
+        if e.docs[i].path == path {
+            e.active = i
+            return true
+        }
+    }
+    false
+}
+
+pub fn Editor.add(mut e: Editor, move d: Doc) {
+    e.docs.push(move d)
+    e.active = e.docs.len() - 1
+}
+
+/// Close a tab, whatever is in it.
+pub fn Editor.remove(mut e: Editor, i: u64) {
+    let _ = try e.docs.remove(i)
+    if e.active > i || (e.active == e.docs.len() && e.active > 0) { e.active -= 1 }
+}
+
+/// Step through the tabs.
+pub fn Editor.step(mut e: Editor, forward: bool) {
+    let n = e.docs.len()
+    if n > 0 { e.active = (if forward { e.active + 1 } else { e.active + n - 1 }) % n }
+}
+
+/// Put a place in the front tab in the middle of the window.
+pub fn Editor.go(mut e: Editor, line: u64, col: u64) { if e.has_doc() { center(mut e.docs[e.active], textbuf.Pos { line, col }) } }
+
+// ---- messages ----
+
+/// Take in what the mouse did. Keys, commands and closing a tab are for the shell to pass on.
+pub fn Editor.update(mut e: Editor, move msg: Msg) {
+    match move msg {
+        .Release => e.selecting = false
+        .Tab(i) => if i < e.docs.len() { e.active = i }
+        _ if !e.has_doc() => {}
+        .Press { line, cell, clicks, mods, gutter } => {
+            let i = e.active
+            let p = e.place_at(line, cell)
+            e.selecting = !gutter && clicks < 2 && !mods.opt
+            if gutter || clicks >= 3 { e.docs[i].buf.select_line(p.line) }
+            else if clicks == 2 { e.docs[i].buf.select_word(p) }
+            else if mods.opt { e.docs[i].buf.toggle_caret(p) }
+            else if mods.shift { e.docs[i].buf.drag_to(p) }
+            else { e.docs[i].buf.set_caret(p) }
+        }
+        .DragTo { line, cell, ext } => {
+            let i = e.active
+            let p = e.place_at(line, cell)
+            e.docs[i].buf.drag_to(p)
+            reveal(mut e.docs[i], ext)
+        }
+        .Wheel { dx, dy, end, wide } => {
+            let i = e.active
+            e.docs[i].top = look.clamp_f(e.docs[i].top + dy, 0.0, end)
+            e.docs[i].left = look.clamp_f(e.docs[i].left + dx, 0.0, wide)
+        }
+        _ => {}
+    }
+}
+
+/// Scroll the front tab.
+pub fn Editor.shift(mut e: Editor, to: look.Shift) {
+    if !e.has_doc() { return }
+    e.docs[e.active].top = to.from(e.docs[e.active].top)
+    e.docs[e.active].left = to.across(e.docs[e.active].left)
+}
+
+priv fn Editor.place_at(e: Editor, line: u64, cell: u64) -> textbuf.Pos {
+    let d: view Doc = e.docs[e.active]
+    let row = if line < d.buf.lines.len() { line } else { d.buf.lines.len() - 1 }
+    textbuf.Pos { line: row, col: look.col_of(d.buf.lines[row], cell) }
+}
+
+/// A key that isn't a shortcut.
+pub fn Editor.key(mut e: Editor, key: ui.KeyIn, mods: ui.Mods, ext: Extent) {
+    if e.search is .Some(_) && search_key(mut e, key, mods) { return }
+    if !e.has_doc() { return }
+    let i = e.active
+    if e.on_page() {
+        page_key(mut e.docs[i], key, mods, ext)
+        return
+    }
+    if motion(key, mods, ext.rows) is .Some(m) {
+        e.docs[i].buf.go(m, mods.shift)
+    } else if key is .Escape {
+        e.docs[i].buf.collapse()
+    } else {
+        if e.docs[i].read_only { return }
+        match key {
+            .Enter => e.docs[i].buf.newline()
+            .Backspace => e.docs[i].buf.erase(if mods.cmd { .WordLeft } else { .Left })
+            .Delete => e.docs[i].buf.erase(if mods.cmd { .WordRight } else { .Right })
+            .Space => e.docs[i].buf.type_text(" ")
+            .Tab => if mods.shift { e.docs[i].buf.outdent() } else { e.docs[i].buf.indent() }
+            _ => return
+        }
+    }
+    reveal(mut e.docs[i], ext)
+}
+
+/// Text typed into the search field, when it's open, or into the front tab.
+pub fn Editor.type_in(mut e: Editor, text: str, ext: Extent) {
+    if std.mem.take(mut e.search) is .Some(s) {
+        s.query.push(text)
+        e.search = .Some(move s)
+        research(mut e, true)
+        return
+    }
+    if !e.has_doc() || e.docs[e.active].locked() { return }
+    e.docs[e.active].buf.type_text(text)
+    reveal(mut e.docs[e.active], ext)
+}
+
+/// Text from the clipboard. Returns whether it went into a file.
+pub fn Editor.paste(mut e: Editor, text: str) -> bool {
+    if e.search is .Some(_) {
+        e.type_in(textbuf.split_lines(text)[0], Extent {})
+        return false
+    }
+    if !e.has_doc() || e.docs[e.active].locked() { return false }
+    e.docs[e.active].buf.insert(text, false)
+    e.docs[e.active].refresh()
+    true
+}
+
+/// Run an edit in the front tab. Returns the text for the clipboard, if there's any.
+pub fn Editor.run(mut e: Editor, cmd: Edit, ext: Extent) -> Option<str> {
+    if !e.has_doc() { return .None }
+    let i = e.active
+    let clip: Option<str> = .None
+    let locked = e.docs[i].locked()
+    match cmd {
+        .Copy => clip = .Some(e.docs[i].buf.copy_text())
+        .SelectAll => e.docs[i].buf.select_all()
+        .SelectLine => {
+            let line = e.docs[i].buf.main().head.line
+            e.docs[i].buf.select_line(line)
+        }
+        .NextMatch => e.docs[i].buf.add_next_match()
+        .CaretAbove => e.docs[i].buf.add_caret_line(false)
+        .CaretBelow => e.docs[i].buf.add_caret_line(true)
+        .Undo | .Redo | .Cut | .Comment | .LineUp | .LineDown if locked => {}
+        .Undo => { let _ = e.docs[i].buf.undo_step() }
+        .Redo => { let _ = e.docs[i].buf.redo_step() }
+        .Cut => {
+            clip = .Some(e.docs[i].buf.copy_text())
+            e.docs[i].buf.cut()
+        }
+        .Comment => e.docs[i].buf.toggle_comment()
+        .LineUp => e.docs[i].buf.move_lines(false)
+        .LineDown => e.docs[i].buf.move_lines(true)
+    }
+    reveal(mut e.docs[i], ext)
+    clip
+}
+
+// ---- search ----
+
+/// Open the search field, with the selection in it when that's on one line.
+pub fn Editor.find(mut e: Editor) {
+    if !e.has_doc() { return }
+    let query: str = ""
+    let c = e.docs[e.active].buf.main()
+    if !c.is_empty() && c.anchor.line == c.head.line { query = e.docs[e.active].buf.text_in(c.start(), c.end()) }
+    e.search = .Some(Search { query: move query })
+    research(mut e, false)
+}
+
+fn search_key(mut e: Editor, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    match key {
+        .Escape => e.search = .None
+        .Enter => e.step_hit( !mods.shift)
+        .Down => e.step_hit( true)
+        .Up => e.step_hit( false)
+        .Backspace | .Space => {
+            let .Some(s) = std.mem.take(mut e.search) else { return true }
+            if key is .Space { s.query.push(" ") } else { s.query = words.drop_last(s.query) }
+            e.search = .Some(move s)
+            research(mut e, true)
+        }
+        _ => return false
+    }
+    true
+}
+
+fn research(mut e: Editor, jump: bool) {
+    if !e.has_doc() { return }
+    let .Some(s) = std.mem.take(mut e.search) else { return }
+    let exact = false
+    for i in 0..s.query.len() { if s.query.byte(i) >= 'A' && s.query.byte(i) <= 'Z' { exact = true } }
+    s.hits = e.docs[e.active].buf.find_all(s.query, exact)
+    s.at = 0
+    let from = e.docs[e.active].buf.main().start()
+    for i in 0..s.hits.len() {
+        if from <= s.hits[i].start() {
+            s.at = i
+            break
+        }
+    }
+    if jump { show_hit(mut e.docs[e.active], s) }
+    e.search = .Some(move s)
+}
+
+pub fn Editor.step_hit(mut e: Editor, forward: bool) {
+    let .Some(s) = std.mem.take(mut e.search) else { return }
+    let n = s.hits.len()
+    if n > 0 && e.has_doc() {
+        s.at = if forward { (s.at + 1) % n } else { (s.at + n - 1) % n }
+        show_hit(mut e.docs[e.active], s)
+    }
+    e.search = .Some(move s)
+}
+
+fn show_hit(mut d: Doc, s: Search) {
+    if s.at >= s.hits.len() { return }
+    let hit = s.hits[s.at]
+    let first = d.top.to_u64()
+    if hit.head.line < first + 2 || hit.head.line > first + 20 { center(mut d, hit.head) }
+    d.buf.carets = [hit]
+}
+
+// ---- after a change ----
+
+/// Bring the outline, the colors, the search and the marks up to date with an edit. Returns what moved, if there was one.
+pub fn Editor.settle(mut e: Editor) -> Option<Moved> {
+    if !e.has_doc() { return .None }
+    let i = e.active
+    let .Some(from) = e.docs[i].buf.dirty_from else { return .None }
+    let moved = Moved { path: e.docs[i].path.clone(), from, was: e.docs[i].tall, now: e.docs[i].buf.lines.len() }
+    e.docs[i].tall = moved.now
+    for k in 0..e.marks.len() {
+        if moved.now == moved.was || e.marks[k].mark.path != moved.path || e.marks[k].mark.line <= from + 1 { continue }
+        e.marks[k].mark.line = words.shifted(e.marks[k].mark.line, moved.was, moved.now)
+        if e.marks[k].mark.end > 0 { e.marks[k].mark.end = words.shifted(e.marks[k].mark.end, moved.was, moved.now) }
+    }
+    e.docs[i].refresh()
+    if e.search is .Some(_) { research(mut e, false) }
+    .Some(move moved)
+}
+
+// ---- what plugins ask for ----
+
+/// Do what a plugin asks, when it's about tabs. Returns false for anything else.
+pub fn Editor.take(mut e: Editor, owner: u64, act: marrow_plugin.Act) -> bool {
+    match act.verb {
+        "marks" => {
+            e.marks.retain { t => !(t.owner == .Some(owner) && t.mark.path == act.path) }
+            for m in act.marks {
+                let mine = m.clone()
+                mine.path = act.path.clone()
+                e.marks.push(Tag { owner: .Some(owner), mark: move mine })
+            }
+        }
+        "show" => e.show(owner, act, true)
+        "refresh" => e.show(owner, act, false)
+        "view" => for k in 0..e.docs.len() { if !e.docs[k].read_only && e.docs[k].path == words.slashes(act.path) { e.docs[k].show_page(act.blocks, owner) } }
+        "tools" => {
+            let path = if act.id.is_empty() { words.slashes(act.path) } else { "show:$owner:${act.id}" }
+            e.tools.retain { t => !(t.owner == owner && t.path == path) }
+            if !act.buttons.is_empty() { e.tools.push(Tools { owner, path: move path, buttons: act.buttons.clone() }) }
+        }
+        "edit" => {
+            for k in 0..e.docs.len() {
+                if e.docs[k].read_only || e.docs[k].path != words.slashes(act.path) { continue }
+                let from = textbuf.Pos { line: words.less_one(act.line), col: words.less_one(act.col) }
+                let to = textbuf.Pos { line: words.less_one(act.end_line), col: words.less_one(act.end_col) }
+                e.docs[k].buf.replace_range(from, to, act.text)
+                e.docs[k].refresh()
+            }
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Put a plugin's text or page in a tab of its own.
+priv fn Editor.show(mut e: Editor, owner: u64, act: marrow_plugin.Act, front: bool) {
+    let path = "show:$owner:${act.id}"
+    let d = Doc.open(path, act.text)
+    d.name = act.title.clone()
+    d.lang = act.lang.clone()
+    d.read_only = true
+    d.page = act.blocks.clone()
+    d.owner = .Some(owner)
+    d.marks.clear()
+    d.buf.dirty_from = .Some(0)
+    d.refresh()
+    for k in 0..e.docs.len() {
+        if e.docs[k].path == path {
+            d.top = e.docs[k].top
+            e.docs[k] = move d
+            if front { e.active = k }
+            return
+        }
+    }
+    if front { e.add(move d) }
+}
+
+/// Take away what a plugin added, because it stopped.
+pub fn Editor.drop_owner(mut e: Editor, owner: u64) {
+    e.tools.retain { t => t.owner != owner }
+    e.marks.retain { t => t.owner != .Some(owner) }
+    for k in 0..e.docs.len() { if !e.docs[k].read_only && e.docs[k].owner == .Some(owner) { e.docs[k].show_page([], owner) } }
+}
