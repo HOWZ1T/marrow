@@ -6,14 +6,15 @@ in the same commit that finishes it. That commit gets a tag, so any feature is a
 
 ## In progress
 
-Nothing right now.
+- [ ] **Several projects at once.** Several projects open in one window, each with its own files, checks, terminals and Git,
+  and one list of the work waiting in all of them.
 
 ## Todo
 
 ### Next
 
-- [ ] **Several projects at once.** Work in more than one project at the same time, and have agents at work across them.
-  The design needs a decision before work starts.
+- [ ] **Tasks across projects.** One task that covers several projects, such as a library and the program that uses it. The
+  agent gets a copy of each, and you review them as one change.
 
 ### Reviewing agent changes, in order
 

@@ -41,7 +41,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Test coverage.** `Shift+F5` runs the tests and shows how much of each file and folder they run, in the **Coverage**
   panel. `F5` measures too, after its own test run. Open a file there to see the code no test runs, or press `Shift+F8` to go from one piece to the
   next. In the code, a green line runs down every block that ran, an amber one down what didn't, and the exact part that
-  never ran is shaded. Tests aren't counted. **Leave out** drops a folder, and `marrow.json` in the project remembers that.
+  never ran is shaded. Tests aren't counted. **Leave out** drops a folder, and `marrow.json` in the project remembers that. The panel
+  is on the left. **Settings** can move it, like any panel.
 - **Terminals** in the bottom panel. Ctrl and the backtick key opens one in the project's folder, and full-screen programs work. Hold Ctrl and
   press a web address, or a place such as `src/main.blood:4:10`, to open it. Ctrl with a letter goes to the program, so use
   `Ctrl+Shift+P` or a menu for Marrow's own commands. Marrow starts PowerShell on Windows and your own shell elsewhere: set

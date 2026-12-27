@@ -11,7 +11,7 @@ pub struct Panels {
     pub typing: str = ""
     pub side_open: bool = true
     pub panel_open: bool = true
-    pub side_w: f32 = 260.0
+    pub side_w: f32 = 290.0
     pub right_w: f32 = 280.0
     pub low_h: f32 = 320.0
     pub panel_h: f32 = 200.0

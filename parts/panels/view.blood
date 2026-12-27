@@ -43,6 +43,7 @@ fn window_of(count: u64, top: f32, height: f32) -> (u64, u64) {
 /// panel of its `own`, in the room below the title.
 pub fn Panels.draw_slot(s: Panels, by: look.Scroller, p: look.Palette, ids: Vec<u64>, width: f32, height: f32, tabs: bool, mut v: ui.View<Msg>) {
     let k = s.front_of(ids)
+    let below = !s.list[k].own && s.crowded(ids, k, width)
     v.row("head", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: HEAD_H }, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         if ids.len() > 1 || tabs {
             for i in ids { slot_tab(p, s.list[i], i == k, mut v) }
@@ -54,15 +55,31 @@ pub fn Panels.draw_slot(s: Panels, by: look.Scroller, p: look.Palette, ids: Vec<
             }
         }
         v.space()
-        for i in 0..s.list[k].buttons.len() { plugin_button(p, s.list[k].buttons[i], s.list[k].owner, i, mut v) }
+        if !below { for i in 0..s.list[k].buttons.len() { plugin_button(p, s.list[k].buttons[i], s.list[k].owner, i, mut v) } }
     }
     if s.list[k].own { return }
     let list_h = height - HEAD_H
+    if below {
+        v.row("tools", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: HEAD_H }, align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { mut v => for i in 0..s.list[k].buttons.len() { plugin_button(p, s.list[k].buttons[i], s.list[k].owner, i, mut v) } }
+        list_h -= HEAD_H
+    }
     if s.list[k].field is .Some(f) {
         draw_field(p, s.list[k], f, s.typing == s.list[k].id, width, mut v)
         list_h -= FIELD_H
     }
     if s.list[k].page.is_empty() { draw_rows(s, by, p, k, width, list_h, mut v) } else { draw_page_panel(by, s.list[k], p, width, list_h, mut v) }
+}
+
+/// About how wide words are in a panel's head.
+fn wide(text: str) -> f32 { text.len().to_f32() * 7.0 }
+
+/// Whether the front panel's buttons don't fit beside the titles, so that they go below.
+fn Panels.crowded(s: Panels, ids: Vec<u64>, k: u64, width: f32) -> bool {
+    if s.list[k].buttons.is_empty() { return false }
+    let need: f32 = 20.0
+    for i in ids { need += wide(s.list[i].title) + 22.0 + (if s.list[i].badge.is_empty() { 0.0 } else { wide(s.list[i].badge) + 6.0 }) }
+    for b in s.list[k].buttons { need += if b.icon.is_empty() { wide(b.label) + 14.0 } else { look.TOOL_W } }
+    need > width
 }
 
 fn draw_badge(p: look.Palette, panel: Panel, mut v: ui.View<Msg>) {

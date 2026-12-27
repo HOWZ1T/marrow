@@ -56,7 +56,7 @@ fn State.hear(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: Job) 
                 s.result = .Some(o.clone())
             }
             let out: Vec<marrow_plugin.Act> = [marrow_plugin.Act { verb: "tick" }]
-            for c in [("coverage.run", "Run tests and measure coverage", "Shift+F5"), ("coverage.next", "Go to the next code no test runs", "Shift+F8")] { out.push(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Run" }) }
+            for c in [("coverage.run", "Run tests and measure coverage", "Shift+F5"), ("coverage.next", "Go to the next code no test runs", "Shift+F8"), ("coverage.always", "Measure after every test run, or only F5", "")] { out.push(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Run" }) }
             out.append_move(s.all(m))
             out
         }
@@ -123,7 +123,7 @@ fn State.obey(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: Job) 
         }
         "coverage.always" => {
             s.always = !s.always
-            [s.panel(m)]
+            [note(if s.always { "Coverage is measured after every test run, saves included" } else { "Coverage is measured when you press F5" })]
         }
         "coverage.shade" => {
             s.shade = !s.shade
@@ -223,19 +223,18 @@ fn State.panel(s: State, m: Measure) -> marrow_plugin.Act {
             rows.push(marrow_plugin.Row { text: "Everything", detail: score(ran, lines), dot: tone_of(p) })
         }
         if s.worst { s.by_worst(r, mut rows) } else { s.by_folder(r, mut rows) }
-        if r.missed > 0 { rows.push(marrow_plugin.Row { text: "${count(r.missed, "test")} only run in Blood's own interpreter, so what they cover isn't counted.", tone: "muted" }) }
+        if r.missed > 0 { rows.push(marrow_plugin.Row { text: "${count(r.missed, "test")} not counted", detail: "only Blood's own interpreter can run ${if r.missed == 1 { "it" } else { "them" }}", tone: "muted" }) }
         let blind: Vec<str> = []
         for f in r.files { for b in f.blind { blind.push(b.clone()) } }
-        if !blind.is_empty() { rows.push(marrow_plugin.Row { text: "${count(blind.len(), "function")} can't be measured, and ${if blind.len() == 1 { "isn't" } else { "aren't" }} counted: ${blind[0]}${if blind.len() > 1 { " and others" } else { "" }}.", tone: "muted" }) }
+        if !blind.is_empty() { rows.push(marrow_plugin.Row { text: "${count(blind.len(), "function")} not counted", detail: "can't be measured: ${blind[0]}${if blind.len() > 1 { " and others" } else { "" }}", tone: "muted" }) }
     }
     for l in s.leave { rows.push(marrow_plugin.Row { text: l.clone(), detail: "left out", tone: "muted", buttons: [marrow_plugin.Button { label: "Count it", run: "coverage.leave", arg: l.clone() }] }) }
     marrow_plugin.Act {
-        verb: "panel", id: "coverage", title: "Coverage", slot: "bottom", rows: move rows, badge: move badge, tone: move tone
+        verb: "panel", id: "coverage", title: "Coverage", slot: "left", rows: move rows, badge: move badge, tone: move tone
         buttons: [
             if m.stage is .Idle { marrow_plugin.Button { label: "Measure", run: "coverage.run" } } else { marrow_plugin.Button { label: "Stop", run: "coverage.stop" } }
-            marrow_plugin.Button { label: if s.always { "Measures after every test run" } else { "Measures when you press F5" }, run: "coverage.always" }
             marrow_plugin.Button { label: if s.worst { "Show folders" } else { "Worst first" }, run: "coverage.worst" }
-            marrow_plugin.Button { label: if s.shade { "Hide in code" } else { "Show in code" }, run: "coverage.shade" }
+            marrow_plugin.Button { label: if s.shade { "Hide marks" } else { "Show marks" }, run: "coverage.shade" }
         ]
         text: "Press Measure to see which code your tests run, file by file."
     }
@@ -245,7 +244,7 @@ fn count(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" }
 
 fn score(ran: f64, lines: f64) -> str {
     let left = (lines - ran + 0.999).to_u64()
-    if ran >= lines - 0.001 { "100%" } else { "${percent(ran, lines)}%   ${count(left, "line")} no test runs" }
+    if ran >= lines - 0.001 { "100%" } else { "${percent(ran, lines)}%   ${count(left, "line")} missed" }
 }
 
 fn State.by_folder(s: State, r: Outcome, mut rows: Vec<marrow_plugin.Row>) {
