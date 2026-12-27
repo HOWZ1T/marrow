@@ -1,0 +1,73 @@
+# Reviewing agent changes
+
+What Marrow does with an agent's work. The agent proposes and you decide: nothing reaches your files until you
+accept it, and your notes are how you talk back.
+
+## Words
+
+- **Proposal**: one task's changes, in a copy of the project.
+- **Round**: one turn of the agent's work on a proposal. Sending notes starts the next round.
+- **Piece**: what you review and decide on: a definition, or a block of lines in a file that isn't Blood.
+- **Note**: something you wrote on a proposal, which the agent has to answer.
+
+## Decided
+
+- A proposal lives in a separate copy. Your files don't change until you accept.
+- Notes go together when you press **Send notes**. One note can also go at once with **Send now**.
+- Failed checks or tests warn you clearly, and you can still accept.
+- The first version has all four extras: new access first, only what's new, fix it yourself, and make it a rule.
+
+## The copy
+
+- It starts from your files as they are on disk, including work you haven't committed.
+- It has its own Git history, so an agent's Git commands can't touch yours.
+- Files that Git ignores stay out, since they often hold secrets. Marrow lists what it left out.
+- Any agent can work in it, even one started by hand in a terminal. Review doesn't depend on the agent panel.
+- You can open the copy to run and try it.
+- Rejecting everything, or accepting the last piece, offers to delete the copy. It never goes without asking.
+
+## Seeing the change
+
+- Pieces are grouped by definition, in the order: new access, then changed, new and removed definitions, then other files.
+- **New access first**: a line at the top for every definition or package that can now reach files, the network,
+  other programs and so on, and for every newly added package. It covers Blood code only, and says so.
+- Side by side or inline, with the changed words marked. A definition's callers are one press away.
+- **Only what's new**: shows a piece as it differs from when you last looked at it.
+- A definition that only moved is shown as moved.
+
+## Notes
+
+- A note goes on a line, a selection, a definition or the whole proposal.
+- It's a **change request** or a **question**. Marrow tells the agent that a question isn't a request to edit, and
+  flags a round that edits code when all it was sent was questions.
+- A note is a draft until it's sent. You can change or delete a draft.
+- The agent answers every note with one of: **fixed**, with the edit it made; **explained**; or **disagreed**, with a reason.
+  Marrow lists the notes it didn't answer.
+- Only you can close a note. You can reply, which opens it again.
+- A note follows its definition by name when the code moves. If the definition is gone, the note stays on the proposal and
+  shows the code it was about.
+- **Make it a rule** adds the note to the project's `AGENTS.md`. You see the line and can edit it first.
+
+## Deciding
+
+- Accept or reject a block, a definition, a file or the whole proposal. A rejection can carry a reason, which is sent as a note.
+- **Accepting part is checked** first: Marrow tries your files plus the accepted pieces, and if they need another piece
+  to compile it names it and offers to accept both.
+- If you changed the same code meanwhile, Marrow merges the two. Where it can't, it shows both and you choose.
+- Accepting over failed checks or tests asks once more, naming what fails.
+- **Undo** takes back the last accept, as long as you haven't edited that code since. If you have, Marrow shows both.
+- An accepted piece that a later round changes comes back for review.
+- **Fix it yourself**: edit the proposal in the review. The agent is told what you changed. If a later round undoes it,
+  Marrow points it out.
+
+## Finishing
+
+- A summary: accepted, rejected and still open, with notes and the checks and tests Marrow ran itself.
+- **Commit** puts only the accepted pieces in a commit. The message is drafted from the changes and notes, and you edit it.
+- You can go back to how the proposal was before any round.
+
+## Not in the first version
+
+- Several agents on one proposal, or several people reviewing.
+- Reviewing pull requests from GitHub.
+- An agent that reviews another agent's work.
