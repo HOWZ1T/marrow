@@ -40,7 +40,7 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
     let out: Vec<page.Block> = [page.Block { kind: "heading", level: 1, id: "top", spans: [say(p.title)] }]
     if all.is_empty() && list.is_empty() {
         out.push(page.Block { kind: "text", spans: [say("Nothing has changed in the copy yet. Start an agent there, and its changes show up here by themselves.")] })
-        out.push(page.Block { kind: "actions", buttons: [link("Copy the path", "clip.copy", p.copy)] })
+        out.push(page.Block { kind: "actions", buttons: [link("Open a terminal there", "terminal.open", p.copy), link("Copy the path", "clip.copy", p.copy)] })
         return out
     }
     out.push(page.Block { kind: "text", spans: [say(summary(all, looks))] })

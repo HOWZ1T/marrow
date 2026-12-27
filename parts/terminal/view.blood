@@ -1,0 +1,213 @@
+/// How a terminal looks: a grid of text, its cursor and a scroll bar, and tabs when there are several.
+namespace terminal
+
+const PAD: f32 = 10.0
+const TABS_H: f32 = 28.0
+
+/// The sixteen colors programs name by number. The rest of the 256 are the same everywhere.
+const DARK: [u32; 16] = [0x3b3234, 0xf0716b, 0x8fce7e, 0xe8bf6a, 0x86b4f0, 0xd69be0, 0x7fcfc8, 0xddd2ca, 0x857a78, 0xff948c, 0xaae39a, 0xf5d48c, 0xa6caff, 0xe7b8ef, 0x9fe6df, 0xfbf5ee]
+const LIGHT: [u32; 16] = [0x2b1a1c, 0xb3261e, 0x2f6f3a, 0x8a5a00, 0x1f5fa8, 0x8a3a94, 0x146c6c, 0x7a6c62, 0x5c4c48, 0xc9372c, 0x3a8547, 0xa06a00, 0x2f74c0, 0xa24cad, 0x1f8080, 0x3c2a2c]
+
+fn rgb_of(c: u32) -> vt.Rgb { vt.Rgb { r: (c >> 16).to_u8(), g: ((c >> 8) & 255).to_u8(), b: (c & 255).to_u8() } }
+
+/// The palette programs get to use, and to ask about.
+pub fn colors(light: bool) -> vt.Palette {
+    let p = vt.Palette.default_dark()
+    for i in 0..16u64 { p.base_ansi[i] = rgb_of(if light { LIGHT[i] } else { DARK[i] }) }
+    p.base_fg = rgb_of(if light { 0x2e181b } else { 0xf1e8de })
+    p.base_bg = rgb_of(if light { 0xfffdf9 } else { 0x1b1617 })
+    p.base_cursor = rgb_of(if light { 0xa3182c } else { 0xf0708a })
+    p
+}
+
+fn plain(c: vt.Rgb) -> ui.Color { look.rgb((c.r.to_u32() << 16) | (c.g.to_u32() << 8) | c.b.to_u32()) }
+
+/// How big a cell is, for a size of type.
+@derive(Copy)
+pub struct Cell { pub size: f32, pub w: f32, pub h: f32 }
+
+pub fn Cell.of<M>(points: f64, mut v: ui.View<M>) -> Cell {
+    let size = look.clamp_f(points.to_f32() - 0.5, 8.0, 40.0)
+    let w = v.measure_text("MMMMMMMMMM", look.mono(size)) / 10.0
+    Cell { size, w: if w > 1.0 { w } else { size * 0.6 }, h: std.f32.round(size * 1.35) }
+}
+
+/// The rows and columns that fit.
+pub fn Terms.grid(t: Terms, c: Cell, width: f32, height: f32) -> vt.GridSize {
+    let tall = height - PAD - (if t.list.len() > 1 { TABS_H } else { 0.0 })
+    let rows = if tall > c.h { (tall / c.h).to_u64() } else { 1 }
+    let cols = (width - PAD - look.BAR_W) / c.w
+    vt.GridSize { rows, cols: if cols > 2.0 { cols.to_u64() } else { 2 } }
+}
+
+pub fn Terms.draw(t: Terms, by: look.Scroller, c: Cell, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
+    let i = t.front() ?? {
+        let soft = look.ink(mut v, p.muted, look.face(13.0))
+        v.col("none", ui.Box { style: base, pad: ui.Insets.xy(14.0, 10.0), ..ui.Box.fixed(width, height) }) { mut v => v.text("t", "No terminal is open. Ctrl+` opens one.", soft) }
+        return
+    }
+    let tall = height
+    if t.list.len() > 1 {
+        draw_tabs(t, p, width, mut v)
+        tall -= TABS_H
+    }
+    let one: view Term = t.list[i]
+    let rows = one.shot.size.rows
+    let total = one.shot.scroll.scrollback_len
+    let top = (total - one.shot.scroll.viewport_offset).to_f32() * c.h
+    let end = if one.shot.screen is .Alternate { 0.0 } else { total.to_f32() * c.h }
+    let bar = look.Bar.of(width, tall, end)
+    v.stack("screen", ui.Box { style: base, ..ui.Box.fixed(width, tall) }) { mut v =>
+        paint(one, t.on, c, p, mut v)
+        bar.paint(top, by.holds("terminal"), p, mut v)
+        by.paint("terminal", p, mut v)
+    }
+    let cols = one.shot.size.cols
+    let listens = t.selecting || (one.screen.modes().mouse_tracking is .Any | .Button)
+    v.on_input({ move e =>
+        let row = if e.y > PAD { ((e.y - PAD) / c.h).to_u64() } else { 0 }
+        let col = if e.x > PAD { ((e.x - PAD) / c.w).to_u64() } else { 0 }
+        if row >= rows { row = rows - 1 }
+        if col >= cols { col = cols - 1 }
+        // The middle button belongs to programs that listen to the mouse.
+        if by.hear(e, look.Scroll { what: "terminal", bar, top, unit: c.h }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
+            match e.kind {
+                .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods })
+                .Text { text } => .Send(Msg.Text { text: text.clone() })
+                .Down { button, clicks } => .Send(Msg.Press { row, col, button, clicks, mods: e.mods })
+                .Move => if listens { .Send(Msg.Drag { row, col, mods: e.mods }) } else { .Pass }
+                .Up { button } => .Send(Msg.Release { row, col, button, mods: e.mods })
+                .Cancel => .Send(Msg.Release { row, col, button: .Left, mods: e.mods })
+                .Wheel { dx: _, dy, precise: _ } => .Send(Msg.Wheel { by: dy / c.h, row, col, mods: e.mods })
+                _ => .Pass
+            }
+        }
+    })
+}
+
+fn draw_tabs(t: Terms, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
+    let base = v.style(ui.Style { bg: .Some(p.code_bg), clip_children: true })
+    v.row("tabs", ui.Box { style: base, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), ..ui.Box.fixed(width, TABS_H) }) { mut v =>
+        for i in 0..t.list.len() {
+            let on = i == t.at
+            let style = v.style(ui.Style { bg: if on { .Some(p.raised) } else { .None }, hover_bg: .Some(if on { p.raised } else { p.hover }), radius: 5.0 })
+            let shut = v.style(ui.Style { hover_bg: .Some(p.line), radius: 4.0 })
+            let name = look.ink(mut v, if on { p.text } else { p.muted }, look.face(12.5))
+            let cross = look.ink(mut v, p.faint, look.face(12.0))
+            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, gap: 5.0, pad: ui.Insets { left: 9.0, top: 0.0, right: 4.0, bottom: 0.0 }, style }) { mut v =>
+                v.on_click(.Tab(i))
+                v.text("n", t.list[i].title(), name)
+                v.row("x", ui.Box { align: .Center, justify: .Center, style: shut, ..ui.Box.fixed(16.0, 16.0) }) { mut v =>
+                    v.on_click(.Close(i))
+                    v.text("t", "×", cross)
+                }
+            }
+        }
+    }
+}
+
+/// A color a program chose, or the window's own.
+fn Term.color(t: Term, c: vt.Color, or: ui.Color) -> ui.Color {
+    match c {
+        .Default => or
+        .Indexed(n) => plain(t.screen.palette_color(.Palette(n)))
+        .Rgb { r, g, b } => plain(vt.Rgb { r, g, b })
+    }
+}
+
+fn paint(t: Term, on: bool, c: Cell, p: look.Palette, mut v: ui.View<Msg>) {
+    let s: view vt.Snapshot = t.shot
+    let font = ui.Font { line_height: c.h, trim_line_height: false, ..look.mono(c.size) }
+    // Backgrounds first, then the selection over them, then the text.
+    for r in 0..s.rows.len() {
+        let y = PAD + r.to_f32() * c.h
+        for b in s.rows[r].bg_spans { look.fill(mut v, PAD + b.start_col.to_f32() * c.w, y, (b.end_col - b.start_col).to_f32() * c.w, c.h, t.color(b.color, p.code_bg)) }
+        for q in s.rows[r].runs { if (q.style.attrs & ui.tokens.ATTR_REVERSE) != 0 { look.fill(mut v, PAD + q.start_col.to_f32() * c.w, y, (q.end_col - q.start_col).to_f32() * c.w, c.h, t.color(q.style.fg(), p.text)) } }
+    }
+    if t.screen.selection() is .Some(sel) { paint_selection(t, sel, c, p, mut v) }
+    let hold: Option<(u64, u64)> = .None
+    if s.cursor is .Visible { row, col, shape, blink: _ } && !t.ended {
+        let x = PAD + col.to_f32() * c.w
+        let y = PAD + row.to_f32() * c.h
+        if !on { outline(x, y, c, p.muted, mut v) } else {
+            match shape {
+                .Block => {
+                    look.fill(mut v, x, y, c.w, c.h, p.accent)
+                    hold = .Some((row, col))
+                }
+                .Underline => look.fill(mut v, x, y + c.h - 2.0, c.w, 2.0, p.accent)
+                .Bar => look.fill(mut v, x, y, 2.0, c.h, p.accent)
+            }
+        }
+    }
+    for r in 0..s.rows.len() {
+        let y = PAD + r.to_f32() * c.h
+        for q in s.rows[r].runs {
+            if (q.style.attrs & ui.tokens.ATTR_HIDDEN) != 0 { continue }
+            let back = (q.style.attrs & ui.tokens.ATTR_REVERSE) != 0
+            let color = if back { t.color(q.style.bg(), p.code_bg) } else { t.color(q.style.fg(), p.text) }
+            if (q.style.attrs & ui.tokens.ATTR_DIM) != 0 { color = ui.Color.over_srgb(p.code_bg, color, 0.62) }
+            let bold = (q.style.attrs & ui.tokens.ATTR_BOLD) != 0
+            let x = PAD + q.start_col.to_f32() * c.w
+            let wide = (q.end_col - q.start_col).to_f32() * c.w
+            if q.pinned { paint_pinned(q.text, x, y, c, color, font, mut v) } else {
+                look.put(mut v, q.text, x, y, wide + 8.0, c.h, color, font)
+                // There's no bold monospaced face, so bold is a second pass a hair to the right.
+                if bold { look.put(mut v, q.text, x + 0.4, y, wide + 8.0, c.h, color, font) }
+            }
+            if !(q.style.underline() is .None) { look.fill(mut v, x, y + c.h - 2.5, wide, 1.0, t.color(q.style.underline_color(), color)) }
+            if (q.style.attrs & ui.tokens.ATTR_STRIKE) != 0 { look.fill(mut v, x, y + c.h / 2.0, wide, 1.0, color) }
+        }
+    }
+    // The character under a block cursor shows in the background's color.
+    if hold is .Some((row, col)) {
+        let text = t.screen.grapheme_at(row, col)
+        if !text.trim().is_empty() { look.put(mut v, text, PAD + col.to_f32() * c.w, PAD + row.to_f32() * c.h, c.w * 2.0 + 4.0, c.h, p.code_bg, font) }
+    }
+}
+
+/// Characters a font may draw at a width of its own go down one at a time, each in its cell.
+fn paint_pinned(text: str, x: f32, y: f32, c: Cell, color: ui.Color, font: ui.Font, mut v: ui.View<Msg>) {
+    let cell: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let w = look.char_cells(d.c, cell)
+        if w > 0 { look.put(mut v, text[i..(i + d.len)], x + cell.to_f32() * c.w, y, w.to_f32() * c.w + 8.0, c.h, color, font) }
+        cell += w
+        i += d.len
+    }
+}
+
+fn outline(x: f32, y: f32, c: Cell, color: ui.Color, mut v: ui.View<Msg>) {
+    look.fill(mut v, x, y, c.w, 1.0, color)
+    look.fill(mut v, x, y + c.h - 1.0, c.w, 1.0, color)
+    look.fill(mut v, x, y, 1.0, c.h, color)
+    look.fill(mut v, x + c.w - 1.0, y, 1.0, c.h, color)
+}
+
+fn paint_selection(t: Term, sel: vt.Selection, c: Cell, p: look.Palette, mut v: ui.View<Msg>) {
+    let (a, b) = sel.ordered()
+    let top = t.top()
+    let cols = t.shot.size.cols
+    for r in 0..t.shot.size.rows {
+        let at = top + r
+        if at < a.abs_row || at > b.abs_row { continue }
+        let from = if at == a.abs_row && !(sel.kind is .Line) { a.col } else { 0 }
+        let to = if at == b.abs_row && !(sel.kind is .Line) { b.col + 1 } else { cols }
+        if sel.kind is .Word && a == b {
+            // The word itself, as copying will take it.
+            let line = t.screen.row_text(r)
+            let i = look.col_of(line, a.col)
+            let start = i
+            while start > 0 && start <= line.len() && is_word(line.byte(start - 1)) { start -= 1 }
+            while i < line.len() && is_word(line.byte(i)) { i += 1 }
+            from = look.cell_of(line, start)
+            to = std.num.max(look.cell_of(line, i), from + 1)
+        }
+        if to > from { look.fill(mut v, PAD + from.to_f32() * c.w, PAD + r.to_f32() * c.h, (to - from).to_f32() * c.w, c.h, p.select) }
+    }
+}
+
+fn is_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' || c >= 128 }

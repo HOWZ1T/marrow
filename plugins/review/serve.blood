@@ -197,8 +197,8 @@ fn State.panel(s: State) -> marrow_plugin.Act {
             marrow_plugin.Button { label: "Delete", run: "review.delete", arg: p.id.clone(), confirm: "Delete this proposal and its copy? This can't be undone. Press Delete again to go ahead." }
         ] })
         rows.push(marrow_plugin.Row { indent: 1, buttons: [
+            marrow_plugin.Button { label: "Terminal there", run: "terminal.open", arg: p.copy.clone() }
             marrow_plugin.Button { label: "Open the copy", run: "window.open", arg: p.copy.clone() }
-            marrow_plugin.Button { label: "Copy its path", run: "clip.copy", arg: p.copy.clone() }
         ] })
         rows.push(marrow_plugin.Row { text: if s.pieces.is_empty() { "Nothing changed yet" } else { summary_line(s.pieces, s.looks) }, tone: "muted", indent: 1 })
         if !p.left.is_empty() {

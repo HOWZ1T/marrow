@@ -104,6 +104,9 @@ fn switch_to(mut a: App, mut c: Crew, path: str, file: str) needs { std.sys.Fs, 
     next.panels.panel_h = a.panels.panel_h
     next.clip = a.clip.clone()
     next.user = a.user.clone()
+    // Terminals go on, in the folders they started in.
+    next.shell = a.shell.clone()
+    next.terms = std.mem.replace(mut a.terms, terminal.Terms {})
     next.now = seconds()
     a = move next
     plan_plugins(mut a)
@@ -141,7 +144,7 @@ fn create(place: str, name: str, kind: start.ProjectKind, git: bool) -> str need
 }
 
 /// Do what `update` or a plugin asked of the world outside.
-fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
+fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
     let quit = false
     for ask in asks {
         match ask {
@@ -201,6 +204,10 @@ fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { st
             }
             .Url(url) => ui.desktop.open_url(url) catch { _ => a.note = "Can't open $url" }
             .Window(path) => if !open_window(path) { a.note = "Can't open another window" }
+            .Shell(id) => {
+                let why = c.open_shell(mut a, id)
+                if !why.is_empty() { a.note = why }
+            }
             .Quit => quit = true
         }
     }
@@ -230,7 +237,7 @@ const TICK: i64 = 2_000_000_000
 
 /// Between frames: finished reports, plugin messages, and edits to tell plugins about.
 /// Returns whether the window needs drawing again.
-fn turn(mut a: App, mut c: Crew, host: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
+fn turn(mut a: App, mut c: Crew, host: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
     let changed = false
     if !(a.project.stage is .Idle) && c.poll_job() is .Some(report) {
         advance(mut a, mut c, report)
@@ -246,6 +253,8 @@ fn turn(mut a: App, mut c: Crew, host: u64) -> bool needs { std.sys.Fs, std.sys.
     }
     let asks: Vec<Ask> = []
     if c.pump(mut a, mut asks) { changed = true }
+    a.terms.paint(a.light)
+    if c.serve(mut a) { changed = true }
     if asks.len() > 0 { let _ = settle(mut a, mut c, asks, host) }
     if changed { a.rebuild() }
     changed
@@ -262,11 +271,12 @@ fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.on_close(.Run(.Quit))
     // The first message also puts the keyboard where it belongs, so typing works before any click.
     if !a.started { sh.every("start", std.time.millis(20), if a.project.root.is_empty() { .Focus } else { .Run(.RunChecks) }) }
+    if a.lost { sh.every("refocus", std.time.millis(10), .Refocus) }
     if a.scroller.pan is .Some(_) { sh.every("pan", std.time.millis(16), .Scroll(.PanTick)) }
     if a.theme == "system" { sh.every("theme", std.time.millis(THEME_POLL), .Run(.FollowTheme)) }
 }
 
-fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>, crew: Mutex<Crew>, host: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
+fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>, crew: Mutex<Crew>, host: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
     let quiet = msg is .Run(.FollowTheme) | .Scroll(.PanTick)
     let asks: Vec<Ask> = []
     update(mut a, move msg, mut asks)
@@ -292,6 +302,7 @@ fn open_app(o: Options, config: str) -> App needs { std.sys.Fs, std.sys.FsSys, s
     }
     let a = App.with(full, words.leaf(full), config)
     a.user = user_dir()
+    a.shell = std.sys.Env.var("SHELL") ?? ""
     a.now = seconds()
     plan_plugins(mut a)
     if o.theme is .Some(light) { a.theme = if light { "light" } else { "dark" } }
@@ -311,15 +322,19 @@ fn open_app(o: Options, config: str) -> App needs { std.sys.Fs, std.sys.FsSys, s
 }
 
 /// Run the window until it closes.
-fn live(mut a: App, crew: Mutex<Crew>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
+fn live(mut a: App, crew: Mutex<Crew>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     let opened = true
     let focused = true
     crew.with { mut c => c.sync(mut a) }
+    let room = Mutex.new(a.terms.room)
     loop {
         let host = r.window_handle(ui.app.MAIN)
-        r.set_idle_wait_ms(if crew.with({ mut c => c.busy() }) { 40 } else { 500 })
-        let more = r.next(mut a, shell, { _, s, mut v => draw(s, mut v) }, { mut s, move m, mut cmds => on(mut s, move m, mut cmds, crew, host) })
+        r.set_idle_wait_ms(crew.with({ mut c => if c.shells.len() > 0 { 12 } else if c.busy() { 40 } else { 500 } }))
+        let more = r.next(mut a, shell, { _, s, mut v =>
+            if terminal_room(s, mut v) is .Some(now) { room.with { mut g => g = now } }
+            draw(s, mut v)
+        }, { mut s, move m, mut cmds => on(mut s, move m, mut cmds, crew, host) })
         if r.has_open_error(ui.app.MAIN) { opened = false }
         if !more || !opened { break }
         // Coming back from another program is when files on disk may have changed.
@@ -332,15 +347,17 @@ fn live(mut a: App, crew: Mutex<Crew>) -> bool needs { std.sys.Fs, std.sys.Proce
             focused = info.focused
             a.focused = focused
         }
+        if a.terms.fit(room.with({ mut g => g })) { r.invalidate(ui.app.MAIN) }
         if crew.with({ mut c => turn(mut a, mut c, host) }) { r.invalidate(ui.app.MAIN) }
     }
+    let _ = Mutex.into_inner(move room)
     r.close()
     opened
 }
 
 /// Draw one frame to a PNG, after a whole check and test run and once plugins have settled, so
 /// that it shows real results.
-fn capture(mut a: App, crew: Mutex<Crew>, path: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
+fn capture(mut a: App, crew: Mutex<Crew>, path: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
     crew.with { mut c =>
         c.sync(mut a)
         if !a.project.root.is_empty() { let _ = settle(mut a, mut c, [.Check], 0) }
@@ -362,7 +379,7 @@ fn capture(mut a: App, crew: Mutex<Crew>, path: str) -> bool needs { std.sys.Fs,
     ok
 }
 
-fn start(o: Options, config: str) -> bool needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Env, ui.desktop.Host, ui.WindowHost } {
+fn start(o: Options, config: str) -> bool needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Env, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
     let a = open_app(o, config)
     // The runner lends its callbacks nothing of ours to change, so the processes sit behind a
     // lock. Only this thread ever takes it.
@@ -373,7 +390,7 @@ fn start(o: Options, config: str) -> bool needs { std.sys.Fs, std.sys.FsSys, std
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio, std.sys.Clock.Live, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.WindowHost } {
+    provide { std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio, std.sys.Clock.Live, pty.PtySys, std.os.Libc, ui.desktop.DesktopSys, ui.desktop.Host.Live, ui.WindowHost } {
         let args = std.os.args()
         if args.len() > 1 && args[0] == "--plugin" {
             // The IDE runs itself as the plugins it ships with, so there's one program to install.

@@ -10,6 +10,7 @@ fn own_menus() -> Vec<(str, Vec<(str, str)>)> {
         ("View", [("view.side", "Sidebar"), ("view.bottom", "Bottom panel"), ("-", ""), ("panels", ""), ("-", ""), ("view.theme", "Choose a theme"), ("view.light", "Switch light or dark"), ("view.system", "Follow the system"), ("-", ""), ("view.next-tab", "Next tab"), ("view.previous-tab", "Previous tab")])
         ("Go", [("find.file", "Go to file"), ("find.definition", "Go to definition"), ("go.problem", "Next problem"), ("-", ""), ("find.command", "Run any command")])
         ("Run", [("check.run", "Checks and tests"), ("-", ""), ("plugins.reload", "Reload settings and plugins")])
+        ("Terminal", [("terminal.new", "New terminal"), ("terminal.show", "Show or hide"), ("terminal.next", "Next terminal"), ("terminal.close", "Close terminal")])
         ("Help", [("app.browse https://github.com/anomalyco/blood", "Blood on GitHub"), ("app.about", "About Marrow")])
     ]
 }
@@ -20,6 +21,7 @@ fn App.can(a: App, run: str) -> bool {
     if a.project.root.is_empty() || (a.home is .Some(_)) { return false }
     if run == "file.save" || run.starts_with("edit.") || run.starts_with("find.text") || run == "find.next" || run == "find.previous" || run == "find.definition" { return a.editor.has_doc() && !a.editor.on_page() }
     if run == "file.close" || run == "view.next-tab" || run == "view.previous-tab" { return a.editor.has_doc() }
+    if run == "terminal.close" || run == "terminal.next" { return !a.terms.list.is_empty() }
     if run == "go.problem" { return !a.project.problems.is_empty() }
     true
 }

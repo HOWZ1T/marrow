@@ -41,7 +41,7 @@ fn Rig.click(mut r: Rig, id: ui.Id, dx: f32, dy: f32) needs { std.sys.Fs } {
     r.send(.Up { x: at.x + dx, y: at.y + dy })
 }
 
-fn row(list: str, i: u64) -> ui.Id { ui.key("root").child("body").child("panels").child("side").child(if list == "files" { "left" } else { "low" }).child(list).index(i) }
+fn row(list: str, i: u64) -> ui.Id { ui.key("root").child("body").child("side").child(if list == "files" { "left" } else { "low" }).child("panels").child(list).index(i) }
 
 test "clicking a file opens it, and typing goes straight to the code" {
     provide { std.sys.MemFs } {
@@ -155,7 +155,7 @@ test "a plugin's panel takes presses and typing like any other" {
             rows: [marrow_plugin.Row { text: "One", run: "todo.open", arg: "1", buttons: [marrow_plugin.Button { label: "Done", run: "todo.done", arg: "1", confirm: "Sure?" }] }] }, mut asks)
         r.scene.invalidate()
         r.frame()
-        let slot = ui.key("root").child("body").child("beside").child("right")
+        let slot = ui.key("root").child("body").child("right").child("panels")
         r.click(slot.child("field").child("box"), 40.0, 10.0)
         r.send(.Commit { text: "milk" })
         r.send(.Key { key: .Enter })

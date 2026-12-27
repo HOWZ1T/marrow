@@ -35,6 +35,7 @@ it applies it.
   `accent`, `select`, `current`, `hover`, `match`, `good`, `bad`, `warn`, `keyword`, `string`,
   `number`, `kind`, `call` and `comment`. `rail` is behind the start screen's menu, and `field` behind the
   status bar.
+- **`shell`** is the program for new terminals, with any arguments, such as `pwsh.exe -NoLogo`.
 - **`off`** leaves plugins off, by name. Even `git`.
 
 `autosave` is `true` unless you change it. `keys` holds the Default profile's changes. Named profiles are in
@@ -155,7 +156,7 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
   `layer`, `const`, `fn`, `test`, `check`, `cross`, `folder`, `plus`, `sliders`, `back`, `pencil`, `split` or `eye`.
 - **A button** has `label`, `run`, `arg`, and `confirm`: a warning to show first, so that only a second
   press goes ahead.
-- **`menu`** puts a command in the menu bar: `File`, `Edit`, `View`, `Go`, `Run`, `Help`, or a menu of your own. In a
+- **`menu`** puts a command in the menu bar: `File`, `Edit`, `View`, `Go`, `Run`, `Terminal`, `Help`, or a menu of your own. In a
   menu of your own, `Git: Commit` shows as `Commit`.
 - **A button** can have an `icon` in place of its label, and `on` when it's the choice in use.
 - **A field** has `hint` and `run`. Enter sends what's typed as `arg`.
@@ -216,6 +217,8 @@ one, so they don't suit keys.
   `project.forget` (path)
 - **Settings:** `settings.show`, `settings.open` (the file), `settings.set` with one of `theme=dark`,
   `font_size=15`, `panel.git=right` or `plugin.todos=off`
+- **Terminal:** `terminal.show`, `terminal.new`, `terminal.next`, `terminal.close`, `terminal.open` (folder), `terminal.run`
+  (a command to type in a new one)
 - **The rest:** `check.run`, `plugins.reload`, `plugins.start` (name),
   `plugins.stop` (name), `app.quit`
 - **Git:** `git.commit`, `git.stage-all`, `git.stage-file`, `git.diff-file`, `git.pull`, `git.push`,

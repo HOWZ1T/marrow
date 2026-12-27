@@ -33,11 +33,15 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Markdown.** Three buttons at the top right of a Markdown file switch between editing, editing beside a
   preview that follows as you type, and the preview alone. `Ctrl+Shift+V` shows and hides the preview. Links, tables, task lists and highlighted code work. Pictures show as links for now.
 - **Review an agent's changes.** Say what should change in the **Review** panel, and Marrow makes a copy of the project
-  for an agent to work in. Your files don't change. Start any agent in the copy: **Copy its path** gives you the folder.
+  for an agent to work in. Your files don't change. Start any agent in the copy: **Terminal there** opens one in the right folder.
   **Review** shows what the agent did, by definition, side by side or inline, and who uses what it changed. Mark what
   you've seen, and next time look at only what's new. **Open the copy** shows it in another window, without running its
   tests or Git, since the agent may have changed those. Accepting changes comes next: see
   [docs/agent-review.md](docs/agent-review.md).
+- **Terminals** in the bottom panel. Ctrl and the backtick key opens one in the project's folder, and full-screen programs work. Hold Ctrl and
+  press a web address, or a place such as `src/main.blood:4:10`, to open it. Ctrl with a letter goes to the program, so use
+  `Ctrl+Shift+P` or a menu for Marrow's own commands. Marrow starts PowerShell on Windows and your own shell elsewhere: set
+  `"shell"` in `settings.json` to use another.
 - **Autosave.** Files save by themselves a second after typing pauses, or when you switch away. Marrow never writes
   over a file that something else changed. Turn it off in Settings.
 - **Your own shortcuts.** File, Shortcuts lists every command. Change its keys there, and keep sets of them as
@@ -58,6 +62,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 | Ctrl+Shift+V | Show or hide the Markdown preview |
 | Ctrl+Shift+K, Ctrl+Shift+D | Commit, show changes to this file |
 | Ctrl+D, Ctrl+Alt+Up or Down, Alt+click | Add a cursor |
+| Ctrl+` and Ctrl+Shift+` | Show or hide the terminal, open another |
+| Ctrl+Shift+C, Ctrl+Shift+V | Copy and paste in a terminal. Ctrl+C copies too while something is selected |
 | Ctrl+F, then Enter, F3 or Shift+F3 | Find, next, previous |
 | Ctrl+/, Alt+Up or Down | Comment lines, move lines |
 | Ctrl+B, Ctrl+J | Show or hide the sidebar, the bottom panel |
@@ -68,7 +74,7 @@ On a Mac, use Cmd for Ctrl.
 
 ## Not there yet
 
-The terminal, completion, find references, rename and Vim mode. Git can't switch or create branches
+Completion, find references, rename and Vim mode. Git can't switch or create branches
 yet, or stage part of a file. Screen
 readers can't read the code yet, and composing text with an input method shows nothing until it's
 committed.
@@ -78,11 +84,11 @@ committed.
 | Folder | Holds |
 |---|---|
 | `app/` | The shell: it holds the state, passes messages around, and does everything with files and programs |
-| `parts/` | The modules, each with its own state, messages and view: `editor`, `panels`, `start`, `commands`, `project`, and `look` for the drawing they share |
+| `parts/` | The modules, each with its own state, messages and view: `editor`, `panels`, `start`, `terminal`, `commands`, `project`, and `look` for the drawing they share |
 | `libs/` | Libraries that don't need Marrow, also in [Blood Bank](https://github.com/HOWZ1T/bloodbank). `marrow_plugin` is what plugins are written with |
 | `plugins/markdown/` | The Markdown preview. Built in and run the same way as Git |
 | `plugins/review/` | Proposals: copies for agents to work in, and what changed in them |
 | `plugins/git/` | The Git plugin. It's built into the program, and runs as a process of its own |
 | `examples/todos/` | A sample plugin to copy |
-| `pkg/` | Blood's window library as source. [Why it's here](pkg/README.md) |
+| `pkg/` | Blood's window and terminal libraries as source. [Why it's here](pkg/README.md) |
 | `brand/` | The logo, its colors, and the script that draws it |

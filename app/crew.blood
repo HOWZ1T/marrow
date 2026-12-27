@@ -16,12 +16,13 @@ linear struct Crew {
     job: Option<std.sys.IoChild>
     out: std.bytes.Bytes
     workers: Vec<Worker>
+    shells: Vec<Shell>
 }
 
 /// A plugin that sends or ignores more than this in one go is broken.
 const TOO_MUCH: u64 = 32_000_000
 
-fn Crew.new() -> Crew { Crew { job: .None, out: std.bytes.Bytes.new(), workers: Vec.new_linear<Worker>() } }
+fn Crew.new() -> Crew { Crew { job: .None, out: std.bytes.Bytes.new(), workers: Vec.new_linear<Worker>(), shells: Vec.new_linear<Shell>() } }
 
 fn Crew.busy(c: Crew) -> bool { c.workers.len() > 0 || (c.job is .Some(_)) }
 
@@ -213,8 +214,13 @@ fn last_words(mut child: std.sys.IoChild) -> str {
     out
 }
 
-fn Crew.close(move c: Crew) needs { std.sys.Process } {
-    let Crew { job, out: _, workers } = move c
+fn Crew.close(move c: Crew) needs { std.sys.Process, pty.PtySys, std.os.Libc } {
+    while c.shells.len() > 0 { c.end_shell(0) }
+    let Crew { job, out: _, workers, shells } = move c
+    Vec.drain_with(move shells) { move s =>
+        let Shell { id: _, pty: p } = move s
+        let _ = pty.Pty.kill_and_close(move p)
+    }
     match move job {
         .Some(k) => k.abort()
         .None => {}

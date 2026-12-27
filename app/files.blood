@@ -3,6 +3,7 @@ namespace marrow
 
 pub fn App.open_file(mut a: App, path: str) -> bool needs { std.sys.Fs } {
     a.panels.typing = ""
+    a.terms.on = false
     if a.editor.front(path) { return true }
     let text = try { std.sys.Fs.read_text(path)? } catch {
         std.Malformed { .. } => {

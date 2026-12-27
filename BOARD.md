@@ -34,7 +34,6 @@ These aren't agreed yet. Accept, drop or reorder them.
 
 ### Also planned
 
-- [ ] **Terminal panel.** A real terminal inside Marrow, for running programs and agents.
 - [ ] **Test coverage.** After a test run, how much of each file and folder the tests reach, with a way to jump to the
   code they don't. Tests themselves don't count.
 - [ ] **Find references**, now that `blood show --callers` can answer it.
@@ -47,6 +46,7 @@ These aren't agreed yet. Accept, drop or reorder them.
 
 ## Done
 
+- [x] **Terminals.** As many as you like in the bottom panel, for shells, full-screen programs and agents. `done/terminal`
 - [x] **Review screen.** An agent's changes by definition, side by side or inline, who uses what changed, and only what's new
   since you last looked. `done/review-screen`
 - [x] **Modules.** The editor, panels, start screen, commands and project are separate packages with their own state, and only

@@ -1,0 +1,13 @@
+/// `terminal`: terminals as state, messages, updates and views. It never starts a program: the shell does, and passes
+/// bytes both ways.
+Package {
+    name: "terminal"
+    version: "0.2.0"
+    caps: []
+    deps: [
+        Dep { name: "look", source: .Path { path: "../look" } }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "vt" }
+        Dep { name: "words", source: .Path { path: "../words" } }
+    ]
+}

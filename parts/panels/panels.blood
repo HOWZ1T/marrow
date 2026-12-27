@@ -38,6 +38,8 @@ pub struct Panel {
     page: Vec<page.Block> = []
     buttons: Vec<marrow_plugin.Button> = []
     field: Option<marrow_plugin.Field> = .None
+    /// The shell draws what's in it.
+    own: bool = false
     /// Said when there are no rows.
     empty: str = ""
     badge: str = ""
@@ -165,6 +167,25 @@ pub fn Panels.front_of(s: Panels, panels: Vec<u64>) -> u64 {
 pub fn Panels.is_front(s: Panels, layout: settings.Layout, i: u64) -> bool {
     let slot = match layout.place(s.list[i].id) { .Some((to, _)) => to, .None => s.list[i].slot }
     !(slot is .Hidden) && s.front_of(s.in_slot(layout, slot)) == i
+}
+
+/// Whether a panel is in sight.
+pub fn Panels.sees(s: Panels, layout: settings.Layout, id: str) -> bool {
+    for i in 0..s.list.len() {
+        if s.list[i].id != id { continue }
+        if !s.is_front(layout, i) { return false }
+        let slot = match layout.place(id) { .Some((to, _)) => to, .None => s.list[i].slot }
+        return match slot { .Bottom => s.panel_open, .Left | .LeftBottom => s.side_open, .Right => true, .Hidden => false }
+    }
+    false
+}
+
+/// Bring a panel into sight, and leave it alone when it's there already.
+pub fn Panels.reveal(mut s: Panels, mut layout: settings.Layout, id: str) {
+    if s.sees(layout, id) { return }
+    s.show(mut layout, id)
+    // Showing the front panel of the bottom slot hides that slot. Here it means the slot was closed.
+    s.panel_open = true
 }
 
 /// Bring a panel to the front of its slot. Asking again for one in the bottom panel hides that.

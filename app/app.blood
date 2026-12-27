@@ -19,6 +19,7 @@ pub enum Msg {
     Edit(editor.Msg)
     Scroll(look.ScrollMsg)
     Panels(panels.Msg)
+    Terminal(terminal.Msg)
     CloseAt(u64)
     Menu(commands.MenuMsg)
     Find(commands.FinderMsg)
@@ -27,6 +28,8 @@ pub enum Msg {
     Run(Cmd)
     /// The window came to the front.
     Focus
+    /// What had the keyboard is gone. Any message puts it where it belongs, and this one does nothing else.
+    Refocus
 }
 
 pub struct App {
@@ -35,6 +38,11 @@ pub struct App {
     config: str = ""
     settings: settings.Settings = settings.Settings.new()
     editor: editor.Editor = editor.Editor {}
+    terms: terminal.Terms = terminal.Terms {}
+    /// A terminal closed by itself, and took the keyboard with it.
+    lost: bool = false
+    /// The shell the system says this person uses.
+    shell: str = ""
     /// The file plugins last heard was in front.
     front_path: str = ""
     /// When plugins last heard that time had passed, in nanoseconds.
@@ -92,6 +100,7 @@ fn own_panels() -> Vec<panels.Panel> {
         panels.Panel { id: "definitions", title: "Definitions", slot: .LeftBottom }
         panels.Panel { id: "problems", title: "Problems", slot: .Bottom }
         panels.Panel { id: "tests", title: "Tests", slot: .Bottom }
+        panels.Panel { id: "terminal", title: "Terminal", slot: .Bottom, own: true }
         panels.Panel { id: "plugins", title: "Plugins", slot: .Hidden }
     ]
 }
@@ -120,6 +129,8 @@ pub enum Ask {
     Browse { place: bool }
     /// Open a project in this window, and then a file in it.
     Project { path: str, file: str }
+    /// Start the program for a terminal.
+    Shell(u64)
     Create { place: str, name: str, kind: start.ProjectKind, git: bool }
 }
 
@@ -163,6 +174,11 @@ pub fn App.rebuild(mut a: App) {
                     a.panels.list[k].tone = if failed > 0 { "bad" } else { "" }
                     a.panels.list[k].empty = a.project.no_tests(a.is_copy())
                 }
+                "terminal" => {
+                    a.panels.list[k].badge = if a.terms.list.len() > 1 { "${a.terms.list.len()}" } else { "" }
+                    a.panels.list[k].buttons = [marrow_plugin.Button { label: "New", run: "terminal.new" }]
+                    if !a.terms.list.is_empty() { a.panels.list[k].buttons.push(marrow_plugin.Button { label: "Close", run: "terminal.close" }) }
+                }
                 "plugins" => {
                     a.panels.list[k].rows = plugin_rows(a.plugins)
                     a.panels.list[k].buttons = [marrow_plugin.Button { label: "Reload all", run: "plugins.reload" }]
@@ -193,6 +209,10 @@ fn type_into(mut a: App, text: str, ext: Extent) {
         a.panels.list[i].typed.push(text)
         return
     }
+    if a.in_terminal() {
+        a.terms.type_in(text)
+        return
+    }
     a.editor.type_in(text, ext.edit)
 }
 
@@ -200,7 +220,7 @@ fn type_into(mut a: App, text: str, ext: Extent) {
 pub fn App.paste(mut a: App, text: str) {
     if (a.finder is .Some(_)) || (a.home is .Some(_)) || (a.panels.typing_at() is .Some(_)) {
         type_into(mut a, textbuf.split_lines(text)[0], Extent {})
-    } else if a.editor.paste(text) { a.armed = "" }
+    } else if a.in_terminal() { a.paste_terminal(text) } else if a.editor.paste(text) { a.armed = "" }
 }
 
 fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Vec<Ask>) needs { std.sys.Fs } {
@@ -217,6 +237,11 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
     }
     if a.finder is .Some(_) {
         a.on_finder(.Key { key, mods }, mut asks, ext)
+        return
+    }
+    let bound = commands.find_binding(a.binds, key, mods) ?? ""
+    if a.in_terminal() && terminal.takes(key, mods) && !bound.starts_with("terminal.") {
+        if a.terms.key(key, mods) is .Some(w) { a.grant(w, mut asks) }
         return
     }
     // A shortcut of the user's own comes before the letter of a menu.
@@ -237,12 +262,16 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
         if a.panels.field_key(i, key) is .Some(.Act { run, arg, confirm: _, owner }) { a.act(run, arg, owner, mut asks, ext) }
         return
     }
+    if a.in_terminal() {
+        if a.terms.key(key, mods) is .Some(w) { a.grant(w, mut asks) }
+        return
+    }
     a.editor.key(key, mods, ext.edit)
 }
 
-/// Scroll whatever a shift is about: the front tab when it has no name, or a panel.
+/// Scroll whatever a shift is about: the front tab when it has no name, the terminal, or a panel.
 fn App.shift(mut a: App, to: look.Shift) {
-    if to.what.is_empty() { a.editor.shift(to) } else { a.panels.shift(to) }
+    if to.what.is_empty() { a.editor.shift(to) } else if to.what == "terminal" { a.terms.shift(to) } else { a.panels.shift(to) }
 }
 
 pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs } {
@@ -255,19 +284,24 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
         }
         .Text { text, ext } => type_into(mut a, text, ext)
         .Edit(m) => {
-            if m is .Press { .. } | .Tab(_) { a.panels.typing = "" }
+            if m is .Press { .. } | .Tab(_) {
+                a.panels.typing = ""
+                a.terms.on = false
+            }
             a.editor.update(move m)
         }
         .Menu(m) => a.on_menu(move m, mut asks, Extent {})
         .Find(m) => a.on_finder(move m, mut asks, Extent {})
         .Scroll(m) => if a.scroller.update(move m) is .Some(to) { a.shift(to) }
         .Panels(m) => a.panels.update(move m)
+        .Terminal(m) => a.on_terminal(move m, mut asks)
         .CloseAt(i) => {
             let _ = a.save_all()
             close_tab(mut a, i)
         }
         .Act { run, arg, confirm, owner } => press_act(mut a, run, arg, confirm, owner, mut asks)
         .Run(cmd) => do_cmd(mut a, cmd, mut asks, Extent {})
+        .Refocus => a.lost = false
         .Focus => {
             if a.project.root.is_empty() { a.started = true }
             a.reload_files()

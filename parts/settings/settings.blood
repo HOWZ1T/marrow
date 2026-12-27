@@ -22,6 +22,8 @@ pub struct Settings {
     pub font_size: f64 = 14.0
     /// Which panels go where, in order. One that isn't listed goes where it asks to.
     pub layout: Layout = Layout {}
+    /// The program a new terminal runs, with any arguments. Empty means the system's usual one.
+    pub shell: str = ""
     /// Save files by themselves once typing pauses.
     pub autosave: bool = true
     /// The set of shortcuts in use, by name. Empty means the one in `keys`.

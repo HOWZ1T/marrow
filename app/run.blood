@@ -64,6 +64,14 @@ fn built() -> Vec<Built> {
     ]
 }
 
+/// The terminal's commands, which `App.terminal_act` runs.
+const TERMINAL: [(str, str, str); 4] = [
+    ("terminal.show", "Show or hide the terminal", "Ctrl+`")
+    ("terminal.new", "New terminal", "Ctrl+Shift+` Ctrl+Shift+~")
+    ("terminal.next", "Next terminal", "")
+    ("terminal.close", "Close terminal", "")
+]
+
 /// Gather every command and key: the IDE's, one to show each panel, then the plugins'.
 pub fn App.wire(mut a: App) {
     let out: Vec<commands.Command> = []
@@ -72,6 +80,7 @@ pub fn App.wire(mut a: App) {
         let keys: str = match p.id { "problems" => "Ctrl+Shift+M", "tests" => "Ctrl+Shift+Y", _ => "" }
         out.push(commands.Command { id: "show.${p.id}", label: "Show ${p.title}", keys: move keys })
     }
+    for c in TERMINAL { out.push(commands.Command { id: c.0.clone(), label: c.1.clone(), keys: c.2.clone() }) }
     for c in a.plugin_commands { out.push(c.clone()) }
     a.binds = commands.bind_all(a.settings.chosen(), out)
     a.commands = move out
@@ -86,7 +95,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             return
         }
     }
-    if a.home_act(run, arg, mut asks) { return }
+    if a.home_act(run, arg, mut asks) || a.terminal_act(run, arg, mut asks) { return }
     if run.starts_with("show.") {
         a.panels.show(mut a.settings.layout, run[5..run.len()].clone())
         return
@@ -95,6 +104,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
         "panel.fold" => a.panels.fold(arg)
         "panel.type" => {
             a.panels.type_in(mut a.settings.layout, arg)
+            a.terms.on = false
             a.editor.search = .None
         }
         "files.toggle" => {

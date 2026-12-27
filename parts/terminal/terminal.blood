@@ -1,0 +1,338 @@
+/// Terminals: what's on their screens, and what typing and the mouse mean in them. The shell starts the programs. It
+/// passes what they write to `Term.feed`, and sends them what gathers in `out`.
+namespace terminal
+
+pub struct Term {
+    /// What the shell calls it by.
+    pub id: u64
+    /// The program, and the folder it started in.
+    pub name: str
+    pub folder: str
+    /// Typed for the user once the program is ready, such as a command to run.
+    pub first: str = ""
+    pub screen: vt.Terminal
+    pub shot: vt.Snapshot = vt.Snapshot.empty()
+    /// What the program hasn't been sent yet.
+    pub out: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// The size the program was last told about.
+    pub told: vt.GridSize = vt.GridSize { rows: 24, cols: 80 }
+    /// Where the mouse button went down, before there is a selection.
+    pub from: Option<vt.AbsPoint> = .None
+    /// The program has ended. What it wrote stays until the terminal is closed.
+    pub ended: bool = false
+}
+
+pub struct Terms {
+    pub list: Vec<Term> = []
+    pub at: u64 = 0
+    /// It has the keyboard.
+    pub on: bool = false
+    /// The mouse button is down and selecting.
+    pub selecting: bool = false
+    /// How many rows and columns there's room for.
+    pub room: vt.GridSize = vt.GridSize { rows: 24, cols: 80 }
+    pub light: bool = false
+    next: u64 = 1
+}
+
+pub enum Msg {
+    /// Keys and typed text. The shell looks for shortcuts first, then passes the rest to `key` and `type_in`.
+    Key { key: ui.KeyIn, mods: ui.Mods }
+    Text { text: str }
+    Press { row: u64, col: u64, button: ui.Button, clicks: u32, mods: ui.Mods }
+    Drag { row: u64, col: u64, mods: ui.Mods }
+    Release { row: u64, col: u64, button: ui.Button, mods: ui.Mods }
+    /// Lines to scroll, down being positive.
+    Wheel { by: f32, row: u64, col: u64, mods: ui.Mods }
+    Scroll(look.ScrollMsg)
+    Tab(u64)
+    Close(u64)
+}
+
+/// Something only the shell can do.
+pub enum Wish { Copy(str), Paste, Close(u64), Go { run: str, arg: str } }
+
+pub fn Terms.front(t: Terms) -> Option<u64> { if t.at < t.list.len() { .Some(t.at) } else { .None } }
+
+pub fn Terms.find(t: Terms, id: u64) -> Option<u64> {
+    for i in 0..t.list.len() { if t.list[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Add a terminal and bring it to the front. Returns the number the shell should know it by.
+pub fn Terms.add(mut t: Terms, name: str, folder: str, first: str) -> u64 {
+    let id = t.next
+    t.next += 1
+    let term = Term { id, name: name.clone(), folder: folder.clone(), first: first.clone(), screen: vt.Terminal.new(t.room.rows, t.room.cols), told: t.room }
+    term.screen.set_palette(colors(t.light))
+    term.shoot()
+    t.list.push(move term)
+    t.at = t.list.len() - 1
+    t.on = true
+    id
+}
+
+pub fn Terms.remove(mut t: Terms, i: u64) {
+    if i >= t.list.len() { return }
+    let _ = try t.list.remove(i)
+    if t.at > i || (t.at == t.list.len() && t.at > 0) { t.at -= 1 }
+    if t.list.is_empty() { t.on = false }
+}
+
+/// Step through the terminals.
+pub fn Terms.step(mut t: Terms) { if t.list.len() > 0 { t.at = (t.at + 1) % t.list.len() } }
+
+/// Fit every terminal to the room there is now.
+pub fn Terms.fit(mut t: Terms, room: vt.GridSize) -> bool {
+    if room == t.room || room.rows < 1 || room.cols < 2 { return false }
+    t.room = room
+    for i in 0..t.list.len() {
+        t.list[i].screen.resize(room.rows, room.cols)
+        t.list[i].shoot()
+    }
+    true
+}
+
+/// Use the light or the dark colors.
+pub fn Terms.paint(mut t: Terms, light: bool) {
+    if t.light == light { return }
+    t.light = light
+    for i in 0..t.list.len() {
+        t.list[i].screen.set_palette(colors(light))
+        t.list[i].shoot()
+    }
+}
+
+fn Term.shoot(mut t: Term) {
+    t.screen.snapshot_into(mut t.shot)
+    t.screen.clear_dirty()
+}
+
+/// Take in what the program wrote.
+pub fn Term.feed(mut t: Term, bytes: [u8]) {
+    t.screen.feed(bytes)
+    let events: Vec<vt.Event> = []
+    t.screen.drain_events(mut events)
+    // Programs ask a terminal questions, such as where the cursor is, and wait for the answers.
+    for e in events { if e is .Reply(b) { t.out.push_bytes(b.view_of()) } }
+    // A program that redraws in one go says so. What's half drawn doesn't show.
+    if !t.screen.modes().sync_output { t.shoot() }
+}
+
+/// The program has ended.
+pub fn Term.end(mut t: Term, code: Option<u32>) {
+    t.ended = true
+    t.out.clear()
+    let how = match code { .Some(0) => "It finished.", .Some(n) => "It ended with code $n.", .None => "It was stopped." }
+    t.screen.feed_str("\x1b[0m\r\n\x1b[2m$how Press Enter to close this terminal.\x1b[0m")
+    t.shoot()
+}
+
+/// A short name for its tab: what the program calls itself, or the program's own name.
+pub fn Term.title(t: Term) -> str {
+    let said = t.screen.title()
+    let name = if said.trim().is_empty() { t.name.clone() } else { said.trim().clone() }
+    // Windows shells give their whole path.
+    let short = words.leaf(words.slashes(name))
+    if short.ends_with(".exe") { short = short[0..(short.len() - 4)].clone() }
+    if short.is_empty() { short = t.name.clone() }
+    if short.len() > 28 { "${short[0..short.floor_char_boundary(27)]}…" } else { short }
+}
+
+// ---- typing ----
+
+fn is_mac() -> bool { std.os.target() is .MacOs }
+
+/// What's held, as a program in a terminal knows it. `ui` calls Ctrl `cmd` everywhere but on a Mac.
+fn held(m: ui.Mods) -> vt.KeyMods {
+    if is_mac() { vt.KeyMods { shift: m.shift, alt: m.opt, ctrl: m.ctrl, super_key: m.cmd } } else { vt.KeyMods { shift: m.shift, alt: m.opt, ctrl: m.cmd, super_key: m.ctrl } }
+}
+
+fn key_of(k: ui.KeyIn) -> Option<vt.Key> {
+    let key: vt.Key = match k {
+        .Tab => .Tab, .Enter => .Enter, .Escape => .Escape, .Backspace => .Backspace, .Space => .Char(32)
+        .Insert => .Insert, .Delete => .Delete, .Home => .Home, .End => .End, .PageUp => .PageUp, .PageDown => .PageDown
+        .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down
+        .F { n } => .F(n)
+        .Char { ch } => .Char(if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch })
+        .Hotkey { id: _ } => return .None
+    }
+    .Some(key)
+}
+
+/// Whether a key with these held is for the terminal, even when it's a shortcut elsewhere. Programs in a terminal use
+/// Ctrl with a letter for a lot, so those are theirs. Function keys, and Ctrl and Shift together, stay shortcuts.
+pub fn takes(key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if is_mac() { return !mods.cmd }
+    match key {
+        .F { n: _ } => false
+        // Ctrl+Shift+C and V copy and paste here.
+        .Char { ch } => !(mods.cmd && mods.shift) || ch == 'c' || ch == 'C' || ch == 'v' || ch == 'V'
+        .Tab => !mods.cmd
+        _ => !(mods.cmd && mods.shift)
+    }
+}
+
+/// A key for the front terminal.
+pub fn Terms.key(mut t: Terms, key: ui.KeyIn, mods: ui.Mods) -> Option<Wish> {
+    let i = t.front() ?? return .None
+    if t.list[i].ended { return if key is .Enter { .Some(Wish.Close(i)) } else { .None } }
+    let ch: u32 = if key is .Char { ch } { if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch } } else { 0 }
+    // Ctrl+C stops a program, unless something is selected. Then it copies, as it does everywhere else.
+    let some = t.list[i].screen.selection() is .Some(_)
+    if mods.cmd && ch == 'c' && (mods.shift || is_mac() || some) {
+        if !some { return .None }
+        let text = t.list[i].screen.selected_text()
+        t.list[i].screen.clear_selection()
+        return .Some(Wish.Copy(text))
+    }
+    if mods.cmd && ch == 'v' && (mods.shift || is_mac() || (std.os.target() is .Windows)) { return .Some(Wish.Paste) }
+    if key is .Insert && mods.shift { return .Some(Wish.Paste) }
+    if mods.shift && !t.list[i].screen.is_alt_screen() && (key is .PageUp | .PageDown) {
+        t.list[i].screen.scroll(if key is .PageUp { .PageUp } else { .PageDown })
+        t.list[i].shoot()
+        return .None
+    }
+    let k = key_of(key) ?? return .None
+    let m = held(mods)
+    let text: str = if key is .Space && !m.ctrl { " " } else { "" }
+    let bytes = t.list[i].screen.encode_key(vt.KeyEvent { key: k, mods: m, text }, .Both)
+    t.list[i].send(bytes.view_of())
+    .None
+}
+
+pub fn Terms.type_in(mut t: Terms, text: str) {
+    let i = t.front() ?? return
+    if !t.list[i].ended { t.list[i].send(std.bytes.of_str(text).view_of()) }
+}
+
+/// Text from the clipboard. Returns false for text that would run as it's pasted, unless `sure`.
+pub fn Terms.paste(mut t: Terms, text: str, sure: bool) -> bool {
+    let i = t.front() ?? return true
+    if t.list[i].ended { return true }
+    let one = text.trim_end()
+    if !sure && !t.list[i].screen.modes().bracketed_paste && one.contains("\n") { return false }
+    let bytes = t.list[i].screen.encode_paste(if t.list[i].screen.modes().bracketed_paste { text } else { one })
+    t.list[i].send(bytes.view_of())
+    true
+}
+
+/// Send bytes on to the program, and go back to the bottom, where the answer will be.
+fn Term.send(mut t: Term, bytes: [u8]) {
+    if bytes.is_empty() { return }
+    t.out.push_bytes(bytes)
+    let back = t.screen.viewport_offset() > 0
+    t.screen.scroll(.Bottom)
+    t.screen.clear_selection()
+    if back { t.shoot() }
+}
+
+// ---- the mouse ----
+
+/// Take in what the mouse did. Keys, scrolling and closing are for the shell to pass on.
+pub fn Terms.update(mut t: Terms, move msg: Msg) -> Option<Wish> {
+    if msg is .Tab(n) {
+        if n < t.list.len() { t.at = n }
+        t.on = true
+        return .None
+    }
+    let i = t.front() ?? return .None
+    let modes = t.list[i].screen.modes()
+    match move msg {
+        .Press { row, col, button, clicks, mods } => {
+            t.on = true
+            // Shift gets past a program that listens to the mouse.
+            if !(modes.mouse_tracking is .None) && !mods.shift {
+                t.list[i].mouse(button, .Press, row, col, mods)
+                return .None
+            }
+            if button is .Right { return .Some(Wish.Paste) }
+            if !(button is .Left) { return .None }
+            if mods.cmd && clicks < 2 && t.list[i].link_at(row, col) is .Some(w) { return .Some(w) }
+            let at = t.list[i].point(row, col)
+            t.selecting = true
+            if clicks < 2 {
+                t.list[i].screen.clear_selection()
+                t.list[i].from = .Some(at)
+            } else { t.list[i].screen.set_selection(vt.Selection { anchor: at, focus: at, kind: if clicks == 2 { .Word } else { .Line } }) }
+        }
+        .Drag { row, col, mods } => {
+            if t.selecting {
+                let at = t.list[i].point(row, col)
+                let from = t.list[i].from ?? at
+                let kind: vt.SelectionKind = .Char
+                if t.list[i].screen.selection() is .Some(s) {
+                    from = s.anchor
+                    kind = s.kind
+                } else if from == at { return .None }
+                t.list[i].screen.set_selection(vt.Selection { anchor: from, focus: at, kind })
+            } else if modes.mouse_tracking is .Any | .Button { t.list[i].mouse(.Left, .Move, row, col, mods) }
+        }
+        .Release { row, col, button, mods } => {
+            if !t.selecting && !(modes.mouse_tracking is .None) && !mods.shift { t.list[i].mouse(button, .Release, row, col, mods) }
+            t.selecting = false
+            t.list[i].from = .None
+        }
+        .Wheel { by, row, col, mods } => {
+            let lines = std.f32.round(by).to_i64()
+            if lines == 0 { lines = if by > 0.0 { 1 } else { -1 } }
+            if (!(modes.mouse_tracking is .None) && !mods.shift) || t.list[i].screen.is_alt_screen() {
+                let one = vt.MouseEvent { button: if lines > 0 { .WheelDown } else { .WheelUp }, mods: held(mods), col, row }
+                let bytes = t.list[i].screen.encode_mouse(one)
+                t.list[i].out.push_bytes(bytes.view_of())
+                return .None
+            }
+            t.list[i].screen.scroll(.Delta(0 - lines))
+            t.list[i].shoot()
+        }
+        _ => {}
+    }
+    .None
+}
+
+fn Term.mouse(mut t: Term, button: ui.Button, action: vt.MouseAction, row: u64, col: u64, mods: ui.Mods) {
+    let b: vt.MouseButton = match button { .Left => .Left, .Middle => .Middle, .Right => .Right }
+    let bytes = t.screen.encode_mouse(vt.MouseEvent { button: b, action, mods: held(mods), col, row })
+    t.out.push_bytes(bytes.view_of())
+}
+
+/// How far down the oldest line the window starts.
+fn Term.top(t: Term) -> u64 { t.screen.scrollback_len() - t.screen.viewport_offset() }
+
+fn Term.point(t: Term, row: u64, col: u64) -> vt.AbsPoint { vt.AbsPoint { abs_row: t.top() + row, col } }
+
+/// Scroll the front terminal.
+pub fn Terms.shift(mut t: Terms, to: look.Shift) {
+    let i = t.front() ?? return
+    let now = t.list[i].top().to_f32()
+    let want = std.f32.round(to.from(now)).to_i64()
+    t.list[i].screen.scroll(.Delta(t.list[i].top().to_i64() - want))
+    t.list[i].shoot()
+}
+
+/// A web address, or a file with a line, where the mouse is.
+fn Term.link_at(t: Term, row: u64, col: u64) -> Option<Wish> {
+    if t.screen.hyperlink_at(row, col) is .Some(h) && (h.uri.starts_with("https://") || h.uri.starts_with("http://")) { return .Some(Wish.Go { run: "app.browse", arg: h.uri.clone() }) }
+    let word = word_at(t.screen.row_text(row), col)
+    if word.starts_with("https://") || word.starts_with("http://") { return .Some(Wish.Go { run: "app.browse", arg: word }) }
+    // `src/main.blood:12:4`, as compilers print it.
+    let parts = word.split(":")
+    let dotted = parts[0].contains(".") || parts[0].contains("/") || (parts.len() > 1 && parts[0].len() == 1)
+    if word.is_empty() || !dotted || word.starts_with(".") && !word.starts_with("./") && !word.starts_with("../") { return .None }
+    .Some(Wish.Go { run: "terminal.go", arg: word })
+}
+
+/// The stretch without spaces around a column, less the marks that go with the sentence and not with the name.
+pub fn word_at(line: str, col: u64) -> str {
+    let at = look.col_of(line, col)
+    if at >= line.len() || line.byte(at) == ' ' { return "" }
+    let from = at
+    while from > 0 && !splits(line.byte(from - 1)) { from -= 1 }
+    let to = at
+    while to < line.len() && !splits(line.byte(to)) { to += 1 }
+    while to > from && (line.byte(to - 1) == '.' || line.byte(to - 1) == ',' || line.byte(to - 1) == ':' || line.byte(to - 1) == ')') { to -= 1 }
+    if to <= from { return "" }
+    line[from..to].clone()
+}
+
+fn splits(c: u8) -> bool { c == ' ' || c == '"' || c == '\'' || c == '`' || c == '(' || c == '<' || c == '>' || c == '[' || c == ']' || c == '|' }

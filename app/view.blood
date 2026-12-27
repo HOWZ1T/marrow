@@ -10,33 +10,65 @@ const STATUS_H: f32 = 26.0
 
 pub fn code_id() -> ui.Id { ui.key("root").child("body").child("main").child("editor").child("code") }
 
+/// The terminal's node, in whichever slot it is.
+fn App.terminal_id(a: App) -> ui.Id {
+    let slot: settings.Slot = .Bottom
+    for p in a.panels.list { if p.id == "terminal" { slot = match a.settings.layout.place(p.id) { .Some((s, _)) => s, .None => p.slot } } }
+    let body = ui.key("root").child("body")
+    let at = match slot { .Left => body.child("side").child("left"), .LeftBottom => body.child("side").child("low"), .Right => body.child("right"), _ => body.child("main").child("bottom") }
+    at.child("terminal").child("screen")
+}
+
 /// The node that should hold the keyboard. `ui` takes focus away from whatever an overlay covers,
 /// so an open finder has to listen for itself.
 pub fn focus_id(a: App) -> ui.Id {
     if a.menu is .Some(_) { return ui.key("root").child("menus").child("menu-veil") }
     if a.finder is .Some(_) { return ui.key("root").child("finder").child("veil") }
-    if a.home is .Some(_) { ui.key("root").child("under").child("start").child("home") } else { code_id() }
+    if a.home is .Some(_) { ui.key("root").child("under").child("start").child("home") } else if a.in_terminal() { a.terminal_id() } else { code_id() }
+}
+
+/// How big each part of the window is.
+struct Shape { w: f32, body_h: f32, side_w: f32, right_w: f32, main_w: f32, panel_h: f32, code_h: f32, low_h: f32, left_h: f32, left: Vec<u64>, low: Vec<u64>, right: Vec<u64>, bottom: Vec<u64> }
+
+fn Shape.of(a: App, w: f32, h: f32) -> Shape {
+    let body_h = h - STATUS_H - commands.MENU_H
+    let left = a.panels.in_slot(a.settings.layout, .Left)
+    let low = a.panels.in_slot(a.settings.layout, .LeftBottom)
+    let right = a.panels.in_slot(a.settings.layout, .Right)
+    let bottom = if a.panels.panel_open { a.panels.in_slot(a.settings.layout, .Bottom) } else { [] }
+    let side_w = if a.panels.side_open && (!left.is_empty() || !low.is_empty()) { look.at_most(a.panels.side_w, w - 240.0) } else { 0.0 }
+    let right_w = if right.is_empty() { 0.0 } else { look.at_most(a.panels.right_w, w - side_w - 240.0) }
+    let main_w = w - side_w - right_w - (if side_w > 0.0 { panels.GRIP } else { 0.0 }) - (if right_w > 0.0 { panels.GRIP } else { 0.0 })
+    let panel_h = if bottom.is_empty() { 0.0 } else { look.at_most(a.panels.panel_h, body_h - 160.0) }
+    let code_h = body_h - editor.TAB_H - panel_h - (if panel_h > 0.0 { panels.GRIP } else { 0.0 })
+    let low_h = if low.is_empty() { 0.0 } else if left.is_empty() { body_h } else { look.at_most(a.panels.low_h, body_h - 140.0) }
+    let left_h = if low.is_empty() { body_h } else { body_h - low_h - panels.GRIP }
+    Shape { w, body_h, side_w, right_w, main_w, panel_h, code_h, low_h, left_h, left: move left, low: move low, right: move right, bottom: move bottom }
+}
+
+/// The room a panel has below its title, wherever it is.
+fn Shape.room(s: Shape, k: u64) -> (f32, f32) {
+    let (w, h) = if s.left.contains(k) { (s.side_w, s.left_h) } else if s.low.contains(k) { (s.side_w, s.low_h) } else if s.right.contains(k) { (s.right_w, s.body_h) } else { (s.main_w, s.panel_h) }
+    (w, h - panels.HEAD_H)
+}
+
+/// The rows and columns a terminal has room for, or nothing while none is in sight. Only drawing can measure text, so
+/// the window loop asks here and tells the programs.
+pub fn terminal_room(a: App, mut v: ui.View<Msg>) -> Option<vt.GridSize> {
+    if a.home is .Some(_) || !a.panels.sees(a.settings.layout, "terminal") { return .None }
+    for k in 0..a.panels.list.len() {
+        if a.panels.list[k].id != "terminal" { continue }
+        let (w, h) = Shape.of(a, v.width(), v.height()).room(k)
+        return .Some(a.terms.grid(terminal.Cell.of(a.settings.font_size, mut v), w, h))
+    }
+    .None
 }
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let p = a.palette()
     let w = v.width()
     let h = v.height()
-    let body_h = h - STATUS_H - commands.MENU_H
-    let left = a.panels.in_slot(a.settings.layout, .Left)
-    let low = a.panels.in_slot(a.settings.layout, .LeftBottom)
-    let right = a.panels.in_slot(a.settings.layout, .Right)
-    let bottom = a.panels.in_slot(a.settings.layout, .Bottom)
-    let has_side = a.panels.side_open && (!left.is_empty() || !low.is_empty())
-    let has_right = !right.is_empty()
-    let has_bottom = a.panels.panel_open && !bottom.is_empty()
-    let side_w = if has_side { look.at_most(a.panels.side_w, w - 240.0) } else { 0.0 }
-    let right_w = if has_right { look.at_most(a.panels.right_w, w - side_w - 240.0) } else { 0.0 }
-    let main_w = w - side_w - right_w - (if has_side { panels.GRIP } else { 0.0 }) - (if has_right { panels.GRIP } else { 0.0 })
-    let panel_h = if has_bottom { look.at_most(a.panels.panel_h, body_h - 160.0) } else { 0.0 }
-    let code_h = body_h - editor.TAB_H - panel_h - (if has_bottom { panels.GRIP } else { 0.0 })
-    let low_h = if low.is_empty() { 0.0 } else if left.is_empty() { body_h } else { look.at_most(a.panels.low_h, body_h - 140.0) }
-    let left_h = if low.is_empty() { body_h } else { body_h - low_h - panels.GRIP }
+    let s = Shape.of(a, w, h)
     let root = v.style(ui.Style { bg: .Some(p.side_bg), color: .Some(p.text), font: look.face(13.0) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         if a.home is .Some(home) {
@@ -45,40 +77,62 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             draw_over(a, p, w, mut v)
             return
         }
-        v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h + commands.MENU_H }, pad: ui.Insets { left: 0.0, top: commands.MENU_H, right: 0.0, bottom: 0.0 } }) { mut v =>
-            if has_side {
-                v.scope("panels", from_panels, { mut v =>
-                    v.col("side", ui.Box.fixed(side_w, body_h)) { mut v =>
-                        if !left.is_empty() { a.panels.draw_slot(a.scroller, p, "left", left, side_w, left_h, mut v) }
-                        if !left.is_empty() && !low.is_empty() { panels.draw_grip(p, .Low, side_w, STATUS_H, mut v) }
-                        if !low.is_empty() { a.panels.draw_slot(a.scroller, p, "low", low, side_w, low_h, mut v) }
-                    }
-                    panels.draw_grip(p, .Side, body_h, STATUS_H, mut v)
-                })
+        v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: s.body_h + commands.MENU_H }, pad: ui.Insets { left: 0.0, top: commands.MENU_H, right: 0.0, bottom: 0.0 } }) { mut v =>
+            if s.side_w > 0.0 {
+                v.col("side", ui.Box.fixed(s.side_w, s.body_h)) { mut v =>
+                    if !s.left.is_empty() { draw_slot(a, p, "left", s.left, s.side_w, s.left_h, mut v) }
+                    if !s.left.is_empty() && !s.low.is_empty() { draw_grip(p, .Low, s.side_w, mut v) }
+                    if !s.low.is_empty() { draw_slot(a, p, "low", s.low, s.side_w, s.low_h, mut v) }
+                }
+                draw_grip(p, .Side, s.body_h, mut v)
             }
-            v.col("main", ui.Box { w: .Fixed { pt: main_w }, h: .Fill }) { mut v =>
-                let defs = ((low_h - panels.HEAD_H) / panels.ROW_H).to_u64()
+            v.col("main", ui.Box { w: .Fixed { pt: s.main_w }, h: .Fill }) { mut v =>
+                let defs = ((s.low_h - panels.HEAD_H) / panels.ROW_H).to_u64()
                 v.scope("editor", |move m: editor.Msg| -> Msg { from_editor(move m, defs) }, { mut v =>
-                    a.editor.draw_tabs(p, main_w, mut v)
-                    a.editor.draw_code(a.scroller, a.near(), editor.Type.of(a.settings.font_size), p, main_w, code_h, mut v)
+                    a.editor.draw_tabs(p, s.main_w, mut v)
+                    a.editor.draw_code(a.scroller, a.near(), editor.Type.of(a.settings.font_size), p, s.main_w, s.code_h, mut v)
                 })
-                if has_bottom {
-                    v.scope("panels", from_panels, { mut v =>
-                        panels.draw_grip(p, .Panel, main_w, STATUS_H, mut v)
-                        a.panels.draw_slot(a.scroller, p, "bottom", bottom, main_w, panel_h, mut v)
-                    })
+                if s.panel_h > 0.0 {
+                    draw_grip(p, .Panel, s.main_w, mut v)
+                    draw_slot(a, p, "bottom", s.bottom, s.main_w, s.panel_h, mut v)
                 }
             }
-            if has_right {
-                v.scope("beside", from_panels, { mut v =>
-                    panels.draw_grip(p, .Right, body_h, STATUS_H, mut v)
-                    a.panels.draw_slot(a.scroller, p, "right", right, right_w, body_h, mut v)
-                })
+            if s.right_w > 0.0 {
+                draw_grip(p, .Right, s.body_h, mut v)
+                draw_slot(a, p, "right", s.right, s.right_w, s.body_h, mut v)
             }
         }
         v.col("foot", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => draw_status(a, p, w, mut v) }
         draw_menus(a, p, w, mut v)
         draw_over(a, p, w, mut v)
+    }
+}
+
+/// The strip between two parts.
+fn draw_grip(p: look.Palette, split: panels.Split, long: f32, mut v: ui.View<Msg>) {
+    let key: str = match split { .Side => "between-side", .Right => "between-right", .Low => "between-low", .Panel => "between-panel" }
+    v.scope(key, from_panels, { mut v => panels.draw_grip(p, split, long, STATUS_H, mut v) })
+}
+
+/// The panels in a slot, with the terminal drawn in when it's the one in front.
+fn draw_slot(a: App, p: look.Palette, key: str, ids: Vec<u64>, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let base = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
+    v.col(key, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
+        v.scope("panels", from_panels, { mut v => a.panels.draw_slot(a.scroller, p, ids, width, height, key == "bottom", mut v) })
+        if a.panels.list[a.panels.front_of(ids)].id == "terminal" {
+            let cell = terminal.Cell.of(a.settings.font_size, mut v)
+            v.scope("terminal", from_terminal, { mut v => a.terms.draw(a.scroller, cell, p, width, height - panels.HEAD_H, mut v) })
+        }
+    }
+}
+
+/// A message from a terminal.
+fn from_terminal(move m: terminal.Msg) -> Msg {
+    match move m {
+        .Key { key, mods } => .Key { key, mods, ext: Extent {} }
+        .Text { text } => .Text { text, ext: Extent {} }
+        .Scroll(s) => .Scroll(move s)
+        other => .Terminal(move other)
     }
 }
 

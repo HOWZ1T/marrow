@@ -1,0 +1,199 @@
+/// The programs behind the terminals. Like plugins, nothing here waits: the window loop calls `Crew.serve` between
+/// frames.
+namespace marrow
+
+/// One terminal's program. It must be ended, never dropped.
+linear struct Shell { id: u64, pty: pty.Pty }
+
+/// How much one terminal may write between two frames, so that a flood of output leaves the window usable.
+const GULP: u64 = 262_144
+
+/// What to run in a new terminal: the user's choice, or the system's usual shells from best to last.
+fn shells_of(chosen: str, usual: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let mine: Vec<str> = []
+    for w in chosen.split(" ") { if !w.is_empty() { mine.push(w.clone()) } }
+    if !mine.is_empty() { out.push(move mine) }
+    if std.os.target() is .Windows { for n in ["pwsh.exe", "powershell.exe", "cmd.exe"] { out.push([n.clone()]) } } else {
+        if !usual.is_empty() { out.push([usual.clone()]) }
+        for n in ["/bin/bash", "/bin/sh"] { out.push([n.clone()]) }
+    }
+    out
+}
+
+/// Start the program for terminal `id`. Returns what went wrong, or nothing.
+fn Crew.open_shell(mut c: Crew, mut a: App, id: u64) -> str needs { pty.PtySys, std.os.Libc } {
+    let i = a.terms.find(id) ?? return ""
+    let size = pty.WinSize.new(a.terms.room.rows.to_u16(), a.terms.room.cols.to_u16())
+    for line in shells_of(a.settings.shell, a.shell) {
+        let options = pty.SpawnOptions { cwd: a.terms.list[i].folder.clone(), env: .Overlay { set: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Marrow")], unset: [] }, size }
+        let got = try pty.Pty.spawn(line[0], line[1..line.len()], options)
+        match move got {
+            .Ok(p) => {
+                // A program that doesn't read would otherwise hold up the window.
+                if p.wait_handle().as_raw_fd() is .Some(fd) { let _ = try std.os.fcntl_nonblocking(fd, true) }
+                c.shells.push_linear(Shell { id, pty: move p })
+                a.terms.list[i].name = words.leaf(words.slashes(line[0]))
+                a.terms.list[i].told = a.terms.room
+                return ""
+            }
+            .Err(_) => {}
+        }
+    }
+    a.terms.remove(i)
+    "Can't start a shell. Set \"shell\" in settings.json to the one you use."
+}
+
+/// Take a program out and end it.
+fn Crew.end_shell(mut c: Crew, k: u64) needs { pty.PtySys, std.os.Libc } {
+    let got = try c.shells.remove(k)
+    match move got {
+        .Ok(s) => {
+            let Shell { id: _, pty: p } = move s
+            let _ = pty.Pty.kill_and_close(move p)
+        }
+        .Err(_) => {}
+    }
+}
+
+/// Pass bytes both ways between the terminals and their programs. Returns whether anything on screen changed.
+fn Crew.serve(mut c: Crew, mut a: App) -> bool needs { pty.PtySys, std.os.Libc } {
+    let changed = false
+    let k: u64 = 0
+    while k < c.shells.len() {
+        let i = a.terms.find(c.shells[k].id) ?? {
+            c.end_shell(k)
+            continue
+        }
+        if a.terms.list[i].told != a.terms.room {
+            a.terms.list[i].told = a.terms.room
+            let _ = try c.shells[k].pty.resize(pty.WinSize.new(a.terms.room.rows.to_u16(), a.terms.room.cols.to_u16()))
+        }
+        let sent = send_shell(mut c.shells[k].pty, mut a.terms.list[i].out)
+        let got = std.bytes.Bytes.new()
+        let open = read_shell(mut c.shells[k].pty, mut got)
+        if got.len() > 0 {
+            a.terms.list[i].feed(got.view_of())
+            changed = true
+            if !a.terms.list[i].first.is_empty() {
+                // Its first words are the prompt, so it's ready to be typed to.
+                a.terms.list[i].out.push_bytes(std.bytes.of_str("${a.terms.list[i].first}\r").view_of())
+                a.terms.list[i].first = ""
+            }
+        }
+        if open && sent {
+            k += 1
+            continue
+        }
+        let code: Option<u32> = if c.shells[k].pty.try_wait() is .Some(s) { s.code() } else { .None }
+        c.end_shell(k)
+        changed = true
+        // `exit` closes a terminal, as people expect. One that failed stays, so its last words can be read.
+        if code is .Some(0) {
+            a.terms.remove(i)
+            a.lost = true
+        } else { a.terms.list[i].end(code) }
+    }
+    changed
+}
+
+/// Read what's there. False once there won't be any more.
+fn read_shell(mut p: pty.Pty, mut into: std.bytes.Bytes) -> bool needs { pty.PtySys, std.os.Libc } {
+    while into.len() < GULP {
+        let n = try { p.read_within(mut into, std.time.millis(0))? } catch {
+            std.sys.IoError { kind, .. } => return kind is .TimedOut | .WouldBlock
+        }
+        if n == 0 { return !p.is_eof() }
+    }
+    true
+}
+
+/// Send what's waiting. False when the program no longer listens.
+fn send_shell(mut p: pty.Pty, mut out: std.bytes.Bytes) -> bool needs { pty.PtySys, std.os.Libc } {
+    while out.len() > 0 {
+        let n = try { p.write_some(out.view_of())? } catch {
+            std.sys.IoError { kind, .. } => return kind is .WouldBlock | .TimedOut
+        }
+        if n == 0 { return true }
+        let rest = out.view_of()[n..].to_vec()
+        out.clear()
+        out.push_bytes(rest)
+    }
+    true
+}
+
+// ---- commands ----
+
+/// Whether typing goes to a terminal.
+pub fn App.in_terminal(a: App) -> bool { a.terms.on && !a.terms.list.is_empty() && a.home is .None && a.panels.sees(a.settings.layout, "terminal") }
+
+/// Open a terminal in a folder, and have it run something first.
+fn App.new_terminal(mut a: App, folder: str, first: str, mut asks: Vec<Ask>) {
+    let dir = if !folder.is_empty() { folder.clone() } else if !a.project.root.is_empty() { a.project.root.clone() } else { a.user.clone() }
+    let id = a.terms.add("shell", dir, first)
+    a.panels.reveal(mut a.settings.layout, "terminal")
+    a.panels.typing = ""
+    asks.push(.Shell(id))
+}
+
+/// The terminal's commands. Returns false for one that isn't.
+fn App.terminal_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool needs { std.sys.Fs } {
+    match run {
+        "terminal.show" => {
+            if a.in_terminal() {
+                a.terms.on = false
+                a.panels.panel_open = false
+            } else if a.terms.list.is_empty() { a.new_terminal("", "", mut asks) } else {
+                a.panels.reveal(mut a.settings.layout, "terminal")
+                a.panels.typing = ""
+                a.terms.on = true
+            }
+        }
+        "terminal.new" => a.new_terminal("", "", mut asks)
+        "terminal.open" => a.new_terminal(arg, "", mut asks)
+        "terminal.run" => a.new_terminal("", arg, mut asks)
+        "terminal.next" => {
+            a.terms.step()
+            a.panels.reveal(mut a.settings.layout, "terminal")
+        }
+        "terminal.close" => if a.terms.front() is .Some(i) { a.terms.remove(i) }
+        "terminal.go" => {
+            // A name a compiler printed is from the folder the terminal is in.
+            let (file, line, col) = project.read_place(arg)
+            let here = if a.terms.front() is .Some(i) { std.path.join(a.terms.list[i].folder, file) } else { file.clone() }
+            go_to(mut a, if std.sys.Fs.exists(here) ?? false { here } else { file }, line, col)
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Do what a terminal asks of the rest of the window.
+fn App.grant(mut a: App, w: terminal.Wish, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    match w {
+        .Copy(text) => {
+            asks.push(.WriteClip(text.clone()))
+            a.note = "Copied"
+        }
+        .Paste => asks.push(.ReadClip)
+        .Close(i) => a.terms.remove(i)
+        .Go { run, arg } => a.act(run, arg, .None, mut asks, Extent {})
+    }
+}
+
+fn App.on_terminal(mut a: App, move m: terminal.Msg, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if m is .Close(i) { a.terms.remove(i) }
+    if m is .Press { .. } | .Tab(_) { a.panels.typing = "" }
+    if a.terms.update(move m) is .Some(w) { a.grant(w, mut asks) }
+}
+
+/// Paste into the terminal. Several lines at once would each run, so those take a second press.
+fn App.paste_terminal(mut a: App, text: str) {
+    let sure = a.armed == "paste"
+    a.armed = ""
+    a.note = ""
+    if !a.terms.paste(text, sure) {
+        a.armed = "paste"
+        a.note = "That's several lines, and each one would run as it's pasted. Paste again to go ahead."
+    }
+}

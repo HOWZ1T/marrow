@@ -39,31 +39,30 @@ fn window_of(count: u64, top: f32, height: f32) -> (u64, u64) {
     (first, if last > count { count } else { last })
 }
 
-/// The panels in one slot: the front one, under a title or under tabs when there are several.
-pub fn Panels.draw_slot(s: Panels, by: look.Scroller, p: look.Palette, key: str, ids: Vec<u64>, width: f32, height: f32, mut v: ui.View<Msg>) {
-    let base = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
+/// The panels in one slot: the front one, under a title or under tabs when there are several. The shell fills in a
+/// panel of its `own`, in the room below the title.
+pub fn Panels.draw_slot(s: Panels, by: look.Scroller, p: look.Palette, ids: Vec<u64>, width: f32, height: f32, tabs: bool, mut v: ui.View<Msg>) {
     let k = s.front_of(ids)
-    v.col(key, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
-        v.row("head", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: HEAD_H }, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            if ids.len() > 1 || key == "bottom" {
-                for i in ids { slot_tab(p, s.list[i], i == k, mut v) }
-            } else {
-                let title = look.ink(mut v, p.muted, look.strong(12.0))
-                v.row("t", ui.Box { w: .Hug, gap: 7.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                    v.text("t", s.list[k].title, title)
-                    draw_badge(p, s.list[k], mut v)
-                }
+    v.row("head", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: HEAD_H }, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        if ids.len() > 1 || tabs {
+            for i in ids { slot_tab(p, s.list[i], i == k, mut v) }
+        } else {
+            let title = look.ink(mut v, p.muted, look.strong(12.0))
+            v.row("t", ui.Box { w: .Hug, gap: 7.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                v.text("t", s.list[k].title, title)
+                draw_badge(p, s.list[k], mut v)
             }
-            v.space()
-            for i in 0..s.list[k].buttons.len() { plugin_button(p, s.list[k].buttons[i], s.list[k].owner, i, mut v) }
         }
-        let list_h = height - HEAD_H
-        if s.list[k].field is .Some(f) {
-            draw_field(p, s.list[k], f, s.typing == s.list[k].id, width, mut v)
-            list_h -= FIELD_H
-        }
-        if s.list[k].page.is_empty() { draw_rows(s, by, p, k, width, list_h, mut v) } else { draw_page_panel(by, s.list[k], p, width, list_h, mut v) }
+        v.space()
+        for i in 0..s.list[k].buttons.len() { plugin_button(p, s.list[k].buttons[i], s.list[k].owner, i, mut v) }
     }
+    if s.list[k].own { return }
+    let list_h = height - HEAD_H
+    if s.list[k].field is .Some(f) {
+        draw_field(p, s.list[k], f, s.typing == s.list[k].id, width, mut v)
+        list_h -= FIELD_H
+    }
+    if s.list[k].page.is_empty() { draw_rows(s, by, p, k, width, list_h, mut v) } else { draw_page_panel(by, s.list[k], p, width, list_h, mut v) }
 }
 
 fn draw_badge(p: look.Palette, panel: Panel, mut v: ui.View<Msg>) {

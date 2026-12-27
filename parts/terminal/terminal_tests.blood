@@ -1,0 +1,105 @@
+namespace terminal
+
+priv fn one(text: str) -> Terms {
+    let t = Terms {}
+    let _ = t.fit(vt.GridSize { rows: 5, cols: 40 })
+    let _ = t.add("sh", "/p", "")
+    t.list[0].feed(std.bytes.of_str(text).view_of())
+    t
+}
+
+/// What the program was sent, with the start of an escape written as `^[`.
+priv fn sent(mut t: Terms) -> str {
+    let out = std.text.from_utf8_lossy(t.list[t.at].out.view_of()).replace("\x1b", "^[")
+    t.list[t.at].out.clear()
+    out
+}
+
+priv const CTRL: ui.Mods = ui.Mods { cmd: true }
+
+test "typing and keys go to the program, as it asked for them" {
+    let t = one("$ ")
+    t.type_in("ls é")
+    let _ = t.key(.Enter, ui.Mods {})
+    assert sent(mut t) == "ls é\r"
+    let _ = t.key(.Up, ui.Mods {})
+    let _ = t.key(.Char { ch: 'a' }, CTRL)
+    let _ = t.key(.Backspace, ui.Mods {})
+    assert sent(mut t) == "^[[A\x01\x7f"
+    // Full-screen programs can ask for other arrow keys.
+    t.list[0].feed(std.bytes.of_str("\x1b[?1h").view_of())
+    let _ = t.key(.Up, ui.Mods {})
+    assert sent(mut t) == "^[OA"
+    // One that asks where the cursor is gets an answer.
+    t.list[0].feed(std.bytes.of_str("\x1b[6n").view_of())
+    assert sent(mut t) == "^[[1;3R"
+}
+
+test "Ctrl+C stops a program, or copies when something is selected" {
+    let t = one("hello there\r\nmore")
+    assert t.key(.Char { ch: 'c' }, CTRL) is .None
+    assert sent(mut t) == "\x03"
+    let _ = t.update(.Press { row: 0, col: 6, button: .Left, clicks: 1, mods: ui.Mods {} })
+    let _ = t.update(.Drag { row: 0, col: 8, mods: ui.Mods {} })
+    let _ = t.update(.Release { row: 0, col: 8, button: .Left, mods: ui.Mods {} })
+    assert t.key(.Char { ch: 'c' }, CTRL) is .Some(.Copy(x)) && x == "the"
+    let _ = t.key(.Char { ch: 'c' }, CTRL)
+    assert sent(mut t) == "\x03"
+    let _ = t.update(.Press { row: 0, col: 1, button: .Left, clicks: 2, mods: ui.Mods {} })
+    assert t.key(.Char { ch: 'C' }, ui.Mods { cmd: true, shift: true }) is .Some(.Copy(x)) && x == "hello"
+}
+
+test "scrolling back shows what went by, and typing returns to the end" {
+    let text: str = ""
+    for i in 1..31u64 { text.push("line $i\r\n") }
+    let t = one(text)
+    assert t.list[0].shot.rows[0].runs[0].text.starts_with("line 27")
+    let _ = t.update(.Wheel { by: -10.0, row: 0, col: 0, mods: ui.Mods {} })
+    assert t.list[0].shot.rows[0].runs[0].text.starts_with("line 17")
+    t.shift(look.Shift { what: "terminal", top: .Some(0.0) })
+    assert t.list[0].shot.rows[0].runs[0].text.starts_with("line 1")
+    t.type_in("x")
+    assert t.list[0].shot.rows[0].runs[0].text.starts_with("line 27")
+}
+
+test "several lines only paste at once when the program can tell a paste from typing" {
+    let t = one("$ ")
+    assert t.paste("ls\n", false)
+    assert sent(mut t) == "ls"
+    assert !t.paste("cd /\nrm -rf x\n", false)
+    assert sent(mut t) == ""
+    assert t.paste("a\nb", true)
+    assert sent(mut t) == "a\rb"
+    t.list[0].feed(std.bytes.of_str("\x1b[?2004h").view_of())
+    assert t.paste("a\nb", false)
+    assert sent(mut t).starts_with("^[[200~a")
+}
+
+priv fn press(mut t: Terms, row: u64, col: u64) -> str {
+    match t.update(.Press { row, col, button: .Left, clicks: 1, mods: CTRL }) { .Some(.Go { run, arg }) => "$run $arg", _ => "" }
+}
+
+test "Ctrl and a press open addresses, and places as compilers print them" {
+    let t = one("see https://a.b/c?d=1.\r\nsrc/main.blood:4:10: oops\r\nplain words")
+    assert press(mut t, 0, 8) == "app.browse https://a.b/c?d=1"
+    assert press(mut t, 1, 3) == "terminal.go src/main.blood:4:10"
+    assert press(mut t, 2, 2) == ""
+}
+
+test "a program that ended keeps its last words until Enter" {
+    let t = one("bye")
+    t.list[0].end(.Some(3))
+    t.type_in("x")
+    assert sent(mut t) == ""
+    assert t.list[0].screen.row_text(0).starts_with("bye")
+    assert t.key(.Char { ch: 'c' }, CTRL) is .None
+    assert t.key(.Enter, ui.Mods {}) is .Some(.Close(0))
+    t.remove(0)
+    assert t.list.is_empty() && !t.on
+}
+
+test "shortcuts stay the window's, and the rest of the keyboard is the program's" {
+    assert takes(.Char { ch: 'p' }, CTRL) && takes(.Char { ch: 'f' }, ui.Mods { opt: true }) && takes(.Escape, ui.Mods {})
+    assert !takes(.Char { ch: 'P' }, ui.Mods { cmd: true, shift: true }) && !takes(.F { n: 5 }, ui.Mods {}) && !takes(.Tab, CTRL)
+    assert takes(.Char { ch: 'V' }, ui.Mods { cmd: true, shift: true })
+}

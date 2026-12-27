@@ -3,7 +3,7 @@
 namespace marrow
 
 /// What each module may use, besides Blood's own packages.
-const MAY_USE: [(str, str); 9] = [
+const MAY_USE: [(str, str); 10] = [
     ("words", "")
     ("settings", "words")
     ("look", "")
@@ -12,6 +12,7 @@ const MAY_USE: [(str, str); 9] = [
     ("project", "marrow_plugin outline textbuf words")
     ("editor", "look marrow_plugin outline page pageview textbuf words")
     ("panels", "look marrow_plugin page pageview settings words")
+    ("terminal", "look words")
     ("start", "commands look settings words")
 ]
 
