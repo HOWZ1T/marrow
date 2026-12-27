@@ -1,0 +1,83 @@
+/// What's in `settings.json`, as data. Reading and writing the file is the shell's work.
+namespace settings
+
+@derive(Copy, Eq, Show)
+pub enum Slot { Left, LeftBottom, Right, Bottom, Hidden }
+
+pub fn Slot.named(name: str) -> Option<Slot> {
+    match name {
+        "left" => .Some(.Left)
+        "left-bottom" => .Some(.LeftBottom)
+        "right" => .Some(.Right)
+        "bottom" => .Some(.Bottom)
+        "hidden" => .Some(.Hidden)
+        _ => .None
+    }
+}
+
+@derive(std.Json)
+pub struct Settings {
+    /// `system`, `light`, `dark`, or a theme that a plugin brings.
+    pub theme: str = "system"
+    pub font_size: f64 = 14.0
+    /// Which panels go where, in order. One that isn't listed goes where it asks to.
+    pub layout: Layout = Layout {}
+    /// Save files by themselves once typing pauses.
+    pub autosave: bool = true
+    /// The set of shortcuts in use, by name. Empty means the one in `keys`.
+    pub profile: str = ""
+    pub profiles: Map<str, Map<str, str>> = Map.new()
+    /// A key such as `ctrl+k`, and the command it runs. An empty command frees the key.
+    pub keys: Map<str, str> = Map.new()
+    /// Colors that replace the theme's, by name, as `#rrggbb`.
+    pub colors: Map<str, str> = Map.new()
+    /// Plugins to leave off, by name.
+    pub off: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Layout {
+    pub left: Vec<str> = ["files"]
+    @std.Json(rename: "left-bottom") pub left_bottom: Vec<str> = ["definitions"]
+    pub right: Vec<str> = []
+    pub bottom: Vec<str> = ["problems", "tests", "git"]
+    pub hidden: Vec<str> = []
+}
+
+fn Settings.new() -> Settings { Settings {} }
+
+/// The slot the settings give a panel, and its place in it.
+pub fn Layout.place(l: Layout, id: str) -> Option<(Slot, u64)> {
+    for i in 0..l.left.len() { if l.left[i] == id { return .Some((Slot.Left, i)) } }
+    for i in 0..l.left_bottom.len() { if l.left_bottom[i] == id { return .Some((Slot.LeftBottom, i)) } }
+    for i in 0..l.right.len() { if l.right[i] == id { return .Some((Slot.Right, i)) } }
+    for i in 0..l.bottom.len() { if l.bottom[i] == id { return .Some((Slot.Bottom, i)) } }
+    for i in 0..l.hidden.len() { if l.hidden[i] == id { return .Some((Slot.Hidden, i)) } }
+    .None
+}
+
+@derive(std.Json)
+pub struct ThemeDef {
+    pub name: str
+    /// Whether it starts from the light theme or the dark one.
+    pub light: bool = false
+    pub colors: Map<str, str> = Map.new()
+}
+
+pub fn Settings.chosen(s: Settings) -> Map<str, str> { if s.profiles.get_view(s.profile) is .Some(p) { p.to_owned() } else { s.keys.clone() } }
+
+/// Take a panel out of every slot and put it at the end of one.
+pub fn Layout.move_to(mut l: Layout, id: str, slot: Slot) {
+    l.left.retain { p => p != id }
+    l.left_bottom.retain { p => p != id }
+    l.right.retain { p => p != id }
+    l.bottom.retain { p => p != id }
+    l.hidden.retain { p => p != id }
+    match slot {
+        .Left => l.left.push(id.clone())
+        .LeftBottom => l.left_bottom.push(id.clone())
+        .Right => l.right.push(id.clone())
+        .Bottom => l.bottom.push(id.clone())
+        .Hidden => l.hidden.push(id.clone())
+    }
+}

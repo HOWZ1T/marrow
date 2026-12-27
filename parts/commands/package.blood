@@ -1,0 +1,12 @@
+/// `commands`: what can be run by name, the keys that run it, the palette and the menus.
+Package {
+    name: "commands"
+    version: "0.2.0"
+    caps: []
+    deps: [
+        Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "look", source: .Path { path: "../look" } }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "words", source: .Path { path: "../words" } }
+    ]
+}

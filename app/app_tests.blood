@@ -76,17 +76,17 @@ test "the file picker narrows as you type and opens the pick" {
 }
 
 priv fn runs(a: App, text: str) -> str {
-    if parse_key(text) is .Some((k, m)) { find_binding(a.binds, k, m) ?? "" } else { "unreadable" }
+    if commands.parse_key(text) is .Some((k, m)) { commands.find_binding(a.binds, k, m) ?? "" } else { "unreadable" }
 }
 
 test "every built-in key can be read and runs its own command" {
     provide { std.sys.MemFs } {
         let a = App.open("/p", "p")
         for b in built() { for k in b.keys.split(" ") { if !k.is_empty() { assert runs(a, k) == b.id } } }
-        assert find_binding(a.binds, .Char { ch: 'P' }, ui.Mods { cmd: true, shift: true }) == .Some("find.command")
-        assert find_binding(a.binds, .Char { ch: 'k' }, NONE) is .None
-        assert parse_key("ctrl+nonsense") is .None
-        assert parse_key("hyper+a") is .None
+        assert commands.find_binding(a.binds, .Char { ch: 'P' }, ui.Mods { cmd: true, shift: true }) == .Some("find.command")
+        assert commands.find_binding(a.binds, .Char { ch: 'k' }, NONE) is .None
+        assert commands.parse_key("ctrl+nonsense") is .None
+        assert commands.parse_key("hyper+a") is .None
     }
 }
 
@@ -101,7 +101,7 @@ test "settings move panels, change keys and colors, and survive mistakes" {
         assert a.panels[a.in_slot(.Right)[0]].id == "files"
         assert runs(a, "Ctrl+G") == "find.file"
         assert runs(a, "Ctrl+P") == ""
-        for c in a.commands { if c.id == "find.file" { assert key_for(c, a.settings.chosen()) == "ctrl+g" } }
+        for c in a.commands { if c.id == "find.file" { assert commands.key_for(c, a.settings.chosen()) == "ctrl+g" } }
         assert a.palette().accent == look.rgb(0xff0000)
         assert a.palette().bad == look.Palette.light().bad
 
@@ -146,7 +146,7 @@ test "problems open their file even when it's named from a folder above" {
         std.sys.Fs.make_dir_all("/w/app")?
         std.sys.write_text("/w/app/main.blood", "a\nb\nc")?
         let a = App.open("/w/app", "app")
-        a.set_problems([Problem { file: "app/main.blood", line: 2, col: 1, message: "no" }])
+        a.set_problems([project.Problem { file: "app/main.blood", line: 2, col: 1, message: "no" }])
         let _ = key(mut a, .F { n: 8 }, NONE)
         assert a.docs[0].path == "/w/app/main.blood"
         assert a.docs[0].buf.main().head == textbuf.Pos { line: 2, col: 1 }

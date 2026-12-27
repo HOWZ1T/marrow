@@ -1,7 +1,7 @@
 namespace marrow
 
 test "a compiler error becomes a code, a message and a place" {
-    let p = read_diagnostic("[check] rejected type_mismatch: expected `u64`, found `str` (smoke.a) at src/broken.blood:2:17 (expr 0)\n --> src/broken.blood:2:17\n  |\n2 | fn a()")
+    let p = project.read_diagnostic("[check] rejected type_mismatch: expected `u64`, found `str` (smoke.a) at src/broken.blood:2:17 (expr 0)\n --> src/broken.blood:2:17\n  |\n2 | fn a()")
     assert p.file == "src/broken.blood"
     assert p.line == 1 && p.col == 16
     assert p.code == "type_mismatch"
@@ -9,7 +9,7 @@ test "a compiler error becomes a code, a message and a place" {
 }
 
 test "Windows paths keep their drive and gain forward slashes" {
-    let p = read_diagnostic("[load] rejected x: y at C:\\a\\b.blood:3:4\n --> C:\\a\\b.blood:3:4")
+    let p = project.read_diagnostic("[load] rejected x: y at C:\\a\\b.blood:3:4\n --> C:\\a\\b.blood:3:4")
     assert p.file == "C:/a/b.blood"
     assert p.line == 2 && p.col == 3
 }
@@ -21,7 +21,7 @@ test "test reports give verdicts, reasons and places" {
         {"name":"smoke.traps","refusal":"","cached":false,"observation":{"stop":"Failed","detail":"blood trap: bounds_check in smoke:smoke.traps at broken.blood:9: index 2 out of bounds for len 0\nbacktrace:"}},
         {"name":"smoke.odd","refusal":"[check] rejected untyped_literal: no type (smoke.odd) at b.blood:4:23\n --> b.blood:4:23","cached":false,"observation":null}
     ],"refusals":[],"passed":1}"#
-    let (rows, problems) = read_tests(json)
+    let (rows, problems) = project.read_tests(json)
     assert problems.is_empty()
     assert rows.len() == 4
     assert rows[0].verdict is .Pass && rows[0].cached
@@ -35,8 +35,8 @@ test "test reports give verdicts, reasons and places" {
 }
 
 test "a report that isn't JSON still explains itself" {
-    assert read_check("error: no project here\nmore")[0].message == "error: no project here"
-    assert read_check("{\"ok\":true,\"diagnostics\":[]}").is_empty()
+    assert project.read_check("error: no project here\nmore")[0].message == "error: no project here"
+    assert project.read_check("{\"ok\":true,\"diagnostics\":[]}").is_empty()
 }
 
 test "the tree lists folders first and remembers what's open" {

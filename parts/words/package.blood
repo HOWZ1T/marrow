@@ -1,0 +1,8 @@
+/// `words`: short work on text.
+Package {
+    name: "words"
+    version: "0.2.0"
+    caps: []
+    deps: [
+    ]
+}

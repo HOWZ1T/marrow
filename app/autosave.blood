@@ -9,7 +9,7 @@ const PAUSE: i64 = 1_000_000_000
 /// do harm.
 fn App.saves_alone(a: App, i: u64) -> bool {
     let d: view Doc = a.docs[i]
-    a.settings.autosave && !d.read_only && d.buf.is_dirty() && d.stuck != d.buf.rev && d.path != slashes(settings_path(a.config))
+    a.settings.autosave && !d.read_only && d.buf.is_dirty() && d.stuck != d.buf.rev && d.path != words.slashes(settings_path(a.config))
 }
 
 /// Save what's due, given the time in nanoseconds. Returns whether anything was saved.
@@ -40,12 +40,12 @@ fn App.save_quietly(mut a: App, i: u64) -> bool needs { std.sys.Fs } {
     let text = a.docs[i].buf.to_text()
     if (try std.sys.Fs.read_text(path)).ok() is .Some(disk) && disk != a.docs[i].disk && disk != text {
         a.docs[i].stuck = a.docs[i].buf.rev
-        a.note = "${leaf(path)} changed on disk, so it wasn't saved. Save it yourself to overwrite it."
+        a.note = "${words.leaf(path)} changed on disk, so it wasn't saved. Save it yourself to overwrite it."
         return false
     }
     if (try std.sys.write_text(path, text)).is_err() {
         a.docs[i].stuck = a.docs[i].buf.rev
-        a.note = "Can't save ${leaf(path)}"
+        a.note = "Can't save ${words.leaf(path)}"
         return false
     }
     a.docs[i].buf.mark_saved()

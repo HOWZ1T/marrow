@@ -32,7 +32,7 @@ pub fn Options.read(args: [str]) -> Options {
                 i += 1
                 if i < args.len() { o.files.push(args[i].clone()) }
             }
-            _ => if args[i].starts_with("--") { o.help = true } else { o.folder = slashes(args[i]) }
+            _ => if args[i].starts_with("--") { o.help = true } else { o.folder = words.slashes(args[i]) }
         }
         i += 1
     }
@@ -41,21 +41,21 @@ pub fn Options.read(args: [str]) -> Options {
 
 /// Where this person's settings and plugins are.
 fn config_dir() -> str needs { std.sys.Env, std.sys.Fs } {
-    if std.sys.Env.var("MARROW_CONFIG") is .Some(d) && !d.is_empty() { return slashes(d) }
+    if std.sys.Env.var("MARROW_CONFIG") is .Some(d) && !d.is_empty() { return words.slashes(d) }
     let dir = config_named("marrow")
     adopt(config_named("bide"), dir)
     dir
 }
 
 fn config_named(name: str) -> str needs { std.sys.Env } {
-    if std.os.target() is .Windows { return std.path.join(slashes(std.sys.Env.var("APPDATA") ?? "."), name) }
+    if std.os.target() is .Windows { return std.path.join(words.slashes(std.sys.Env.var("APPDATA") ?? "."), name) }
     if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(d) && !d.is_empty() { return std.path.join(d, name) }
     std.path.join(std.sys.Env.var("HOME") ?? ".", ".config/$name")
 }
 
 /// The user's own folder.
 fn user_dir() -> str needs { std.sys.Env } {
-    slashes(std.sys.Env.var(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }) ?? "")
+    words.slashes(std.sys.Env.var(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }) ?? "")
 }
 
 fn seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
@@ -79,7 +79,7 @@ fn begin(mut a: App, mut c: Crew, stage: Stage) needs { std.sys.Process } {
     } else {
         a.stage = .Idle
         a.checked = true
-        a.problems = [Problem { message: "Can't run blood. Install it, or add it to your PATH, then press F5." }]
+        a.problems = [project.Problem { message: "Can't run blood. Install it, or add it to your PATH, then press F5." }]
     }
 }
 
@@ -92,7 +92,7 @@ fn advance(mut a: App, mut c: Crew, report: str) needs { std.sys.Process, std.sy
         return
     }
     if a.stage is .Checking {
-        a.set_problems(read_check(report))
+        a.set_problems(project.read_check(report))
         if a.problems.is_empty() && !a.is_copy() {
             begin(mut a, mut c, .Testing)
             return
@@ -100,7 +100,7 @@ fn advance(mut a: App, mut c: Crew, report: str) needs { std.sys.Process, std.sy
         // The code no longer builds, so the last run's verdicts say nothing about it.
         a.tests = []
     } else {
-        let (rows, problems) = read_tests(report)
+        let (rows, problems) = project.read_tests(report)
         a.tests = move rows
         // A failed assert is a problem in the code too, so it shows beside its line.
         for t in a.tests { if t.why is .Some(q) { problems.push(q.clone()) } }
@@ -114,7 +114,7 @@ fn advance(mut a: App, mut c: Crew, report: str) needs { std.sys.Process, std.sy
 /// Close this project and open another in the same window.
 fn switch_to(mut a: App, mut c: Crew, path: str, file: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     c.stop_all(a)
-    let next = App.with(path, leaf(path), a.config)
+    let next = App.with(path, words.leaf(path), a.config)
     // What belongs to the window stays: its colors, its sizes and the clipboard.
     next.light = a.light
     next.side_w = a.side_w
@@ -296,9 +296,9 @@ fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>, crew: Mutex<Crew>, host
 
 /// A path as typed on the command line, in full.
 fn full_path(folder: str) -> str needs { std.sys.FsSys } {
-    let p = slashes(folder)
+    let p = words.slashes(folder)
     if p.starts_with("/") || (p.len() > 1 && p.byte(1) == ':') { return std.path.normalize(p) }
-    std.path.normalize(std.path.join(slashes(std.sys.cwd() ?? "."), p))
+    std.path.normalize(std.path.join(words.slashes(std.sys.cwd() ?? "."), p))
 }
 
 fn open_app(o: Options, config: str) -> App needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Env, std.sys.Clock } {
@@ -307,10 +307,10 @@ fn open_app(o: Options, config: str) -> App needs { std.sys.Fs, std.sys.FsSys, s
     let first: Vec<str> = []
     if !asked.is_empty() && (try std.sys.Fs.list(asked)).is_err() {
         // A file opens in its own folder. Something that isn't there leaves the start screen to say so.
-        full = if std.sys.Fs.exists(asked) ?? false { folder_of(asked) } else { "" }
+        full = if std.sys.Fs.exists(asked) ?? false { words.folder_of(asked) } else { "" }
         if !full.is_empty() { first.push(asked.clone()) }
     }
-    let a = App.with(full, leaf(full), config)
+    let a = App.with(full, words.leaf(full), config)
     a.user = user_dir()
     a.now = seconds()
     plan_plugins(mut a)

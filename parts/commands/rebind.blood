@@ -1,0 +1,75 @@
+/// Changing the keys that run a command.
+///
+/// A set only holds what differs from the keys commands come with: a key and the command it runs, or an empty
+/// command for a key that shouldn't run anything.
+namespace commands
+
+/// Keys as people write them: `Ctrl+Shift+K`. Empty when a shortcut can't use them.
+pub fn chord_text(key: ui.KeyIn, mods: ui.Mods) -> str {
+    let name: str = match plain_key(key) {
+        .Char { ch } => if ch > 32 && ch < 127 { std.text.upper(std.text.from_utf8_lossy([ch.to_u8()])) } else { "" }
+        .F { n } => "F$n"
+        .Enter => "Enter", .Escape => "Escape", .Tab => "Tab", .Space => "Space", .Backspace => "Backspace", .Delete => "Delete", .Insert => "Insert"
+        .Home => "Home", .End => "End", .PageUp => "PageUp", .PageDown => "PageDown", .Left => "Left", .Right => "Right", .Up => "Up", .Down => "Down"
+        _ => ""
+    }
+    // Without one of these, a key is for typing or moving.
+    if name.is_empty() || name == "+" || !(mods.cmd || mods.opt || mods.ctrl || (key is .F { .. })) { return "" }
+    "${if mods.cmd { "Ctrl+" } else { "" }}${if mods.ctrl { "Win+" } else { "" }}${if mods.opt { "Alt+" } else { "" }}${if mods.shift { "Shift+" } else { "" }}$name"
+}
+
+fn same_keys(a: str, b: str) -> bool { if parse_key(a) is .Some(x) && parse_key(b) is .Some(y) { x.0 == y.0 && x.1 == y.1 } else { false } }
+
+/// What a set says about some keys: the command they run, or nothing when it doesn't mention them.
+fn said_of(keys: Map<str, str>, chord: str) -> Option<str> {
+    for k in keys.keys_view() { if same_keys(k, chord) && keys.get_view(k) is .Some(run) { return .Some(run.to_owned()) } }
+    .None
+}
+
+fn drop_keys(mut keys: Map<str, str>, chord: str) {
+    let gone: Vec<str> = []
+    for k in keys.keys_view() { if same_keys(k, chord) { gone.push(k.clone()) } }
+    for g in gone { let _ = keys.remove(g) }
+}
+
+fn drop_command(mut keys: Map<str, str>, id: str) {
+    let gone: Vec<str> = []
+    for k in keys.keys_view() { if keys.get_view(k) is .Some(run) && run == id { gone.push(k.clone()) } }
+    for g in gone { let _ = keys.remove(g) }
+}
+
+/// Every key that runs a command, the user's own first.
+pub fn keys_for(c: Command, keys: Map<str, str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in keys.keys_view() { if keys.get_view(k) is .Some(run) && run == c.id { out.push(k.clone()) } }
+    for one in c.keys.split(" ") { if !one.is_empty() && said_of(keys, one) is .None { out.push(one.clone()) } }
+    out
+}
+
+/// Give a command these keys in place of the ones it has.
+pub fn rebind(mut keys: Map<str, str>, c: Command, chord: str) {
+    drop_command(mut keys, c.id)
+    for one in c.keys.split(" ") { if !one.is_empty() && said_of(keys, one) is .None { let _ = keys.insert(one.clone(), "") } }
+    drop_keys(mut keys, chord)
+    if !chord.is_empty() { let _ = keys.insert(chord.clone(), c.id.clone()) }
+}
+
+/// Go back to the keys a command came with, except any that another command has now.
+pub fn restore(mut keys: Map<str, str>, c: Command) {
+    drop_command(mut keys, c.id)
+    for one in c.keys.split(" ") { if !one.is_empty() && said_of(keys, one) == .Some("") { drop_keys(mut keys, one) } }
+}
+
+/// Whether a command's keys differ from the ones it came with.
+pub fn is_changed(c: Command, keys: Map<str, str>) -> bool {
+    let now = keys_for(c, keys)
+    let n: u64 = 0
+    for one in c.keys.split(" ") {
+        if one.is_empty() { continue }
+        n += 1
+        if !(now.any { k => same_keys(k, one) }) { return true }
+    }
+    n != now.len()
+}
+
+fn title_for(c: Command) -> str { if !c.label.is_empty() { c.label.clone() } else if c.id == "find.command" { "Run any command" } else { c.id.clone() } }

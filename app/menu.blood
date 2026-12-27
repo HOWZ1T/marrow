@@ -90,7 +90,7 @@ pub fn App.menus(a: App) -> Vec<Menu> {
 }
 
 fn App.keys_of(a: App, run: str) -> str {
-    for c in a.commands { if c.id == run { return key_for(c, a.settings.chosen()) } }
+    for c in a.commands { if c.id == run { return commands.key_for(c, a.settings.chosen()) } }
     ""
 }
 

@@ -1,0 +1,34 @@
+/// Short work on text: paths, numbers and typed lines.
+namespace words
+
+fn number(s: str) -> Option<u64> { try { .Some(std.num.parse_u64(s)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None } }
+
+fn less_one(n: u64) -> u64 { if n > 0 { n - 1 } else { 0 } }
+
+pub fn slashes(path: str) -> str { path.replace("\\", "/") }
+
+pub fn leaf(path: str) -> str {
+    let cut = path.rfind("/") ?? return path.clone()
+    path[(cut + 1)..path.len()].clone()
+}
+
+fn ext_of(name: str) -> str {
+    let dot = name.rfind(".") ?? return ""
+    name[(dot + 1)..name.len()].clone()
+}
+
+fn drop_last(s: str) -> str {
+    if s.is_empty() { return "" }
+    s[0..s.floor_char_boundary(s.len() - 1)].clone()
+}
+
+fn folder_of(path: str) -> str {
+    let cut = path.rfind("/") ?? return ""
+    if cut == 0 { "/" } else { path[0..cut].clone() }
+}
+
+fn upper_first(s: str) -> str {
+    if s.is_empty() || s.byte(0) < 'a' || s.byte(0) > 'z' { return s.clone() }
+    let first = std.text.from_utf8_lossy([s.byte(0) - 32])
+    "$first${s[1..s.len()]}"
+}

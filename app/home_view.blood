@@ -110,8 +110,8 @@ fn project_row(a: App, h: Home, p: look.Palette, i: u64, mut v: ui.View<Msg>) {
         v.on_click(press("project.open", r.path))
         look.draw_icon(mut v, "i", "folder", if gone { p.faint } else { p.accent })
         v.col("w", ui.Box { w: .Fill, gap: 2.0, style: clip }) { mut v =>
-            v.text("n", leaf(r.path), name)
-            v.text("p", a.short_path(folder_of(r.path)), soft)
+            v.text("n", words.leaf(r.path), name)
+            v.text("p", a.short_path(words.folder_of(r.path)), soft)
         }
         if gone { v.text("g", "Not found", bad) } else { v.text("t", ago(r.opened, h.now), soft) }
         draw_button(p, marrow_plugin.Button { label: "Remove", run: "project.forget", arg: r.path.clone() }, .None, 0, mut v)
@@ -212,7 +212,7 @@ fn page_settings(a: App, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.
                 v.space()
                 let box = look.choices_box(p, mut v)
                 v.row("c", box) { mut v =>
-                    for s in SLOTS { look.choice(p, s.0, s.1, Slot.named(s.0) == .Some(q.2), press("settings.set", "panel.${q.0}=${s.0}"), mut v) }
+                    for s in SLOTS { look.choice(p, s.0, s.1, settings.Slot.named(s.0) == .Some(q.2), press("settings.set", "panel.${q.0}=${s.0}"), mut v) }
                 }
             }
         }

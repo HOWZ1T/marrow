@@ -1,0 +1,9 @@
+/// `settings`: what the user can change, as data.
+Package {
+    name: "settings"
+    version: "0.2.0"
+    caps: []
+    deps: [
+        Dep { name: "words", source: .Path { path: "../words" } }
+    ]
+}

@@ -124,8 +124,8 @@ pub struct App {
     name: str
     /// The folder with the settings and plugins. Empty in tests.
     config: str = ""
-    settings: Settings = Settings.new()
-    tree: Vec<Entry>
+    settings: settings.Settings = settings.Settings.new()
+    tree: Vec<project.Entry>
     docs: Vec<Doc> = []
     active: u64 = 0
     /// The file plugins last heard was in front.
@@ -136,7 +136,7 @@ pub struct App {
     light: bool = false
     /// `system`, `light`, `dark` or a theme's name.
     theme: str = "system"
-    themes: Vec<ThemeDef> = []
+    themes: Vec<settings.ThemeDef> = []
 
     side_open: bool = true
     panel_open: bool = true
@@ -151,10 +151,10 @@ pub struct App {
     /// The panel whose field takes the typing, if one does.
     typing: str = ""
 
-    commands: Vec<Command> = []
-    binds: Vec<Binding> = []
+    commands: Vec<commands.Command> = []
+    binds: Vec<commands.Binding> = []
     plugins: Vec<Plugin> = []
-    plugin_commands: Vec<Command> = []
+    plugin_commands: Vec<commands.Command> = []
     status: Vec<StatusItem> = []
     marks: Vec<Tag> = []
     paths: Vec<Tag> = []
@@ -162,8 +162,8 @@ pub struct App {
     /// Lines waiting to go to plugins, with who gets them.
     outbox: Vec<(u64, str)> = []
 
-    problems: Vec<Problem> = []
-    tests: Vec<TestRow> = []
+    problems: Vec<project.Problem> = []
+    tests: Vec<project.TestRow> = []
     checked: bool = false
     /// The first check has been asked for.
     started: bool = false
@@ -316,14 +316,14 @@ fn built() -> Vec<Built> {
 
 /// Gather every command and key: the IDE's, one to show each panel, then the plugins'.
 pub fn App.wire(mut a: App) {
-    let out: Vec<Command> = []
-    for b in built() { out.push(Command { id: b.id.clone(), label: b.label.clone(), keys: b.keys.clone() }) }
+    let out: Vec<commands.Command> = []
+    for b in built() { out.push(commands.Command { id: b.id.clone(), label: b.label.clone(), keys: b.keys.clone() }) }
     for p in a.panels {
         let keys: str = match p.id { "problems" => "Ctrl+Shift+M", "tests" => "Ctrl+Shift+Y", _ => "" }
-        out.push(Command { id: "show.${p.id}", label: "Show ${p.title}", keys: move keys })
+        out.push(commands.Command { id: "show.${p.id}", label: "Show ${p.title}", keys: move keys })
     }
     for c in a.plugin_commands { out.push(c.clone()) }
-    a.binds = bind_all(a.settings.chosen(), out)
+    a.binds = commands.bind_all(a.settings.chosen(), out)
     a.commands = move out
 }
 
@@ -367,11 +367,11 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
         "app.about" => a.note = "Marrow $VERSION, an IDE for Blood written in Blood"
         "window.open" => asks.push(.Window(arg.clone()))
         "go.line" => if a.has_doc() {
-            let line = less_one(number(arg) ?? 1)
+            let line = words.less_one(words.number(arg) ?? 1)
             center(mut a.docs[a.active], textbuf.Pos { line, col: 0 })
         }
         "go.place" => {
-            let (file, line, col) = read_place(arg)
+            let (file, line, col) = project.read_place(arg)
             go_to(mut a, file, line, col)
         }
         "go.test" => go_to_test(mut a, arg)
@@ -450,7 +450,7 @@ pub fn App.tell_front(mut a: App) -> bool {
 
 /// Whether the open project is an agent's copy. What's in one can't be trusted, so Marrow runs neither its
 /// tests nor Git there.
-pub fn App.is_copy(a: App) -> bool { !a.config.is_empty() && a.root.starts_with("${slashes(a.config)}/review/") }
+pub fn App.is_copy(a: App) -> bool { !a.config.is_empty() && a.root.starts_with("${words.slashes(a.config)}/review/") }
 
 /// Whether the front tab is a page.
 pub fn App.on_page(a: App) -> bool { a.has_doc() && !a.docs[a.active].page.is_empty() }
@@ -481,7 +481,7 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
             a.wire()
         }
         "command" => {
-            let c = Command { id: act.id.clone(), label: act.title.clone(), keys: act.keys.clone(), menu: act.menu.clone(), owner: .Some(i) }
+            let c = commands.Command { id: act.id.clone(), label: act.title.clone(), keys: act.keys.clone(), menu: act.menu.clone(), owner: .Some(i) }
             let at: Option<u64> = .None
             for k in 0..a.plugin_commands.len() { if a.plugin_commands[k].id == act.id { at = .Some(k) } }
             if at is .Some(k) { a.plugin_commands[k] = move c } else { a.plugin_commands.push(move c) }
@@ -503,20 +503,20 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
             a.paths.retain { t => t.owner != .Some(i) }
             for m in act.marks { a.paths.push(Tag { owner: .Some(i), mark: m.clone() }) }
         }
-        "open" => go_to(mut a, slashes(act.path), less_one(act.line), less_one(act.col))
+        "open" => go_to(mut a, words.slashes(act.path), words.less_one(act.line), words.less_one(act.col))
         "show" => show_text(mut a, i, act, true)
         "refresh" => show_text(mut a, i, act, false)
-        "view" => for k in 0..a.docs.len() { if !a.docs[k].read_only && a.docs[k].path == slashes(act.path) { a.docs[k].show_page(act.blocks, i) } }
+        "view" => for k in 0..a.docs.len() { if !a.docs[k].read_only && a.docs[k].path == words.slashes(act.path) { a.docs[k].show_page(act.blocks, i) } }
         "tools" => {
-            let path = if act.id.is_empty() { slashes(act.path) } else { "show:$i:${act.id}" }
+            let path = if act.id.is_empty() { words.slashes(act.path) } else { "show:$i:${act.id}" }
             a.tools.retain { t => !(t.owner == i && t.path == path) }
             if !act.buttons.is_empty() { a.tools.push(Tools { owner: i, path: move path, buttons: act.buttons.clone() }) }
         }
         "edit" => {
             for k in 0..a.docs.len() {
-                if a.docs[k].read_only || a.docs[k].path != slashes(act.path) { continue }
-                let from = textbuf.Pos { line: less_one(act.line), col: less_one(act.col) }
-                let to = textbuf.Pos { line: less_one(act.end_line), col: less_one(act.end_col) }
+                if a.docs[k].read_only || a.docs[k].path != words.slashes(act.path) { continue }
+                let from = textbuf.Pos { line: words.less_one(act.line), col: words.less_one(act.col) }
+                let to = textbuf.Pos { line: words.less_one(act.end_line), col: words.less_one(act.end_col) }
                 a.docs[k].buf.replace_range(from, to, act.text)
                 a.docs[k].refresh()
                 a.armed = ""
@@ -542,7 +542,7 @@ fn App.put_panel(mut a: App, i: u64, act: marrow_plugin.Act) {
     for k in 0..a.panels.len() { if a.panels[k].id == act.id { at = .Some(k) } }
     if at is .Some(k) && a.panels[k].owner != .Some(i) { return }
     let k = at ?? a.panels.len()
-    if at is .None { a.panels.push(Panel { id: act.id.clone(), title: "", owner: .Some(i), slot: Slot.named(act.slot) ?? .Bottom }) }
+    if at is .None { a.panels.push(Panel { id: act.id.clone(), title: "", owner: .Some(i), slot: settings.Slot.named(act.slot) ?? .Bottom }) }
     let renamed = a.panels[k].title != act.title
     a.panels[k].title = act.title.clone()
     a.panels[k].rows = act.rows.clone()
@@ -632,14 +632,14 @@ pub fn App.rebuild(mut a: App) {
             match a.panels[k].id {
                 "files" => {
                     a.panels[k].title = a.name.clone()
-                    a.panels[k].rows = tree_rows(a.tree, a.paths, a.problems)
+                    a.panels[k].rows = project.tree_rows(a.tree, a.paths.map { t => t.mark.clone() }, a.problems)
                     a.panels[k].at = if a.has_doc() { a.docs[a.active].path.clone() } else { "" }
                 }
                 "definitions" => {
                     a.panels[k].at = ""
                     if a.has_doc() {
-                        a.panels[k].rows = defs_rows(a.docs[a.active].defs, a.tests)
-                        if outline.def_at(a.docs[a.active].defs, a.docs[a.active].buf.main().head.line) is .Some(d) { a.panels[k].at = def_id(a.docs[a.active].defs[d]) }
+                        a.panels[k].rows = project.defs_rows(a.docs[a.active].defs, a.tests)
+                        if outline.def_at(a.docs[a.active].defs, a.docs[a.active].buf.main().head.line) is .Some(d) { a.panels[k].at = project.def_id(a.docs[a.active].defs[d]) }
                         a.panels[k].empty = "Nothing defined in this file"
                     } else {
                         a.panels[k].rows = []
@@ -647,13 +647,13 @@ pub fn App.rebuild(mut a: App) {
                     }
                 }
                 "problems" => {
-                    a.panels[k].rows = problem_rows(a.problems)
+                    a.panels[k].rows = project.problem_rows(a.problems)
                     a.panels[k].badge = count_of(a.problems.len())
                     a.panels[k].tone = if a.problems.is_empty() { "" } else { "bad" }
                     a.panels[k].empty = if a.plain { "There's no Blood package here, so there's nothing to check" } else if a.checked { "No problems" } else { "Save a file or press F5 to check the project" }
                 }
                 "tests" => {
-                    a.panels[k].rows = test_rows(a.tests)
+                    a.panels[k].rows = project.test_rows(a.tests)
                     a.panels[k].badge = if failed > 0 { "$failed failed" } else { count_of(a.tests.len()) }
                     a.panels[k].tone = if failed > 0 { "bad" } else { "" }
                     a.panels[k].empty = if !a.checked { "Save a file or press F5 to check the project" } else if a.problems.len() > 0 { "Tests run once the problems are fixed" } else if a.is_copy() { "Tests don't run in an agent's copy yet, since the agent may have written them" } else if a.plain { "There's no Blood package here, so there are no tests" } else { "This project has no tests" }
@@ -673,7 +673,7 @@ pub fn App.rebuild(mut a: App) {
 fn count_of(n: u64) -> str { if n > 0 { "$n" } else { "" } }
 
 /// The panels in a slot, in the order the settings give, then the order they arrived.
-pub fn App.in_slot(a: App, slot: Slot) -> Vec<u64> {
+pub fn App.in_slot(a: App, slot: settings.Slot) -> Vec<u64> {
     let ranked: Vec<(u64, u64)> = []
     for i in 0..a.panels.len() {
         match a.settings.layout.place(a.panels[i].id) {
@@ -771,22 +771,12 @@ fn open_settings(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
 
 // ---- documents ----
 
-fn ext_of(name: str) -> str {
-    let dot = name.rfind(".") ?? return ""
-    name[(dot + 1)..name.len()].clone()
-}
-
 pub fn Doc.open(path: str, text: str) -> Doc {
-    let name = leaf(path)
-    let d = Doc { path: path.clone(), lang: ext_of(name), name: move name, buf: textbuf.Buffer.from_text(text), disk: text.clone() }
+    let name = words.leaf(path)
+    let d = Doc { path: path.clone(), lang: words.ext_of(name), name: move name, buf: textbuf.Buffer.from_text(text), disk: text.clone() }
     d.tall = d.buf.lines.len()
     d.refresh()
     d
-}
-
-pub fn leaf(path: str) -> str {
-    let cut = path.rfind("/") ?? return path.clone()
-    path[(cut + 1)..path.len()].clone()
 }
 
 /// Bring the outline and the highlighter up to date with the text.
@@ -818,11 +808,11 @@ pub fn App.open_file(mut a: App, path: str) -> bool needs { std.sys.Fs } {
     }
     let text = try { std.sys.Fs.read_text(path)? } catch {
         std.Malformed { .. } => {
-            a.note = "${leaf(path)} isn't text"
+            a.note = "${words.leaf(path)} isn't text"
             return false
         }
         std.sys.IoError { .. } => {
-            a.note = "Can't read ${leaf(path)}"
+            a.note = "Can't read ${words.leaf(path)}"
             return false
         }
     }
@@ -840,12 +830,12 @@ pub fn App.save(mut a: App) -> bool needs { std.sys.Fs } {
     let path = a.docs[i].path.clone()
     if (try std.sys.Fs.read_text(path)).ok() is .Some(now) && now != a.docs[i].disk && now != text && a.armed != "over:$path" {
         a.armed = "over:$path"
-        a.note = "${leaf(path)} changed on disk since you opened it. Save again to overwrite it."
+        a.note = "${words.leaf(path)} changed on disk since you opened it. Save again to overwrite it."
         return false
     }
     try { std.sys.write_text(path, text)? } catch {
         std.sys.IoError { .. } => {
-            a.note = "Can't save ${leaf(path)}"
+            a.note = "Can't save ${words.leaf(path)}"
             return false
         }
     }
@@ -901,7 +891,7 @@ fn reveal(mut d: Doc, ext: Extent) {
     let first = d.top.to_u64()
     let rows = if ext.rows > 3 { ext.rows - 1 } else { 2 }
     if p.line < first + 1 {
-        d.top = less_one(p.line).to_f32()
+        d.top = words.less_one(p.line).to_f32()
     } else if p.line + 2 > first + rows {
         d.top = (p.line + 2 - rows).to_f32()
     }
@@ -938,8 +928,8 @@ fn motion(key: ui.KeyIn, mods: ui.Mods, rows: u64) -> Option<textbuf.Motion> {
 // ---- finder and search ----
 
 /// The commands the palette lists: the ones with a label.
-pub fn App.listed(a: App) -> Vec<Command> {
-    let out: Vec<Command> = []
+pub fn App.listed(a: App) -> Vec<commands.Command> {
+    let out: Vec<commands.Command> = []
     for c in a.commands { if !c.label.is_empty() { out.push(c.clone()) } }
     out
 }
@@ -1052,12 +1042,10 @@ fn App.resolve(a: App, file: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 /// Take in a list of problems, working out which open or listed file each is in.
-pub fn App.set_problems(mut a: App, move problems: Vec<Problem>) needs { std.sys.Fs } {
+pub fn App.set_problems(mut a: App, move problems: Vec<project.Problem>) needs { std.sys.Fs } {
     for i in 0..problems.len() { problems[i].path = a.resolve(problems[i].file) ?? "" }
     a.problems = move problems
 }
-
-pub fn Problem.is_in(p: Problem, path: str) -> bool { !p.path.is_empty() && p.path == path }
 
 fn next_problem(mut a: App) needs { std.sys.Fs } {
     if a.problems.is_empty() { return }
@@ -1269,7 +1257,7 @@ fn finder_key(mut a: App, key: ui.KeyIn, mut asks: Vec<Ask>, ext: Extent) needs 
         .Down => if n > 0 { f.at = (f.at + 1) % n }
         .Up => if n > 0 { f.at = (f.at + n - 1) % n }
         .Backspace => {
-            f.query = drop_last(f.query)
+            f.query = words.drop_last(f.query)
             f.rank()
         }
         .Space => {
@@ -1281,11 +1269,6 @@ fn finder_key(mut a: App, key: ui.KeyIn, mut asks: Vec<Ask>, ext: Extent) needs 
     a.finder = .Some(move f)
 }
 
-fn drop_last(s: str) -> str {
-    if s.is_empty() { return "" }
-    s[0..s.floor_char_boundary(s.len() - 1)].clone()
-}
-
 fn search_key(mut a: App, key: ui.KeyIn, mods: ui.Mods) -> bool {
     match key {
         .Escape => a.search = .None
@@ -1294,7 +1277,7 @@ fn search_key(mut a: App, key: ui.KeyIn, mods: ui.Mods) -> bool {
         .Up => step_hit(mut a, false)
         .Backspace | .Space => {
             let .Some(s) = std.mem.take(mut a.search) else { return true }
-            if key is .Space { s.query.push(" ") } else { s.query = drop_last(s.query) }
+            if key is .Space { s.query.push(" ") } else { s.query = words.drop_last(s.query) }
             a.search = .Some(move s)
             research(mut a, true)
         }
@@ -1306,7 +1289,7 @@ fn search_key(mut a: App, key: ui.KeyIn, mods: ui.Mods) -> bool {
 fn field_key(mut a: App, i: u64, key: ui.KeyIn, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
     match key {
         .Escape => a.typing = ""
-        .Backspace => a.panels[i].typed = drop_last(a.panels[i].typed)
+        .Backspace => a.panels[i].typed = words.drop_last(a.panels[i].typed)
         .Space => a.panels[i].typed.push(" ")
         .Enter => {
             let run: str = match a.panels[i].field { .Some(f) => f.run.clone(), .None => "" }
@@ -1332,7 +1315,7 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
         return
     }
     // A shortcut of the user's own comes before the letter of a menu.
-    if a.menu_letter(key, mods) is .Some(i) && find_binding(a.binds, key, mods) is .None {
+    if a.menu_letter(key, mods) is .Some(i) && commands.find_binding(a.binds, key, mods) is .None {
         a.menu = .Some(MenuAt { menu: i })
         return
     }
@@ -1340,7 +1323,7 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
         home_key(mut a, key, mods, mut asks)
         return
     }
-    if find_binding(a.binds, key, mods) is .Some(run) {
+    if commands.find_binding(a.binds, key, mods) is .Some(run) {
         a.note = ""
         if !run.is_empty() { a.act(run, "", .None, mut asks, ext) }
         return

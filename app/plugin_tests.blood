@@ -38,7 +38,7 @@ test "a plugin can't take one of the IDE's keys or panels" {
     provide { std.sys.MemFs } {
         let a = hosted()
         let _ = ask(mut a, marrow_plugin.Act { verb: "command", id: "x.s", title: "Mine", keys: "Ctrl+S" })
-        assert find_binding(a.binds, .Char { ch: 's' }, ui.Mods { cmd: true }) == .Some("file.save")
+        assert commands.find_binding(a.binds, .Char { ch: 's' }, ui.Mods { cmd: true }) == .Some("file.save")
         let _ = ask(mut a, marrow_plugin.Act { verb: "panel", id: "files", title: "Mine" })
         assert a.panels[0].owner is .None && a.panels[0].title == "p"
     }
@@ -138,14 +138,14 @@ test "plugin folders are found, and a broken one says what's wrong" {
 test "definitions are grouped by type, each group in file order" {
     let defs = outline.read(textbuf.split_lines("fn b() {}\nstruct S {}\ntest \"t\" {}\nconst C: u64 = 1\nfn a() {}\nenum E { X }"))
     let got: Vec<str> = []
-    for r in defs_rows(defs, []) { got.push(if r.heading { "${r.text} ${r.detail}" } else { r.text.clone() }) }
+    for r in project.defs_rows(defs, []) { got.push(if r.heading { "${r.text} ${r.detail}" } else { r.text.clone() }) }
     assert got == ["Structs 1", "S", "Enums 1", "E", "Constants 1", "C", "Functions 2", "b", "a", "Tests 1", "t"]
 }
 
 test "each kind of definition has its own symbol" {
     let defs = outline.read(textbuf.split_lines("fn b() {}\nstruct S {}\ntest \"t\" {}\nconst C: u64 = 1\nenum E { X }\ntype T = u64"))
     let seen: Vec<str> = []
-    for r in defs_rows(defs, []) {
+    for r in project.defs_rows(defs, []) {
         if r.icon.is_empty() { continue }
         assert !seen.contains(r.icon)
         seen.push(r.icon.clone())

@@ -498,7 +498,7 @@ fn paint_code(a: App, p: look.Palette, width: f32, height: f32, cw: f32, gutter:
     }
     for k in d.defs {
         if k.line < first || k.line >= last { continue }
-        if verdict_of(a.tests, k) is .Some(got) { look.round(mut v, gutter - 15.0, skew + (k.line - first).to_f32() * lh + 3.0, 3.0, lh - 6.0, if got is .Pass { p.good } else { p.bad }, 1.5) }
+        if project.verdict_of(a.tests, k) is .Some(got) { look.round(mut v, gutter - 15.0, skew + (k.line - first).to_f32() * lh + 3.0, 3.0, lh - 6.0, if got is .Pass { p.good } else { p.bad }, 1.5) }
     }
     for c in d.buf.carets {
         if c.head.line < first || c.head.line >= last { continue }
@@ -589,7 +589,7 @@ fn paint_welcome(a: App, p: look.Palette, width: f32, height: f32, mut v: ui.Vie
     let keys = look.ink(mut v, p.faint, look.mono(12.5))
     let pad_x = if width > 420.0 { (width - 340.0) / 2.0 } else { 24.0 }
     let pad_y = if height > 320.0 { (height - 230.0) / 2.5 } else { 20.0 }
-    let named: Vec<Command> = []
+    let named: Vec<commands.Command> = []
     for id in ["find.file", "find.command", "find.text", "check.run", "project.recent", "settings.show"] {
         for c in a.commands {
             if c.id != id { continue }
@@ -606,7 +606,7 @@ fn paint_welcome(a: App, p: look.Palette, width: f32, height: f32, mut v: ui.Vie
             v.row_ix(i, ui.Box { w: .Fixed { pt: 340.0 }, align: .Center }) { mut v =>
                 v.text("l", c.label, label)
                 v.space()
-                v.text("k", key_for(c, a.settings.chosen()), keys)
+                v.text("k", commands.key_for(c, a.settings.chosen()), keys)
             }
         }
     }
@@ -693,18 +693,18 @@ fn draw_finder(a: App, f: Finder, p: look.Palette, width: f32, mut v: ui.View<Ms
                     v.on_click(.Pick(i))
                     if f.kind is .Files {
                         let full: str = f.items[pick].clone()
-                        let short = leaf(full)
+                        let short = words.leaf(full)
                         v.text("n", short, name)
                         if short.len() < full.len() { v.text("d", full[0..(full.len() - short.len() - 1)], soft) }
                     } else {
                         if f.kind is .Symbols && a.has_doc() && pick < a.docs[a.active].defs.len() {
-                            let (icon, tone) = icon_of(a.docs[a.active].defs[pick].kind, verdict_of(a.tests, a.docs[a.active].defs[pick]))
+                            let (icon, tone) = project.icon_of(a.docs[a.active].defs[pick].kind, project.verdict_of(a.tests, a.docs[a.active].defs[pick]))
                             look.draw_icon(mut v, "icon", icon, p.named(tone))
                         }
                         v.text("n", f.items[pick], name)
                         if f.kind is .Commands {
                             v.space()
-                            v.text("k", key_for(all[pick], a.settings.chosen()), keys)
+                            v.text("k", commands.key_for(all[pick], a.settings.chosen()), keys)
                         }
                     }
                 }

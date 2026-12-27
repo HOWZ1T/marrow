@@ -1,0 +1,38 @@
+/// The folder, as rows of a tree. The shell reads the disk and hands over what it finds.
+namespace project
+
+pub struct Entry {
+    path: str
+    name: str
+    dir: bool
+    depth: u64
+    open: bool = false
+}
+
+/// Close a folder. It keeps no children.
+pub fn close_dir(mut tree: Vec<Entry>, i: u64) {
+    tree[i].open = false
+    let depth = tree[i].depth
+    let kept: Vec<Entry> = []
+    let inside = false
+    let at: u64 = 0
+    for e in move std.mem.take(mut tree) {
+        if at == i { inside = true } else if inside && e.depth <= depth { inside = false }
+        if at == i || !inside { kept.push(move e) }
+        at += 1
+    }
+    tree = move kept
+}
+
+/// Open a folder, given what's in it.
+pub fn open_dir(mut tree: Vec<Entry>, i: u64, move kids: Vec<Entry>) {
+    tree[i].open = true
+    let grown: Vec<Entry> = Vec.with_capacity(tree.len() + kids.len())
+    let at: u64 = 0
+    for e in move std.mem.take(mut tree) {
+        grown.push(move e)
+        if at == i { grown.append_move(std.mem.replace(mut kids, [])) }
+        at += 1
+    }
+    tree = move grown
+}

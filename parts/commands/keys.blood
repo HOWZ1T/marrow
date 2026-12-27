@@ -1,5 +1,5 @@
 /// Commands by name, and the keys that run them.
-namespace marrow
+namespace commands
 
 /// A command anyone can run by its `id`: from the palette, a key, a button or a plugin.
 pub struct Command {
@@ -52,7 +52,7 @@ pub fn parse_key(text: str) -> Option<(ui.KeyIn, ui.Mods)> {
         _ => {
             if name.len() == 1 { return .Some((ui.KeyIn.Char { ch: name.byte(0).to_u32() }, mods)) }
             if !name.starts_with("f") { return .None }
-            let f = number(name[1..name.len()]) ?? return .None
+            let f = words.number(name[1..name.len()]) ?? return .None
             if f == 0 || f > 24 { return .None }
             ui.KeyIn.F { n: f.to_u8() }
         }

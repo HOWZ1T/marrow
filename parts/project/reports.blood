@@ -1,98 +1,5 @@
-/// The folder on disk: the file tree, and what `blood` reports about the project.
-namespace marrow
-
-pub struct Entry {
-    path: str
-    name: str
-    dir: bool
-    depth: u64
-    open: bool = false
-}
-
-const SKIP: [str; 5] = [".git", ".blood", "target", "node_modules", ".DS_Store"]
-
-priv fn skipped(name: str) -> bool {
-    for s in SKIP { if s == name { return true } }
-    false
-}
-
-/// The entries of one folder: folders first, then files, each by name.
-fn read_dir(path: str, depth: u64) -> Vec<Entry> needs { std.sys.Fs } {
-    let out: Vec<Entry> = []
-    let found = std.sys.Fs.list(path) ?? []
-    for e in found {
-        if skipped(e.name) { continue }
-        let full = std.path.join(path, e.name)
-        let dir = e.kind is .Dir
-        out.push(Entry { path: move full, name: e.name.clone(), dir, depth })
-    }
-    out.sort_by { a, b =>
-        if a.dir != b.dir { if a.dir { .Less } else { .Greater } } else { a.name.cmp(b.name) }
-    }
-    out
-}
-
-/// The visible rows of the tree, top to bottom. Closed folders keep no children.
-pub fn open_tree(root: str) -> Vec<Entry> needs { std.sys.Fs } { read_dir(root, 0) }
-
-pub fn toggle_dir(mut tree: Vec<Entry>, i: u64) needs { std.sys.Fs } {
-    if i >= tree.len() || !tree[i].dir { return }
-    if tree[i].open { close_dir(mut tree, i) } else { expand_dir(mut tree, i) }
-}
-
-priv fn close_dir(mut tree: Vec<Entry>, i: u64) {
-    tree[i].open = false
-    let depth = tree[i].depth
-    let kept: Vec<Entry> = []
-    let inside = false
-    let at: u64 = 0
-    for e in move std.mem.take(mut tree) {
-        if at == i { inside = true } else if inside && e.depth <= depth { inside = false }
-        if at == i || !inside { kept.push(move e) }
-        at += 1
-    }
-    tree = move kept
-}
-
-priv fn expand_dir(mut tree: Vec<Entry>, i: u64) needs { std.sys.Fs } {
-    let kids = read_dir(tree[i].path, tree[i].depth + 1)
-    tree[i].open = true
-    let grown: Vec<Entry> = Vec.with_capacity(tree.len() + kids.len())
-    let at: u64 = 0
-    for e in move std.mem.take(mut tree) {
-        grown.push(move e)
-        if at == i { grown.append_move(std.mem.replace(mut kids, [])) }
-        at += 1
-    }
-    tree = move grown
-}
-
-/// Read the tree again, keeping the same folders open.
-pub fn refresh_tree(mut tree: Vec<Entry>, root: str) needs { std.sys.Fs } {
-    let opened: Vec<str> = []
-    for e in tree { if e.open { opened.push(e.path.clone()) } }
-    tree = open_tree(root)
-    let i: u64 = 0
-    while i < tree.len() {
-        if tree[i].dir && opened.contains(tree[i].path) { expand_dir(mut tree, i) }
-        i += 1
-    }
-}
-
-/// Every file under `root`, relative to it, for the file picker.
-pub fn all_files(root: str) -> Vec<str> needs { std.sys.Fs } {
-    let out: Vec<str> = []
-    let todo: Vec<str> = [""]
-    while (try todo.pop()).ok() is .Some(rel) {
-        if out.len() > 20_000 { break }
-        for e in read_dir(if rel.is_empty() { root.clone() } else { std.path.join(root, rel) }, 0) {
-            let path = std.path.join(rel, e.name)
-            if e.dir { todo.push(move path) } else { out.push(move path) }
-        }
-    }
-    out.sort()
-    out
-}
+/// What `blood` reports: problems and tests.
+namespace project
 
 /// One error, warning or failed test, and where it points.
 pub struct Problem {
@@ -178,22 +85,18 @@ pub fn read_diagnostic(text: str) -> Problem {
 fn read_place(text: str) -> (str, u64, u64) {
     let parts = text.split(":")
     let n = parts.len()
-    let last = if n > 1 { number(parts[n - 1]) } else { Option<u64>.None }
-    let prev = if n > 2 { number(parts[n - 2]) } else { Option<u64>.None }
+    let last = if n > 1 { words.number(parts[n - 1]) } else { Option<u64>.None }
+    let prev = if n > 2 { words.number(parts[n - 2]) } else { Option<u64>.None }
     // A Windows drive letter also brings a colon, so read from the right.
     if last is .Some(col) && prev is .Some(row) {
         let end = text.len() - parts[n - 1].len() - parts[n - 2].len() - 2
-        return (slashes(text[0..end].clone()), less_one(row), less_one(col))
+        return (words.slashes(text[0..end].clone()), words.less_one(row), words.less_one(col))
     }
     if last is .Some(row) {
-        return (slashes(text[0..text.len() - parts[n - 1].len() - 1].clone()), less_one(row), 0)
+        return (words.slashes(text[0..text.len() - parts[n - 1].len() - 1].clone()), words.less_one(row), 0)
     }
-    (slashes(text), 0, 0)
+    (words.slashes(text), 0, 0)
 }
-
-fn number(s: str) -> Option<u64> { try { .Some(std.num.parse_u64(s)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None } }
-fn less_one(n: u64) -> u64 { if n > 0 { n - 1 } else { 0 } }
-pub fn slashes(path: str) -> str { path.replace("\\", "/") }
 
 fn code_of(head: str) -> str {
     let from = head.find("rejected ") ?? return ""
@@ -252,3 +155,5 @@ fn read_failure(detail: str) -> Problem {
     let (file, line, _) = read_place(rest[0..gap].clone())
     Problem { file: move file, line, message: rest[(gap + 2)..rest.len()].clone() }
 }
+
+pub fn Problem.is_in(p: Problem, path: str) -> bool { !p.path.is_empty() && p.path == path }

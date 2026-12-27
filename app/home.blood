@@ -95,7 +95,7 @@ fn is_place(text: str) -> bool {
 
 /// A typed or picked path as the IDE spells it: forward slashes, `~` filled in, no slash at the end.
 pub fn App.tidy_path(a: App, text: str) -> str {
-    let p = slashes(text.trim())
+    let p = words.slashes(text.trim())
     if p == "~" || p.starts_with("~/") { p = "${a.user}${p[1..p.len()]}" }
     while p.len() > 1 && p.ends_with("/") && !p.ends_with(":/") { p = p[0..p.len() - 1].clone() }
     p
@@ -129,7 +129,7 @@ pub fn App.go_home(mut a: App, page: Page) needs { std.sys.Fs } {
         let h = Home { recents: load_recents(a.config), now: a.now }
         for r in h.recents { if !(std.sys.Fs.exists(r.path) ?? false) { h.missing.push(r.path.clone()) } }
         // New projects tend to go beside the last one.
-        h.place = if h.recents.len() > 0 { folder_of(h.recents[0].path) } else { a.user.clone() }
+        h.place = if h.recents.len() > 0 { words.folder_of(h.recents[0].path) } else { a.user.clone() }
         h.rank()
         a.home = .Some(move h)
     }
@@ -139,11 +139,6 @@ pub fn App.go_home(mut a: App, page: Page) needs { std.sys.Fs } {
         h.short = Shortcuts {}
         a.home = .Some(move h)
     }
-}
-
-fn folder_of(path: str) -> str {
-    let cut = path.rfind("/") ?? return ""
-    if cut == 0 { "/" } else { path[0..cut].clone() }
 }
 
 /// Back to the project, or to the list of projects when none is open.
@@ -219,22 +214,6 @@ fn App.ask_create(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
 
 // ---- settings ----
 
-/// Take a panel out of every slot and put it at the end of one.
-pub fn Layout.move_to(mut l: Layout, id: str, slot: Slot) {
-    l.left.retain { p => p != id }
-    l.left_bottom.retain { p => p != id }
-    l.right.retain { p => p != id }
-    l.bottom.retain { p => p != id }
-    l.hidden.retain { p => p != id }
-    match slot {
-        .Left => l.left.push(id.clone())
-        .LeftBottom => l.left_bottom.push(id.clone())
-        .Right => l.right.push(id.clone())
-        .Bottom => l.bottom.push(id.clone())
-        .Hidden => l.hidden.push(id.clone())
-    }
-}
-
 /// Change one setting and keep it: `theme=dark`, `font_size=15`, `panel.git=right` or
 /// `plugin.todos=off`.
 fn App.set_setting(mut a: App, text: str, mut asks: Vec<Ask>) needs { std.sys.Fs } {
@@ -255,13 +234,13 @@ fn App.set_setting(mut a: App, text: str, mut asks: Vec<Ask>) needs { std.sys.Fs
         a.apply_theme()
         asks.push(.Theme)
     } else if name == "font_size" {
-        let size = number(value) ?? return
+        let size = words.number(value) ?? return
         if size < 8 || size > 40 { return }
         a.settings.font_size = size.to_f64()
     } else if name == "autosave" {
         a.settings.autosave = value == "on"
     } else if name.starts_with("panel.") {
-        let slot = Slot.named(value) ?? return
+        let slot = settings.Slot.named(value) ?? return
         a.settings.layout.move_to(name[6..name.len()].clone(), slot)
     } else if name.starts_with("plugin.") {
         let who = name[7..name.len()].clone()
@@ -292,30 +271,24 @@ fn App.save_settings(mut a: App) needs { std.sys.Fs } {
 
 /// Every panel the settings can place: the ones here now, then ones the layout names whose plugin
 /// isn't running.
-pub fn App.placeable(a: App) -> Vec<(str, str, Slot)> {
-    let out: Vec<(str, str, Slot)> = []
+pub fn App.placeable(a: App) -> Vec<(str, str, settings.Slot)> {
+    let out: Vec<(str, str, settings.Slot)> = []
     for p in a.panels {
         let slot = match a.settings.layout.place(p.id) { .Some((s, _)) => s, .None => p.slot }
         out.push((p.id.clone(), if p.id == "files" { "Files" } else { p.title.clone() }, slot))
     }
-    let l: view Layout = a.settings.layout
+    let l: view settings.Layout = a.settings.layout
     for list in [l.left.clone(), l.left_bottom.clone(), l.right.clone(), l.bottom.clone(), l.hidden.clone()] {
         for id in list {
             let here = false
             for o in out { if o.0 == id { here = true } }
             if here || id.is_empty() { continue }
-            let title = upper_first(id)
-            let slot = match l.place(id) { .Some((s, _)) => s, .None => Slot.Bottom }
+            let title = words.upper_first(id)
+            let slot = match l.place(id) { .Some((s, _)) => s, .None => settings.Slot.Bottom }
             out.push((id.clone(), move title, slot))
         }
     }
     out
-}
-
-fn upper_first(s: str) -> str {
-    if s.is_empty() || s.byte(0) < 'a' || s.byte(0) > 'z' { return s.clone() }
-    let first = std.text.from_utf8_lossy([s.byte(0) - 32])
-    "$first${s[1..s.len()]}"
 }
 
 // ---- input ----
@@ -355,12 +328,12 @@ fn home_erase(mut a: App) {
     h.trouble = ""
     match h.page {
         .Projects => {
-            h.query = drop_last(h.query)
+            h.query = words.drop_last(h.query)
             h.rank()
         }
         .New => match h.spot {
-            .Name => h.name = drop_last(h.name)
-            .Place => h.place = drop_last(h.place)
+            .Name => h.name = words.drop_last(h.name)
+            .Place => h.place = words.drop_last(h.place)
         }
         .Settings | .Keys => {}
     }
@@ -368,7 +341,7 @@ fn home_erase(mut a: App) {
 }
 
 fn home_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut asks: Vec<Ask>) needs { std.sys.Fs } {
-    if find_binding(a.binds, key, mods) is .Some(run) {
+    if commands.find_binding(a.binds, key, mods) is .Some(run) {
         if works_at_home(run) { a.act(run, "", .None, mut asks, Extent {}) }
         else if run == "edit.paste" { asks.push(.ReadClip) }
         return
@@ -466,7 +439,7 @@ pub fn has_package(root: str) -> bool needs { std.sys.Fs } {
     let at: str = root.clone()
     loop {
         for f in ["package.blood", "workspace.blood"] { if std.sys.Fs.exists(std.path.join(at, f)) ?? false { return true } }
-        let up = folder_of(at)
+        let up = words.folder_of(at)
         if up.is_empty() || up == at { return false }
         at = move up
     }
