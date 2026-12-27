@@ -18,7 +18,7 @@ pub const VERSION: u64 = 1
 /// | `tick` | about every two seconds, after `tick` was asked for | |
 /// | `active` | another file came to the front | `path` |
 /// | `tested` | a test run finished | `arg` is `asked` when the user started it, and empty after a save |
-/// | `run` | a command, a button or a field was used | `run`, `arg`, and the file, place and selected `text` |
+/// | `run` | a command, a button or a field was used | `run`, `arg`, the file, place and selected `text`, and files that are `unsaved` |
 @derive(std.Json)
 pub struct Event {
     pub on: str
@@ -33,6 +33,8 @@ pub struct Event {
     @std.Json(omit_empty: true) pub text: str = ""
     @std.Json(omit_empty: true) pub run: str = ""
     @std.Json(omit_empty: true) pub arg: str = ""
+    /// Open files with work that isn't on disk yet.
+    @std.Json(omit_empty: true) pub unsaved: Vec<str> = []
 }
 
 /// A small text button. It runs a command: the plugin's own, or one of the IDE's.
@@ -119,9 +121,10 @@ pub struct Mark {
 /// | `view` | shows a page in an open file's own tab, in place of its code. Without `blocks`, the code comes back | `path`, `blocks` |
 /// | `tools` | puts buttons at the right end of the tab bar while a file is in front | `path`, or the `id` of a `show`, and `buttons` |
 /// | `refresh` | the same, but only for a tab that's still open, and leaves the front tab alone | |
+/// | `close` | closes a tab that `show` opened | `id` |
 /// | `edit` | changes an open file, as one undo step | `path`, `line`, `col`, `end_line`, `end_col`, `text` |
 /// | `clear` | empties a panel's field | `id` |
-/// | `reload` | rereads the tree and the open files from disk | |
+/// | `reload` | reads files from disk again, after the plugin changed them | `arg`: `check` runs the checks and tests too |
 /// | `note` | shows a line in the status bar | `text` |
 /// | `run` | runs one of the IDE's commands | `run`, `arg` |
 /// | `watch` | asks for `changed` events | |

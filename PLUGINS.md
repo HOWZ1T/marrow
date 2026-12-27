@@ -122,7 +122,7 @@ for line in sys.stdin:
 | `tested` | a test run finished | `arg` is `asked` when the user started it, and empty after a save |
 | `tick` | about every two seconds, if the plugin sent `tick` | |
 | `changed` | the open file was edited, once typing pauses, if the plugin sent `watch` | `path`, `text` |
-| `run` | someone used a command, row, button or field | `run`, `arg`, and the open file's `path`, `line`, `col` and selected `text` |
+| `run` | someone used a command, row, button or field | `run`, `arg`, the open file's `path`, `line`, `col` and selected `text`, and in `unsaved` the open files with work that isn't on disk yet |
 
 ## What a plugin can ask for
 
@@ -139,10 +139,11 @@ for line in sys.stdin:
 | `view` | shows a page in an open file's own tab, in place of its code. Without `blocks`, the code comes back | `path`, `blocks` |
 | `tools` | puts buttons at the right end of the tab bar while a file is in front | `path`, or the `id` of a `show`, and `buttons` |
 | `refresh` | the same as `show`, but only for a tab that's still open, and leaves the front tab alone | |
+| `close` | closes a tab that `show` opened | `id` |
 | `remove` | takes one of this plugin's panels away | `id` |
 | `edit` | changes an open file, as one undo step | `path`, `line`, `col`, `end_line`, `end_col`, `text` |
 | `clear` | empties a panel's field | `id` |
-| `reload` | rereads files from disk | |
+| `reload` | reads open files and the tree from disk again, after the plugin changed files | `arg`: `check` runs the checks and tests too |
 | `note` | says something in the status bar | `text` |
 | `run` | runs any command | `run`, `arg` |
 | `watch` | asks for `changed` | |

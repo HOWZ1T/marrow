@@ -1,0 +1,134 @@
+namespace marrow.review
+
+priv fn picked(ids: Vec<str>) -> Vec<Pick> { ids.map { i => Pick { id: i.clone() } } }
+
+priv fn text_of(t: Took) -> str {
+    assert t.clash.is_empty()
+    if t.text is .Some(x) { x.clone() } else { "(no file)" }
+}
+
+const START: str = "namespace shop\n\nconst A: u64 = 1\n\nfn a() {\n    one()\n}\n\nfn b() {\n    two()\n}\n"
+
+test "one definition comes over, and the rest waits" {
+    let now = START.replace("one()", "one(1)").replace("two()", "two(2)")
+    let got = text_of(take("x.blood", .Some(START.clone()), .Some(now.clone()), picked(["x.blood#fn shop b"]), .Some(START.clone()), false))
+    assert got == START.replace("two()", "two(2)")
+}
+
+test "your own work stays, also in the same definition" {
+    let now = START.replace("two()", "two(2)")
+    let mine = START.replace("A: u64 = 1", "A: u64 = 7").replace("fn b() {\n", "/// Two.\nfn b() {\n").replace("one()", "one()\n    more()")
+    let got = text_of(take("x.blood", .Some(START.clone()), .Some(now.clone()), picked(["x.blood#fn shop b"]), .Some(mine.clone()), false))
+    assert got == mine.replace("two()", "two(2)")
+}
+
+test "the same lines changed on both sides clash, and force settles it" {
+    let now = START.replace("two()", "two(2)")
+    let mine = START.replace("two()", "two(3)")
+    let t = take("x.blood", .Some(START.clone()), .Some(now.clone()), picked(["x.blood#fn shop b"]), .Some(mine.clone()), false)
+    assert t.clash == ["x.blood#fn shop b"] && t.text == .Some(mine.clone())
+    let u = take("x.blood", .Some(START.clone()), .Some(now.clone()), picked(["x.blood#fn shop b"]), .Some(mine.clone()), true)
+    assert u.clash.is_empty() && u.text == .Some(now.clone())
+    // A definition you deleted isn't brought back by itself.
+    let less = START.replace("\nfn b() {\n    two()\n}\n", "")
+    assert take("x.blood", .Some(START.clone()), .Some(now.clone()), picked(["x.blood#fn shop b"]), .Some(less.clone()), false).clash.len() == 1
+}
+
+test "new definitions go where they were put, beside ones you added" {
+    let now = START.replace("fn b()", "fn c() { 3 }\n\nfn b()") .replace("two()\n}\n", "two()\n}\n\nfn z() { 9 }\n")
+    let mine = "${START}\nfn mine() { 0 }\n"
+    let got = text_of(take("x.blood", .Some(START.clone()), .Some(now.clone()), picked(["x.blood#fn shop c", "x.blood#fn shop z"]), .Some(mine.clone()), false))
+    assert got == "namespace shop\n\nconst A: u64 = 1\n\nfn a() {\n    one()\n}\n\nfn c() { 3 }\n\nfn b() {\n    two()\n}\n\nfn z() { 9 }\n\nfn mine() { 0 }\n"
+}
+
+test "a removed definition goes, unless you changed it" {
+    let now = START.replace("fn a() {\n    one()\n}\n\n", "")
+    let id = picked(["x.blood#fn shop a"])
+    assert text_of(take("x.blood", .Some(START.clone()), .Some(now.clone()), id, .Some(START.clone()), false)) == now
+    assert take("x.blood", .Some(START.clone()), .Some(now.clone()), id, .Some(START.replace("one()", "uno()")), false).clash.len() == 1
+}
+
+test "a block at a time" {
+    let was = "fn a() {\n    1\n    2\n    3\n    4\n    5\n}\n"
+    let now = "fn a() {\n    one\n    2\n    3\n    4\n    five\n    six\n}\n"
+    let p = pieces("x.blood", .Some(was.clone()), .Some(now.clone()))[0].clone()
+    assert p.blocks() == 2
+    let first = text_of(take("x.blood", .Some(was.clone()), .Some(now.clone()), [Pick { id: p.id.clone(), block: .Some(0) }], .Some(was.clone()), false))
+    assert first == "fn a() {\n    one\n    2\n    3\n    4\n    5\n}\n"
+    // With that taken, the other block is the first.
+    let then = text_of(take("x.blood", .Some(first.clone()), .Some(now.clone()), [Pick { id: p.id.clone(), block: .Some(0) }], .Some(first.clone()), false))
+    assert then == now
+}
+
+test "files that aren't Blood, new files and files that go" {
+    assert text_of(take("n.txt", .Some("a\nb\nc\n"), .Some("a\nB\nc\n"), picked(["n.txt#file"]), .Some("a\nb\nc\nd\n"), false)) == "a\nB\nc\nd\n"
+    assert text_of(take("n.txt", .None, .Some("hi"), picked(["n.txt#file"]), .None, false)) == "hi"
+    assert take("n.txt", .None, .Some("hi"), picked(["n.txt#file"]), .Some("ho"), false).clash.len() == 1
+    assert take("n.txt", .Some("a"), .None, picked(["n.txt#file"]), .Some("a"), false).text is .None
+    assert take("n.txt", .Some("a"), .None, picked(["n.txt#file"]), .Some("b"), false).clash.len() == 1
+    // Part of a new Blood file brings the lines at its top.
+    let new = "namespace shop\n\nfn x() { 1 }\n\nfn y() { 2 }\n"
+    assert text_of(take("y.blood", .None, .Some(new.clone()), picked(["y.blood#fn shop y"]), .None, false)) == "namespace shop\n\nfn y() { 2 }\n"
+    // Endings are the file's own.
+    let dos = START.replace("\n", "\r\n")
+    assert text_of(take("x.blood", .Some(START.clone()), .Some(START.replace("two()", "two(2)")), picked(["x.blood#fn shop b"]), .Some(dos.clone()), false)) == dos.replace("two()", "two(2)")
+}
+
+priv struct Die { at: u64 }
+
+priv fn Die.roll(mut d: Die, n: u64) -> u64 {
+    d.at = (d.at * 48271 + 11) % 2147483647
+    (d.at / 7) % n
+}
+
+priv fn some_file(mut d: Die) -> str {
+    let out: str = "namespace shop\n\n"
+    let names: Vec<str> = ["a", "b", "c", "d", "e"]
+    while names.len() > 0 {
+        let n = d.roll(names.len())
+        let name = names[n].clone()
+        let _ = try names.remove(n)
+        if d.roll(4) == 0 { continue }
+        out.push("fn $name() {\n    ${d.roll(2)}\n    x\n    ${d.roll(3)}\n}\n\n")
+    }
+    "${out[0..(out.len() - 1)]}"
+}
+
+test "whatever is taken leaves exactly the rest, and rejecting the rest ends at the same place" (seed: u64) {
+    let d = Die { at: seed % 1000003 + 1 }
+    for _ in 0..12u64 {
+        let was = some_file(mut d)
+        let now = some_file(mut d)
+        let all = pieces("x.blood", .Some(was.clone()), .Some(now.clone()))
+        let ids: Vec<str> = []
+        let rest: Vec<str> = []
+        for p in all { if d.roll(2) == 0 { ids.push(p.id.clone()) } else { rest.push(p.id.clone()) } }
+        let base = text_of(take("x.blood", .Some(was.clone()), .Some(now.clone()), picked(ids), .Some(was.clone()), false))
+        let left = pieces("x.blood", .Some(base.clone()), .Some(now.clone()))
+        for id in ids { for q in left { assert q.id != id || q.what is .Moved || (q.notes.any { n => n.starts_with("It also moved") }) || q.id.ends_with("#file") } }
+        // Every definition is there once, and says what it should.
+        for p in parts(cut(base)) {
+            let from = if ids.contains("x.blood#${p.key}") { now.clone() } else { was.clone() }
+            assert (parts(cut(from)).any { q => q.key == p.key && q.text == p.text })
+        }
+        // Rejecting what's left takes the copy to the same definitions.
+        let copy = text_of(give_back("x.blood", .Some(base.clone()), .Some(now.clone()), left.map { q => Pick { id: q.id.clone() } }))
+        assert copy == base
+    }
+}
+
+test "merging keeps both sides, and says so when it can't" {
+    let base: Vec<str> = ["1", "2", "3", "4", "5"]
+    assert merge(base, ["1", "x", "3", "4", "5"], ["1", "2", "3", "4", "y"]) == .Some(["1", "x", "3", "4", "y"])
+    assert merge(base, ["0", "1", "2", "3", "4", "5"], ["1", "2", "3", "4", "5", "6"]) == .Some(["0", "1", "2", "3", "4", "5", "6"])
+    assert merge(base, ["1", "x", "3", "4", "5"], ["1", "x", "3", "4", "5"]) == .Some(["1", "x", "3", "4", "5"])
+    assert merge(base, ["1", "x", "3", "4", "5"], ["1", "y", "3", "4", "5"]) is .None
+    assert merge(base, ["1", "3", "4", "5"], ["1", "2", "3", "5"]) == .Some(["1", "3", "5"])
+}
+
+test "a block goes back by itself too" {
+    let was = "fn a() {\n    1\n    2\n    3\n    4\n    5\n}\n"
+    let now = "fn a() {\n    one\n    2\n    3\n    4\n    five\n}\n"
+    let id = pieces("x.blood", .Some(was.clone()), .Some(now.clone()))[0].id.clone()
+    assert text_of(give_back("x.blood", .Some(was.clone()), .Some(now.clone()), [Pick { id, block: .Some(1) }])) == now.replace("five", "5")
+}

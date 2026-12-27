@@ -1,0 +1,63 @@
+/// Copies of a project to try things in: only files that changed are copied again, so that whatever works there finds most
+/// of what it made last time still good.
+namespace mirror
+
+/// Folders that hold what tools make, never work.
+const SKIP: [str; 5] = [".git", ".blood", "target", "node_modules", ".DS_Store"]
+/// Bigger files than this aren't code, or anything code should need.
+const BIG: u64 = 8_000_000
+
+pub struct Item { pub path: str, pub len: u64, pub changed: i64 }
+
+fn skipped(name: str) -> bool {
+    for s in SKIP { if s == name { return true } }
+    name.ends_with(".exe") || name.ends_with(".pdb")
+}
+
+/// Every file under `root`, by path from it, in order. Links aren't followed.
+pub fn files(root: str) -> Vec<Item> needs { std.sys.Fs } {
+    let out: Vec<Item> = []
+    let todo: Vec<str> = [""]
+    while (try todo.pop()).ok() is .Some(at) {
+        for e in std.sys.Fs.list(if at.is_empty() { root.clone() } else { "$root/$at" }) ?? [] {
+            if skipped(e.name) { continue }
+            let path = if at.is_empty() { e.name.clone() } else { "$at/${e.name}" }
+            if e.kind is .Dir { todo.push(move path) } else if e.kind is .File {
+                let s = std.sys.Fs.lstat("$root/$path") ?? continue
+                if s.len <= BIG { out.push(Item { path: move path, len: s.len, changed: s.modified.ns }) }
+            }
+        }
+    }
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
+pub fn folder_of(path: str) -> str {
+    let cut = path.rfind("/") ?? return ""
+    path[0..cut].clone()
+}
+
+/// Write a file when it isn't there or says something else.
+pub fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (try std.sys.Fs.read_text(path)).ok() is .Some(now) && now == text { return }
+    std.sys.Fs.make_dir_all(folder_of(path))?
+    std.sys.write_text(path, text)?
+}
+
+/// Bring `copy` up to date with `root`. `own` are the paths the caller writes itself, or wants gone from the copy when it
+/// doesn't write them. Files the first folder doesn't have go from the copy too.
+pub fn sync(root: str, copy: str, own: Set<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(copy)?
+    let kept: Set<str> = Set.new()
+    for f in files(root) {
+        let _ = kept.insert(f.path.clone())
+        if own.contains(f.path) { continue }
+        let to = "$copy/${f.path}"
+        // A copy is never older than what it was made from.
+        let same = if (try std.sys.Fs.lstat(to)).ok() is .Some(s) { s.len == f.len && s.modified.ns >= f.changed } else { false }
+        if same { continue }
+        std.sys.Fs.make_dir_all(folder_of(to))?
+        let _ = std.sys.Fs.copy_file("$root/${f.path}", to)?
+    }
+    for f in files(copy) { if !kept.contains(f.path) && !own.contains(f.path) { let _ = try std.sys.Fs.remove("$copy/${f.path}") } }
+}

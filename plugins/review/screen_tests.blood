@@ -21,14 +21,14 @@ test "the page lists changes by definition, and seeing one folds it away" {
     let text = of(p, all, [], s)
     assert text.contains("heading Be off by one")
     assert text.contains("3 definitions, with 2 lines added and 2 removed.")
-    assert text.contains("heading Changed (1)\nheading add\u{2002}m.blood [Who uses it] [Mark as seen]")
+    assert text.contains("heading Changed (1)\nheading add\u{2002}m.blood [Accept] [Reject] [Who uses it] [Mark as seen]")
     assert text.contains("  cut 3 0     a + b\n  add 0 3     a + b + 1")
-    assert text.contains("heading New (1)\nheading fresh\u{2002}m.blood [Mark as seen]")
+    assert text.contains("heading New (1)\nheading fresh\u{2002}m.blood [Accept] [Reject] [Mark as seen]")
     assert text.contains("heading Removed (1)\nheading gone\u{2002}m.blood")
     let looks: Vec<Look> = []
     toggle_look(mut looks, all[0])
     let after = of(p, all, looks, s)
-    assert after.contains("heading add\u{2002}m.blood [Show] [Not seen]")
+    assert after.contains("heading add\u{2002}m.blood [Accept] [Reject] [Show] [Not seen]")
     assert !after.contains("a + b + 1")
     assert after.contains("You've seen 1 of 3.")
 }
@@ -67,4 +67,21 @@ test "long stretches that didn't change become a line to press" {
     // Nothing goes missing without a line that says so.
     let _ = open.insert(some[some.len() - 1].arg.clone())
     assert shown(q, open).len() == 61
+}
+
+test "a piece with several blocks offers each, and the questions show below what they're about" {
+    let was = "fn a() {\n    1\n    2\n    3\n    4\n    5\n}\n"
+    let all = pieces("m.blood", .Some(was.clone()), .Some(was.replace("    1\n", "    one\n").replace("    5\n", "    five\n")))
+    let s = Screen {}
+    let p = Proposal { id: "1-x", title: "x", root: "/p", copy: "/c" }
+    let bars: Vec<str> = []
+    for b in page_of(p, all, [], s) { for l in b.lines { if l.side == "bar" { bars.push("${l.text}: ${l.links[0].arg.replace("\t", ">")}") } } }
+    assert bars == ["Block 1 of 2: m.blood#fn  a>0", "Block 2 of 2: m.blood#fn  a>1"]
+    s.asked = .Some(Asked { kind: "needs", picks: [Pick { id: all[0].id.clone() }], more: [Pick { id: "m.blood#fn  b" }], name: "a", others: "b" })
+    let text = of(p, all, [], s)
+    assert text.contains("text a needs b to compile in your project.\nactions  [Accept both] [Accept only this] [Cancel]")
+    s.asked = .Some(Asked { kind: "fails", picks: [Pick { id: all[0].id.clone() }], name: "a", problems: ["[check] rejected type_mismatch: no\n --> x"] })
+    assert of(p, all, [], s).contains("item type_mismatch: no\nactions  [Accept anyway] [Cancel]")
+    s.done = [Step { what: "accept", count: 2 }, Step { what: "reject", count: 1 }]
+    assert of(p, [], [], s).contains("Nothing is left to decide. You've accepted 2 changes and rejected 1.")
 }

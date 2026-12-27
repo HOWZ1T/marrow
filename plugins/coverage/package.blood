@@ -5,6 +5,7 @@ Package {
     caps: [.Env, .Fs, .Process, .Stdio]
     deps: [
         Dep { name: "marrow_plugin", source: .Path { path: "../../libs/marrow_plugin" }, caps: [.Stdio] }
+        Dep { name: "mirror", source: .Path { path: "../../libs/mirror" }, caps: [.Fs] }
         Dep { name: "page", source: .Path { path: "../../libs/page" } }
     ]
 }

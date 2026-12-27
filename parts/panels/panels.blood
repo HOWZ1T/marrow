@@ -237,7 +237,11 @@ priv fn Panels.put(mut s: Panels, i: u64, act: marrow_plugin.Act) -> bool {
     for k in 0..s.list.len() { if s.list[k].id == act.id { at = .Some(k) } }
     if at is .Some(k) && s.list[k].owner != .Some(i) { return false }
     let k = at ?? s.list.len()
-    if at is .None { s.list.push(Panel { id: act.id.clone(), title: "", owner: .Some(i), slot: settings.Slot.named(act.slot) ?? .Bottom }) }
+    if at is .None {
+        // Plugins start in any order, and their tabs shouldn't change places for it.
+        while k > 0 && s.list[k - 1].owner is .Some(o) && o > i { k -= 1 }
+        let _ = try s.list.insert(k, Panel { id: act.id.clone(), title: "", owner: .Some(i), slot: settings.Slot.named(act.slot) ?? .Bottom })
+    }
     let renamed = s.list[k].title != act.title
     s.list[k].title = act.title.clone()
     s.list[k].rows = act.rows.clone()

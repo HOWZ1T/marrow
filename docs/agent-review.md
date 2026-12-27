@@ -61,6 +61,10 @@ accept it, and your notes are how you talk back.
 - **Fix it yourself**: edit the proposal in the review. The agent is told what you changed. If a later round undoes it,
   Marrow points it out.
 
+How accepting works underneath: an accepted piece goes into your file and into Marrow's record of how things were at the
+start. So it no longer differs, and shows up again only if the agent changes it again. Rejecting puts the start back into
+the agent's copy. Before a file changes, it's kept in the proposal's `undo` folder.
+
 ## Finishing
 
 - A summary: accepted, rejected and still open, with notes and the checks and tests Marrow ran itself.

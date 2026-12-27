@@ -1,0 +1,367 @@
+/// Accepting and rejecting, on disk.
+///
+/// A decision is a `Step`: a list of files and what each should become. It's worked out in full before anything is written.
+/// Then the files as they are go into the proposal's `undo` folder, and only then do they change. Accepting changes your
+/// file and the start in the same way, so what's accepted no longer differs, and comes back only if the agent changes it
+/// again. Rejecting changes the agent's copy.
+namespace marrow.review
+
+/// Whose file it is: yours, the start's or the agent's.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Whose { Yours, Start, Agent }
+
+/// What a file becomes.
+pub enum Make {
+    Text(str)
+    /// The same bytes as this file, for what isn't text.
+    Same(str)
+    Gone
+}
+
+pub struct Shift { pub whose: Whose, pub path: str, pub make: Make }
+
+pub struct Plan {
+    pub shifts: Vec<Shift> = []
+    /// Pieces you changed too, in ways that don't go together.
+    pub clash: Vec<str> = []
+    /// Why some piece can't be taken at all.
+    pub why: str = ""
+}
+
+/// What was decided, and what it changed.
+@derive(std.Json)
+pub struct Step {
+    pub n: u64 = 0
+    /// `accept`, `reject` or `keep`, for your own version of something that clashed.
+    pub what: str = ""
+    pub title: str = ""
+    pub count: u64 = 0
+    pub files: Vec<Touched> = []
+}
+
+@derive(std.Json)
+pub struct Touched {
+    pub whose: Whose
+    pub path: str
+    /// Whether there was a file before, and whether there is one after.
+    pub had: bool = false
+    pub has: bool = false
+}
+
+fn at_of(home: str, p: Proposal, whose: Whose, path: str) -> str {
+    match whose { .Yours => "${p.root}/$path", .Start => "$home/${p.id}/base/$path", .Agent => "${p.copy}/$path" }
+}
+
+/// Whether a path could reach into a Git repository's own files, by any of the names a system has for that folder, or
+/// means something else than a file in the project.
+pub fn is_trap(path: str) -> bool {
+    for part in std.text.lower(path).split("/") {
+        let name: str = part.clone()
+        while name.ends_with(".") || name.ends_with(" ") { name = name[0..(name.len() - 1)].clone() }
+        if name.is_empty() || name == ".git" || name.starts_with("git~") || name.contains("\\") || name.contains(":") { return true }
+    }
+    false
+}
+
+/// A piece by what a button says about it: its id, and after a tab the block.
+pub fn read_picks(arg: str) -> Vec<Pick> {
+    let out: Vec<Pick> = []
+    for l in arg.split("\n") {
+        if l.is_empty() { continue }
+        let cut = l.find("\t") ?? {
+            out.push(Pick { id: l.clone() })
+            continue
+        }
+        out.push(Pick { id: l[0..cut].clone(), block: (try std.num.parse_u64(l[(cut + 1)..l.len()])).ok() })
+    }
+    out
+}
+
+pub fn write_picks(picks: Vec<Pick>) -> str {
+    let out: str = ""
+    for p in picks {
+        if !out.is_empty() { out.push("\n") }
+        out.push(p.id)
+        if p.block is .Some(n) { out.push("\t$n") }
+    }
+    out
+}
+
+fn is_kind(path: str, dir: bool) -> bool needs { std.sys.Fs } {
+    let s = (try std.sys.Fs.lstat(path)).ok() ?? return false
+    if dir { s.kind is .Dir } else { s.kind is .File }
+}
+
+/// The picks for each file. A definition that moved here from another file has to leave that one too.
+fn by_file(all: Vec<Piece>, picks: Vec<Pick>) -> Vec<(str, Vec<Pick>)> {
+    let out: Vec<(str, Vec<Pick>)> = []
+    for k in picks {
+        for q in all {
+            if q.id != k.id { continue }
+            put_pick(mut out, q.path, k)
+            if !q.left.is_empty() { put_pick(mut out, q.from, Pick { id: q.left.clone() }) }
+        }
+    }
+    out
+}
+
+fn put_pick(mut list: Vec<(str, Vec<Pick>)>, path: str, k: Pick) {
+    for i in 0..list.len() {
+        if list[i].0 != path { continue }
+        list[i].1.push(k.clone())
+        return
+    }
+    list.push((path.clone(), [k.clone()]))
+}
+
+/// Text, when it's text that a review can cut up. `.None` in the second place means it isn't.
+fn read_side(path: str) -> (bool, Option<str>) needs { std.sys.Fs } {
+    if !is_kind(path, false) { return (false, .None) }
+    if size_of(path) > BIG { return (true, .None) }
+    (true, (try std.sys.Fs.read_text(path)).ok())
+}
+
+/// Work out what accepting these pieces would do. With `force`, the agent's side wins where you both changed something.
+pub fn plan_accept(home: str, p: Proposal, all: Vec<Piece>, picks: Vec<Pick>, force: bool) -> Plan needs { std.sys.Fs } {
+    let out = Plan {}
+    for (path, list) in by_file(all, picks) {
+        if is_trap(path) || (try std.sys.Fs.lstat(at_of(home, p, .Agent, path))).ok() is .Some(s) && !(s.kind is .File) {
+            out.why = "$path can't be accepted: it isn't an ordinary file."
+            continue
+        }
+        let (was_is, was) = read_side(at_of(home, p, .Start, path))
+        let (now_is, now) = read_side(at_of(home, p, .Agent, path))
+        let (mine_is, mine) = read_side(at_of(home, p, .Yours, path))
+        if (was_is && was is .None) || (now_is && now is .None) || (mine_is && mine is .None) {
+            // Not text: all or nothing, as long as yours is still what it was.
+            let same = mine_is == was_is && (!mine_is || same(at_of(home, p, .Yours, path), at_of(home, p, .Start, path)))
+            if !same && !force {
+                out.clash.push(list[0].id.clone())
+                continue
+            }
+            for w in [Whose.Yours, Whose.Start] { out.shifts.push(Shift { whose: w, path: path.clone(), make: if now_is { .Same(at_of(home, p, .Agent, path)) } else { .Gone } }) }
+            continue
+        }
+        let got = take(path, was, now, list, mine, force)
+        for c in got.clash { out.clash.push(c.clone()) }
+        // The start only takes what your file took.
+        let went = list.filter { k => !got.clash.contains(k.id) }
+        if went.is_empty() { continue }
+        let base = take(path, was, now, went, was, false)
+        out.shifts.push(Shift { whose: .Yours, path: path.clone(), make: made(got.text) })
+        out.shifts.push(Shift { whose: .Start, path: path.clone(), make: made(base.text) })
+    }
+    out
+}
+
+fn made(text: Option<str>) -> Make { if text is .Some(t) { .Text(t.clone()) } else { .Gone } }
+
+/// Work out what rejecting these pieces would do to the agent's copy.
+pub fn plan_reject(home: str, p: Proposal, all: Vec<Piece>, picks: Vec<Pick>) -> Plan needs { std.sys.Fs } {
+    let out = Plan {}
+    for (path, list) in by_file(all, picks) {
+        let there = at_of(home, p, .Agent, path)
+        if (try std.sys.Fs.lstat(there)).ok() is .Some(s) && !(s.kind is .File) {
+            out.why = "$path isn't an ordinary file. Delete it from the copy yourself."
+            continue
+        }
+        let (was_is, was) = read_side(at_of(home, p, .Start, path))
+        let (now_is, now) = read_side(there)
+        if (was_is && was is .None) || (now_is && now is .None) {
+            out.shifts.push(Shift { whose: .Agent, path: path.clone(), make: if was_is { .Same(at_of(home, p, .Start, path)) } else { .Gone } })
+            continue
+        }
+        out.shifts.push(Shift { whose: .Agent, path: path.clone(), make: made(give_back(path, was, now, list).text) })
+    }
+    out
+}
+
+/// Keep your own version of what clashed: the start takes the agent's, so that it's settled, and your file stays.
+pub fn plan_keep(home: str, p: Proposal, all: Vec<Piece>, picks: Vec<Pick>) -> Plan needs { std.sys.Fs } {
+    let out = Plan {}
+    for s in plan_accept(home, p, all, picks, true).shifts { if s.whose == .Start { out.shifts.push(s.clone()) } }
+    out
+}
+
+// ---- writing ----
+
+fn undo_dir(home: str, p: Proposal) -> str { "$home/${p.id}/undo" }
+
+/// Everything decided so far, the first first.
+pub fn steps(home: str, p: Proposal) -> Vec<Step> needs { std.sys.Fs } {
+    let out: Vec<Step> = []
+    for e in std.sys.Fs.list(undo_dir(home, p)) ?? [] {
+        let text = std.sys.Fs.read_text("${undo_dir(home, p)}/${e.name}/step.json") ?? continue
+        if (try std.json.decode<Step>(text)).ok() is .Some(s) { out.push(s.clone()) }
+    }
+    out.sort_by { a, b => a.n.cmp(b.n) }
+    out
+}
+
+fn copy_over(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder_of(to))?
+    let _ = std.sys.Fs.copy_file(from, to)?
+}
+
+fn become(to: str, make: Make) needs { std.sys.Fs } fails { std.sys.IoError } {
+    match make {
+        .Text(t) => {
+            std.sys.Fs.make_dir_all(folder_of(to))?
+            std.sys.write_text(to, t)?
+        }
+        .Same(from) => copy_over(from, to)?
+        .Gone => if is_kind(to, false) { std.sys.Fs.remove(to)? }
+    }
+}
+
+/// Carry a plan out. The files as they were are safe before the first one changes, and go back if any can't be written.
+pub fn carry_out(home: str, p: Proposal, plan: Plan, what: str, title: str, count: u64) -> Step needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n: u64 = 1
+    for s in steps(home, p) { n = s.n + 1 }
+    let step = Step { n, what: what.clone(), title: title.clone(), count }
+    let part = "${undo_dir(home, p)}/new.part"
+    let _ = try std.sys.Fs.remove_tree(part)
+    std.sys.Fs.make_dir_all(part)?
+    for i in 0..plan.shifts.len() {
+        let s: view Shift = plan.shifts[i]
+        let at = at_of(home, p, s.whose, s.path)
+        let had = is_kind(at, false)
+        if had { copy_over(at, "$part/$i.was")? }
+        become("$part/$i.now", s.make)?
+        step.files.push(Touched { whose: s.whose, path: s.path.clone(), had, has: !(s.make is .Gone) })
+    }
+    std.sys.write_text("$part/step.json", std.json.encode(step))?
+    let dir = "${undo_dir(home, p)}/$n"
+    std.sys.Fs.rename(part, dir)?
+    let done = try { for i in 0..step.files.len() { place(home, p, step, i, "now")? } }
+    if done is .Err(why) {
+        for i in 0..step.files.len() { let _ = try place(home, p, step, i, "was") }
+        let _ = try std.sys.Fs.remove_tree(dir)
+        fail why
+    }
+    step
+}
+
+/// Put one of a step's files as it was or is after.
+fn place(home: str, p: Proposal, step: Step, i: u64, side: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f: view Touched = step.files[i]
+    let to = at_of(home, p, f.whose, f.path)
+    if if side == "was" { f.had } else { f.has } { copy_over("${undo_dir(home, p)}/${step.n}/$i.$side", to)? } else if is_kind(to, false) { std.sys.Fs.remove(to)? }
+}
+
+/// Take back the last step. Where a file changed since, both stay if they can. Returns why not, or nothing.
+pub fn undo(home: str, p: Proposal) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = steps(home, p)
+    if all.is_empty() { return "There's nothing to undo" }
+    let step = all[all.len() - 1].clone()
+    let dir = "${undo_dir(home, p)}/${step.n}"
+    let makes: Vec<Option<Make>> = []
+    for i in 0..step.files.len() {
+        let f: view Touched = step.files[i]
+        let at = at_of(home, p, f.whose, f.path)
+        let there = is_kind(at, false)
+        if there == f.has && (!there || same(at, "$dir/$i.now")) {
+            makes.push(.None)
+            continue
+        }
+        let name: str = match f.whose { .Yours => f.path.clone(), .Start => f.path.clone(), .Agent => "The agent's ${f.path}" }
+        let no = "$name has changed since, in the same place. Change it back by hand, or undo your own change first."
+        if !there || !f.had || !f.has { return no }
+        let now = std.sys.Fs.read_text(at) ?? return no
+        let after = std.sys.Fs.read_text("$dir/$i.now") ?? return no
+        let before = std.sys.Fs.read_text("$dir/$i.was") ?? return no
+        let both = merge(cut(after), cut(now), cut(before)) ?? return no
+        makes.push(.Some(.Text(as_file(both, now))))
+    }
+    for i in 0..step.files.len() {
+        if makes[i] is .Some(m) { become(at_of(home, p, step.files[i].whose, step.files[i].path), m)? } else { place(home, p, step, i, "was")? }
+    }
+    std.sys.Fs.remove_tree(dir)?
+    ""
+}
+
+// ---- trying it first ----
+
+@derive(std.Json)
+struct CheckReport { ok: bool = false, diagnostics: Vec<str> = [], message: str = "" }
+
+/// What `blood check` says about your files with this plan carried out, tried in a copy. Nothing means it's fine, or there's
+/// nothing for `blood` to check.
+pub fn try_out(home: str, p: Proposal, plan: Plan) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if !is_kind("${p.root}/package.blood", false) && !is_kind("${p.root}/workspace.blood", false) { return [] }
+    let dir = "$home/${p.id}/trial"
+    // What Git ignores often holds secrets, and an agent could look in here. Problems that come from leaving it out are
+    // there without the plan as well.
+    let known: Set<str> = Set.new()
+    for f in choose(p.root).0 { let _ = known.insert(f.clone()) }
+    let own: Set<str> = Set.new()
+    for f in mirror.files(p.root) { if !known.contains(f.path) { let _ = own.insert(f.path.clone()) } }
+    mirror.sync(p.root, dir, own)?
+    let put: Vec<str> = []
+    for s in plan.shifts {
+        if s.whose != .Yours { continue }
+        become("$dir/${s.path}", s.make)?
+        put.push(s.path.clone())
+    }
+    let said = check_in(dir)
+    // Files that were changed for this are as new as yours, so they have to go or the next copy would trust them.
+    for f in put { if is_kind("$dir/$f", false) { std.sys.Fs.remove("$dir/$f")? } }
+    said
+}
+
+fn check_in(dir: str) -> Vec<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("blood")
+    for a in ["--json", "--all-errors", "check"] { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, dir)
+    std.sys.timeout(mut cmd, 300_000_000_000)
+    let o = (try std.sys.Process.run_status(cmd)).ok() ?? return []
+    let r = (try std.json.decode<CheckReport>(o.stdout)).ok() ?? return []
+    if r.ok { return [] }
+    let out: Vec<str> = []
+    for d in r.diagnostics { out.push(d.clone()) }
+    if out.is_empty() { out.push(if r.message.is_empty() { "The project doesn't check" } else { r.message.clone() }) }
+    out
+}
+
+/// What a diagnostic says, without the place, which moves when lines above it do.
+fn gist(d: str) -> str {
+    let line = d.split("\n")[0].trim().clone()
+    let cut = line.rfind(" at ") ?? line.len()
+    line[0..cut].clone()
+}
+
+/// The problems in `after` that weren't there before.
+pub fn fresh_only(before: Vec<str>, after: Vec<str>) -> Vec<str> {
+    let old: Set<str> = Set.new()
+    for d in before { let _ = old.insert(gist(d)) }
+    after.filter { d => !old.contains(gist(d)) }
+}
+
+/// Of the pieces that aren't picked, the ones these problems speak of.
+pub fn named_in(problems: Vec<str>, all: Vec<Piece>, picks: Vec<Pick>) -> Vec<Pick> {
+    let out: Vec<Pick> = []
+    for q in all {
+        if q.what is .Undone || (picks.any { k => k.id == q.id && k.block is .None }) { continue }
+        let name = if (try q.name.rfind(".")).ok() is .Some(d) { q.name[(d + 1)..q.name.len()].clone() } else { q.name.clone() }
+        for d in problems {
+            if speaks_of(d.split("\n")[0], name) {
+                out.push(Pick { id: q.id.clone() })
+                break
+            }
+        }
+    }
+    out
+}
+
+fn is_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' }
+
+fn speaks_of(text: str, name: str) -> bool {
+    let from: u64 = 0
+    if name.is_empty() { return false }
+    loop {
+        let a = from + (text[from..text.len()].find(name) ?? return false)
+        let b = a + name.len()
+        if (a == 0 || !is_word(text.byte(a - 1))) && (b == text.len() || !is_word(text.byte(b))) { return true }
+        from = b
+    }
+}

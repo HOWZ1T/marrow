@@ -42,8 +42,8 @@ fn diff_rows(b: page.Block, s: DiffShape) -> Vec<DiffRow> {
     let i: u64 = 0
     while i < b.lines.len() {
         let side: view str = b.lines[i].side
-        if !s.split || side == "gap" || side.is_empty() {
-            let n = if side == "gap" { 1 } else { s.tall(b.lines[i].text) }
+        if !s.split || side == "gap" || side == "bar" || side.is_empty() {
+            let n = if side == "gap" || side == "bar" { 1 } else { s.tall(b.lines[i].text) }
             out.push(DiffRow { left: .Some(i), right: if s.split && side.is_empty() { .Some(i) } else { .None }, lines: n })
             i += 1
             continue
@@ -93,6 +93,10 @@ fn paint_diff<M>(b: page.Block, x: f32, y: f32, room: f32, w: Widths, mut pen: P
             paint_gap(b.lines[i], x + 1.0, at, room - 2.0, base, mut pen, mut v)
             continue
         }
+        if r.left is .Some(i) && b.lines[i].side == "bar" {
+            paint_bar(b.lines[i], x + 1.0, at, room - 2.0, base, w, mut pen, mut v)
+            continue
+        }
         if s.split {
             if r.left is .Some(i) { paint_diff_line(b, i, s, b.lines[i].old, 0, x + 1.0, at, s.half - 1.0, h, base, pen, mut v) } else { pen.fill(mut v, x + 1.0, at, s.half - 1.0, h, ui.Color.over_srgb(base, p.text, 0.03)) }
             if r.right is .Some(i) { paint_diff_line(b, i, s, b.lines[i].new, 0, x + s.half, at, s.half - 1.0, h, base, pen, mut v) } else { pen.fill(mut v, x + s.half, at, s.half - 1.0, h, ui.Color.over_srgb(base, p.text, 0.03)) }
@@ -106,6 +110,23 @@ fn paint_gap<M>(l: page.DiffLine, x: f32, y: f32, room: f32, base: ui.Color, mut
     pen.fill(mut v, x, y, room, DIFF_LINE, ui.Color.over_srgb(base, p.text, 0.05))
     pen.put(mut v, l.text, x + 14.0, y, room - 20.0, DIFF_LINE, if l.run.is_empty() { p.muted } else { p.accent }, ui.Font { line_height: DIFF_LINE, trim_line_height: false, ..look.face(12.0) })
     if !l.run.is_empty() { pen.hits.push(Hit { x, y, w: room, h: DIFF_LINE, run: l.run.clone(), arg: l.arg.clone() }) }
+}
+
+/// A row about the lines below it, with links at its right end.
+fn paint_bar<M>(l: page.DiffLine, x: f32, y: f32, room: f32, base: ui.Color, w: Widths, mut pen: Pen, mut v: ui.View<M>) {
+    let p = pen.p.clone()
+    let font = ui.Font { line_height: DIFF_LINE, trim_line_height: false, ..look.face(12.0) }
+    pen.fill(mut v, x, y, room, DIFF_LINE, ui.Color.over_srgb(base, p.text, 0.05))
+    pen.put(mut v, l.text, x + 14.0, y, room - 20.0, DIFF_LINE, p.muted, font)
+    let at = x + room - 12.0
+    for i in 0..l.links.len() {
+        let k: view page.Span = l.links[l.links.len() - 1 - i]
+        let wide = w.of(k.text, Face { size: 12.0, bold: false, code: false })
+        at -= wide
+        pen.put(mut v, k.text, at, y, wide + 6.0, DIFF_LINE, p.accent, font)
+        pen.hits.push(Hit { x: at - 6.0, y, w: wide + 12.0, h: DIFF_LINE, run: k.run.clone(), arg: k.arg.clone() })
+        at -= 18.0
+    }
 }
 
 /// A line with its number or numbers, its sign and its code, broken at the edge when it's too long.

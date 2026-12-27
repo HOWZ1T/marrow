@@ -1,0 +1,230 @@
+/// Decisions on a real folder, with a real Git, and with `blood` to check what they lead to.
+namespace marrow.review
+
+priv struct Desk { home: str, root: str, p: Proposal }
+
+priv fn Desk.all(d: Desk) -> Vec<Piece> needs { std.sys.Fs, std.sys.Process } {
+    let seen = Seen.new()
+    read_pieces(d.home, d.p, changes(d.home, d.p, mut seen))
+}
+
+priv fn id_of(all: Vec<Piece>, name: str) -> Pick {
+    for q in all { if q.name == name { return Pick { id: q.id.clone() } } }
+    Pick { id: "none" }
+}
+
+priv fn names_in(all: Vec<Piece>) -> str {
+    let out: str = ""
+    for q in all { out.push("${q.name} ") }
+    out
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "(none)" }
+
+priv const LIB: str = "namespace shop\n\npub const LIMIT: u64 = 5\n\npub fn fits(n: u64) -> bool { n <= LIMIT }\n\npub fn twice(n: u64) -> u64 { n + n }\n"
+
+priv fn started(at: str) -> Desk needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let root = "$at/shop"
+    let home = "$at/home"
+    put("$root/package.blood", "Package {\n    name: \"shop\"\n    version: \"0.1.0\"\n    caps: []\n}\n")
+    put("$root/lib.blood", LIB)
+    put("$root/notes.txt", "one\ntwo\nthree\n")
+    put("$root/.gitignore", ".env\n")
+    put("$root/.env", "KEY=1\n")
+    let _ = git(root, ["init", "-q"])
+    let p = create(home, root, "Change it")?
+    Desk { home, root, p }
+}
+
+test "accepting a piece changes your file, and only the rest is left to review" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("decide")?
+        let went: Option<()> = try case1(dir.path())
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv fn case1(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let d = started(at)?
+    put("${d.p.copy}/lib.blood", LIB.replace("= 5", "= 9").replace("n + n", "n * 2"))
+    put("${d.p.copy}/new.txt", "hello\n")
+    // Meanwhile you wrote something of your own.
+    put("${d.root}/lib.blood", LIB.replace("pub fn fits", "/// Whether it fits.\npub fn fits"))
+    let all = d.all()
+    assert names_in(all) == "LIMIT twice new.txt "
+    let plan = plan_accept(d.home, d.p, all, [id_of(all, "twice"), id_of(all, "new.txt")], false)
+    assert plan.clash.is_empty() && plan.why == ""
+    assert try_out(d.home, d.p, plan)?.is_empty()
+    // Trying it touches nothing, and what Git ignores isn't in the copy it's tried in.
+    assert !read("${d.root}/lib.blood").contains("n * 2")
+    assert read("${d.home}/${d.p.id}/trial/.env") == "(none)"
+    let _ = carry_out(d.home, d.p, plan, "accept", "2 changes", 2)?
+    assert read("${d.root}/lib.blood") == LIB.replace("pub fn fits", "/// Whether it fits.\npub fn fits").replace("n + n", "n * 2")
+    assert read("${d.root}/new.txt") == "hello\n"
+    assert names_in(d.all()) == "LIMIT "
+    // The agent changes it again, so it's back.
+    put("${d.p.copy}/lib.blood", LIB.replace("= 5", "= 9").replace("n + n", "n * 2 + 0"))
+    assert names_in(d.all()) == "LIMIT twice "
+}
+
+test "undo takes back the last step, and leaves what you did since" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("decide")?
+        let went: Option<()> = try case2(dir.path())
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv fn case2(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let d = started(at)?
+    put("${d.p.copy}/lib.blood", LIB.replace("n + n", "n * 2"))
+    std.sys.Fs.remove("${d.p.copy}/notes.txt")?
+    let all = d.all()
+    let _ = carry_out(d.home, d.p, plan_accept(d.home, d.p, all, all.map { q => Pick { id: q.id.clone() } }, false), "accept", "everything", all.len())?
+    assert d.all().is_empty()
+    assert read("${d.root}/notes.txt") == "(none)"
+    assert steps(d.home, d.p).len() == 1
+    put("${d.root}/lib.blood", read("${d.root}/lib.blood").replace("LIMIT: u64 = 5", "LIMIT: u64 = 6"))
+    assert undo(d.home, d.p)? == ""
+    assert read("${d.root}/lib.blood") == LIB.replace("= 5", "= 6")
+    assert read("${d.root}/notes.txt") == "one\ntwo\nthree\n"
+    assert names_in(d.all()) == "twice notes.txt "
+    assert undo(d.home, d.p)? == "There's nothing to undo"
+}
+
+test "rejecting changes the copy and never your files" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("decide")?
+        let went: Option<()> = try case3(dir.path())
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv fn case3(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let d = started(at)?
+    put("${d.p.copy}/lib.blood", LIB.replace("= 5", "= 9").replace("n + n", "n * 2"))
+    put("${d.p.copy}/new.txt", "hello\n")
+    let all = d.all()
+    let _ = carry_out(d.home, d.p, plan_reject(d.home, d.p, all, [id_of(all, "LIMIT"), id_of(all, "new.txt")]), "reject", "2 changes", 2)?
+    assert read("${d.p.copy}/lib.blood") == LIB.replace("n + n", "n * 2")
+    assert read("${d.p.copy}/new.txt") == "(none)"
+    assert read("${d.root}/lib.blood") == LIB
+    assert names_in(d.all()) == "twice "
+    assert undo(d.home, d.p)? == ""
+    assert names_in(d.all()) == "LIMIT twice new.txt "
+}
+
+test "what you both changed waits for you to choose" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("decide")?
+        let went: Option<()> = try case4(dir.path())
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv fn case4(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let d = started(at)?
+    put("${d.p.copy}/lib.blood", LIB.replace("n + n", "n * 2"))
+    put("${d.root}/lib.blood", LIB.replace("n + n", "2 * n"))
+    let all = d.all()
+    let pick = [id_of(all, "twice")].to_vec()
+    let plan = plan_accept(d.home, d.p, all, pick, false)
+    assert plan.clash.len() == 1 && plan.shifts.is_empty()
+    // Yours stays, and it's settled.
+    let _ = carry_out(d.home, d.p, plan_keep(d.home, d.p, all, pick), "keep", "twice", 1)?
+    assert read("${d.root}/lib.blood").contains("2 * n") && d.all().is_empty()
+    assert undo(d.home, d.p)? == ""
+    // The agent's goes over yours.
+    let _ = carry_out(d.home, d.p, plan_accept(d.home, d.p, all, pick, true), "accept", "twice", 1)?
+    assert read("${d.root}/lib.blood").contains("n * 2") && d.all().is_empty()
+}
+
+test "a piece that needs another one says so" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("decide")?
+        let went: Option<()> = try case5(dir.path())
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv fn case5(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let d = started(at)?
+    put("${d.p.copy}/lib.blood", LIB.replace("n <= LIMIT", "n <= limit()").replace("pub fn twice", "pub fn limit() -> u64 { LIMIT * 2 }\n\npub fn twice"))
+    let all = d.all()
+    let pick = [id_of(all, "fits")].to_vec()
+    let said = try_out(d.home, d.p, plan_accept(d.home, d.p, all, pick, false))?
+    assert said.len() == 1
+    let none = Plan {}
+    assert fresh_only(try_out(d.home, d.p, none)?, said).len() == 1
+    let more = named_in(said, all, pick)
+    assert more.len() == 1 && more[0].id.ends_with("fn shop limit")
+    pick.push(more[0].clone())
+    assert try_out(d.home, d.p, plan_accept(d.home, d.p, all, pick, false))?.is_empty()
+}
+
+test "from the buttons: accept, answer a question, reject and undo" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("decide")?
+        let went: Option<()> = try buttons(dir.path())
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv fn press(mut s: State, run: str, arg: str, unsaved: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let said: str = ""
+    for a in s.hear(marrow_plugin.Event { on: "run", run: run.clone(), arg: arg.clone(), unsaved: unsaved.clone() }) { if a.verb == "note" || a.verb == "reload" { said.push("${a.verb} ${a.text}|") } }
+    said
+}
+
+priv fn buttons(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let d = started(at)?
+    put("${d.p.copy}/lib.blood", LIB.replace("n <= LIMIT", "n <= limit()").replace("pub fn twice", "pub fn limit() -> u64 { LIMIT * 2 }\n\npub fn twice").replace("n + n", "n * 2"))
+    let s = State {}
+    let _ = s.hear(marrow_plugin.Event { on: "start", home: d.home.clone(), root: d.root.clone() })
+    let _ = press(mut s, "review.open", d.p.id, [])
+    assert names_in(s.pieces) == "fits twice limit "
+    let fits = id_of(s.pieces, "fits").id
+    assert press(mut s, "review.accept", fits, ["${d.root}/lib.blood"]).contains("haven't saved")
+    assert press(mut s, "review.accept", fits, []) == "note |"
+    let a = s.screen.asked ?? Asked { kind: "", picks: [], name: "" }
+    assert a.kind == "needs" && a.others == "limit"
+    assert read("${d.root}/lib.blood") == LIB
+    assert press(mut s, "review.accept", "$fits\n${a.more[0].id}", []) == "reload |note Accepted fits and limit. They're in your files now.|"
+    assert names_in(s.pieces) == "twice " && (s.screen.asked is .None)
+    let last = s.pieces[0].id.clone()
+    assert press(mut s, "review.reject", last, []).contains("Rejected twice")
+    assert s.pieces.is_empty() && s.screen.done.len() == 2
+    assert press(mut s, "review.undo", "", []) == "note twice is back to review|"
+    assert press(mut s, "review.undo", "", []).starts_with("reload ")
+    assert read("${d.root}/lib.blood") == LIB
+    // One you changed too.
+    put("${d.root}/lib.blood", LIB.replace("n + n", "2 * n"))
+    let two = id_of(s.pieces, "twice").id
+    let _ = press(mut s, "review.accept", two, [])
+    let b = s.screen.asked ?? Asked { kind: "", picks: [], name: "" }
+    assert b.kind == "clash" && b.lines.len() == 2
+    assert press(mut s, "review.keep-mine", write_picks(b.picks), []) == "note Kept your own version of twice.|"
+    // Nothing happens when the agent has just gone on.
+    put("${d.p.copy}/lib.blood", "${read("${d.p.copy}/lib.blood")}\npub fn more() {}\n")
+    assert press(mut s, "review.accept", fits, []).contains("The agent changed something just now")
+    // Deleting it takes two presses.
+    assert press(mut s, "review.finish", d.p.id, []).contains("Press again")
+    let _ = press(mut s, "review.finish", d.p.id, [])
+    assert s.list.is_empty()
+}
+
+test "nothing gets into a repository's own files" {
+    for bad in [".git/hooks/pre-commit", ".GIT/config", "a/.Git./x", "git~1/hooks/x", "a:b", ".git /x", "a//b"] { assert is_trap(bad) }
+    for good in ["src/a.blood", ".github/workflows/x.yml", ".gitignore", "digit/a"] { assert !is_trap(good) }
+}
+
+test "picks survive the trip through a button" {
+    let picks: Vec<Pick> = [Pick { id: "a.blood#fn x y" }, Pick { id: "b.txt#file", block: .Some(3) }]
+    assert read_picks(write_picks(picks)) == picks
+}

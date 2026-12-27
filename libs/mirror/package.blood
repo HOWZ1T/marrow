@@ -1,0 +1,6 @@
+/// `mirror`: keep a second copy of a project's folder up to date, to try things in without touching the first.
+Package {
+    name: "mirror"
+    version: "0.1.0"
+    caps: [.Fs]
+}

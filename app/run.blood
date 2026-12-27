@@ -175,7 +175,9 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
                 a.desk.note = "No command is called $run"
                 return
             }
+            let _ = a.save_all()
             let e = a.event("run")
+            for d in a.desk.editor.docs { if d.buf.is_dirty() { e.unsaved.push(words.slashes(d.path)) } }
             e.run = run.clone()
             e.arg = arg.clone()
             if a.desk.editor.has_doc() {

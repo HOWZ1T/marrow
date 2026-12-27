@@ -1,0 +1,23 @@
+namespace mirror
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "(none)" }
+
+test "a copy follows its folder, and leaves the caller's own files alone" {
+    provide { std.sys.MemFs } {
+        put("/p/a.blood", "a")?
+        put("/p/src/b.blood", "b")?
+        put("/p/.git/config", "x")?
+        put("/p/target/out", "x")?
+        let own: Set<str> = Set.new()
+        let _ = own.insert("src/b.blood")
+        sync("/p", "/c", own)?
+        assert read("/c/a.blood") == "a" && read("/c/src/b.blood") == "(none)"
+        assert !(std.sys.Fs.exists("/c/.git")?) && !(std.sys.Fs.exists("/c/target")?)
+        put("/c/src/b.blood", "mine")?
+        put("/c/old.blood", "gone from the project")?
+        put("/p/a.blood", "longer")?
+        sync("/p", "/c", own)?
+        assert read("/c/a.blood") == "longer" && read("/c/src/b.blood") == "mine" && read("/c/old.blood") == "(none)"
+        assert files("/p").map { f => f.path.clone() } == ["a.blood", "src/b.blood"]
+    }
+}

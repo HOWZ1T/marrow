@@ -28,7 +28,8 @@ pub struct Cells { pub cells: Vec<Cell> = [] }
 /// One line of a `diff` block.
 @derive(std.Json)
 pub struct DiffLine {
-    /// `cut`, `add`, `gap` for lines that were left out, or empty for a line on both sides.
+    /// `cut`, `add`, `gap` for lines that were left out, `bar` for a row of links about the lines below it, or empty for a
+    /// line on both sides.
     @std.Json(omit_empty: true) pub side: str = ""
     /// Its number on each side, from 1. 0 when it isn't there.
     pub old: u64 = 0
@@ -39,6 +40,8 @@ pub struct DiffLine {
     /// What a press on a `gap` does.
     @std.Json(omit_empty: true) pub run: str = ""
     @std.Json(omit_empty: true) pub arg: str = ""
+    /// The links of a `bar`, at its right end.
+    @std.Json(omit_empty: true) pub links: Vec<Span> = []
 }
 
 /// A piece of a page, one under the other.

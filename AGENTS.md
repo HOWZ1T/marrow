@@ -25,6 +25,8 @@ Then:
 - `plugins/review` never runs or trusts anything in a proposal's copy: not its Git repository, hooks or settings. It reads
   files, follows no links, and compares with Marrow's own `base`. With a copy open as the project (`App.is_copy`), tests and the
   Git plugin stay off.
+- Every decision in `plugins/review` is a `Plan` first, worked out in full and tried in a copy, and `carry_out` is the only
+  code that writes to the user's files. `take.blood` moves pieces between texts and touches no disk.
 - `plugins/coverage` never touches the project, except for `marrow.json`. It marks a copy in Marrow's own folder. Markers
   never add a line, so a line in the copy is the same line in the project. When Marrow starts with `MARROW_CC` set, it's
   acting as `blood`'s C compiler, and has to pass on everything it isn't there to change.

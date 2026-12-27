@@ -14,6 +14,8 @@ pub struct State {
     screen: Screen = Screen {}
     /// Whether the list of what was left out shows.
     left: bool = false
+    /// The proposal that a second press deletes.
+    armed: str = ""
     /// How every proposal stands, for the list of agents.
     stands: Vec<Stand> = []
     told: str = ""
@@ -24,6 +26,7 @@ pub fn serve() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let s = State {}
     while port.next() is .Some(e) {
         if e.on == "run" && e.run == "review.new" && !e.arg.trim().is_empty() { marrow_plugin.send(note("Copying the project...")) }
+        if e.on == "run" && e.run == "review.accept" { marrow_plugin.send(note("Checking that it fits your project...")) }
         for a in s.hear(e) { marrow_plugin.send(a) }
     }
 }
@@ -157,6 +160,30 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             let _ = s.screen.users.insert(e.arg.clone(), move list)
             s.both("refresh", "")
         }
+        "review.accept" => s.accept(e, false, false)
+        "review.accept-anyway" => s.accept(e, true, false)
+        "review.take-theirs" => s.accept(e, true, true)
+        "review.keep-mine" => s.decide("keep", read_picks(e.arg), false)
+        "review.reject" => s.decide("reject", read_picks(e.arg), false)
+        "review.cancel" => {
+            s.screen.asked = .None
+            s.both("refresh", "")
+        }
+        "review.undo" => s.take_back(e)
+        "review.finish" => {
+            if s.armed != e.arg {
+                s.armed = e.arg.clone()
+                return [note("This deletes the proposal and its copy. What you accepted stays. Press again to go ahead.")]
+            }
+            s.armed = ""
+            let id = s.at.clone()
+            let gone = try forget(s.home, e.arg)
+            s.list = all(s.home, s.root)
+            s.choose("")
+            let out = [marrow_plugin.Act { verb: "close", id: "review-$id" }, s.panel()].to_vec()
+            if gone.is_err() { out.push(note("Some of the copy is in use, so it's still there. Close what uses it, then delete it from the Review panel.")) }
+            out
+        }
         "review.left" => {
             s.left = !s.left
             [s.panel()]
@@ -171,6 +198,153 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
         }
         _ => []
     }
+}
+
+/// The names of some pieces, in a few words.
+fn State.names_of(s: State, picks: Vec<Pick>) -> str {
+    let out: Vec<str> = []
+    for k in picks { for q in s.pieces { if q.id == k.id && !out.contains(q.name) { out.push(q.name.clone()) } } }
+    if out.is_empty() { return "this" }
+    if out.len() > 3 { return count(picks.len(), "change") }
+    let said = out[0].clone()
+    for i in 1..out.len() { said.push(if i + 1 == out.len() { " and ${out[i]}" } else { ", ${out[i]}" }) }
+    said
+}
+
+/// Accept pieces: see whether they go with your own work, try them on a copy, and only then change your files. `sure` skips
+/// the trial, and `theirs` lets the agent's side win.
+fn State.accept(mut s: State, e: marrow_plugin.Event, sure: bool, theirs: bool) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    let i = s.open() ?? return []
+    // The agent may have gone on since the page was drawn. What you accept is what you saw.
+    if s.look() { return s.told("The agent changed something just now, so nothing was accepted. Have another look.") }
+    let picks = read_picks(e.arg)
+    let p = s.list[i].clone()
+    s.screen.asked = .None
+    let plan = plan_accept(s.home, p, s.pieces, picks, theirs)
+    if !plan.why.is_empty() { return s.told(plan.why) }
+    for f in plan.shifts { if f.whose == .Yours && e.unsaved.contains("${p.root}/${f.path}") { return s.told("${f.path} has changes you haven't saved. Save it first.") } }
+    let left = plan.clash.clone()
+    if !left.is_empty() {
+        if picks.len() == 1 {
+            s.screen.asked = .Some(s.clash_of(p, picks))
+            return s.quietly(left[0])
+        }
+        picks.retain { k => !left.contains(k.id) }
+        if picks.is_empty() { return s.told("You changed all of these too, so each one needs you to choose. Accept them one by one.") }
+    }
+    if !sure {
+        let said = (try try_out(s.home, p, plan)).ok() ?? { return s.told("Can't make a copy to try this in, so nothing was accepted.") }
+        if !said.is_empty() {
+            let none = Plan {}
+            let new = fresh_only((try try_out(s.home, p, none)).ok() ?? [], said)
+            if !new.is_empty() {
+                s.screen.asked = .Some(s.trouble(p, picks, new))
+                return s.quietly(if picks.len() == 1 { picks[0].id } else { "top" })
+            }
+        }
+    }
+    let out = s.decide("accept", picks, theirs)
+    if !left.is_empty() { out.push(note("Accepted ${count(picks.len(), "change")}. You changed the other ${if left.len() == 1 { "one" } else { "${left.len()}" }} too, so choose for ${if left.len() == 1 { "it" } else { "each" }}.")) }
+    out
+}
+
+/// Show the page at a place, and nothing in the status bar any more.
+fn State.quietly(s: State, at: str) -> Vec<marrow_plugin.Act> {
+    let out = s.both("refresh", at)
+    out.push(note(""))
+    out
+}
+
+fn State.told(s: State, text: str) -> Vec<marrow_plugin.Act> {
+    let out = s.both("refresh", "")
+    out.push(note(text))
+    out
+}
+
+/// What goes wrong with these pieces, and the others that would make it right, when there are any.
+fn State.trouble(s: State, p: Proposal, picks: Vec<Pick>, problems: Vec<str>) -> Asked needs { std.sys.Fs, std.sys.Process } {
+    let name = s.names_of(picks)
+    let all = picks.clone()
+    let said = problems.clone()
+    for _ in 0..4u64 {
+        let more = named_in(said, s.pieces, all)
+        if more.is_empty() { break }
+        for m in more { all.push(m.clone()) }
+        let plan = plan_accept(s.home, p, s.pieces, all, false)
+        if !plan.clash.is_empty() || !plan.why.is_empty() { break }
+        said = (try try_out(s.home, p, plan)).ok() ?? { break }
+        if said.is_empty() {
+            let extra = all[picks.len()..all.len()].to_vec()
+            let others = s.names_of(extra)
+            return Asked { kind: "needs", picks: picks.clone(), more: move extra, name, others }
+        }
+    }
+    Asked { kind: "fails", picks: picks.clone(), name, problems: problems.clone() }
+}
+
+/// Your version of a piece beside the agent's.
+fn State.clash_of(s: State, p: Proposal, picks: Vec<Pick>) -> Asked needs { std.sys.Fs } {
+    let out = Asked { kind: "clash", picks: picks.clone(), name: s.names_of(picks) }
+    for q in s.pieces {
+        if q.id != picks[0].id { continue }
+        let mine = std.sys.Fs.read_text("${p.root}/${q.path}") ?? ""
+        let theirs = std.sys.Fs.read_text("${p.copy}/${q.path}") ?? ""
+        out.path = q.path.clone()
+        out.lines = compare(text_of_part(q, mine), text_of_part(q, theirs), 0, 0)
+    }
+    out
+}
+
+/// Carry out a decision, and show what's left.
+fn State.decide(mut s: State, what: str, picks: Vec<Pick>, theirs: bool) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    let i = s.open() ?? return []
+    if what != "accept" && s.look() { return s.told("The agent changed something just now, so nothing happened. Have another look.") }
+    let p = s.list[i].clone()
+    let name = s.names_of(picks)
+    let todo = match what { "accept" => plan_accept(s.home, p, s.pieces, picks, theirs), "reject" => plan_reject(s.home, p, s.pieces, picks), _ => plan_keep(s.home, p, s.pieces, picks) }
+    s.screen.asked = .None
+    if !todo.why.is_empty() { return s.told(todo.why) }
+    if todo.shifts.is_empty() { return s.told("There's nothing to do for $name") }
+    let step = (try carry_out(s.home, p, todo, what, name, picks.len())).ok() ?? { return s.told("A file couldn't be written, so everything is as it was.") }
+    // A decided piece is no longer one you've seen or not.
+    s.looks.retain { l => !(picks.any { k => k.id == l.id }) }
+    let _ = save_looks(s.home, p.id, s.looks)
+    s.again()
+    let out = s.both("refresh", "")
+    let yours = step.files.any { f => f.whose == .Yours }
+    if yours { out.push(marrow_plugin.Act { verb: "reload", arg: "check" }) }
+    out.push(note(match what { "accept" => if picks.len() == 1 { "Accepted $name. It's in your files now." } else { "Accepted $name. They're in your files now." }, "reject" => "Rejected $name. The agent's copy is back to how it was there.", _ => "Kept your own version of $name." }))
+    out
+}
+
+/// Read everything again after a decision.
+fn State.again(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    let i = s.open() ?? return
+    s.seen = Seen.new()
+    s.changes = []
+    let _ = s.look()
+    if s.changes.is_empty() { s.pieces = [] }
+    s.screen.done = steps(s.home, s.list[i])
+}
+
+fn State.take_back(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    let i = s.open() ?? return []
+    let p = s.list[i].clone()
+    if s.screen.done.is_empty() { return s.told("There's nothing to undo") }
+    let last = s.screen.done[s.screen.done.len() - 1].clone()
+    let mine = false
+    for f in last.files {
+        if f.whose != .Yours { continue }
+        mine = true
+        if e.unsaved.contains("${p.root}/${f.path}") { return s.told("${f.path} has changes you haven't saved. Save it first.") }
+    }
+    let why = (try undo(s.home, p)).ok() ?? "A file couldn't be written, so the undo stopped"
+    s.screen.asked = .None
+    s.again()
+    let out = s.both("refresh", "")
+    if mine { out.push(marrow_plugin.Act { verb: "reload", arg: "check" }) }
+    out.push(note(if why.is_empty() { "${last.title} is back to review" } else { why }))
+    out
 }
 
 /// Mark a piece, or all of them, as seen. A piece that has the mark loses it.
@@ -199,6 +373,8 @@ fn State.choose(mut s: State, id: str) needs { std.sys.Fs, std.sys.Process } {
     s.screen.open = Set.new()
     s.screen.users = Map.new()
     s.looks = if id.is_empty() { [] } else { load_looks(s.home, id) }
+    s.screen.asked = .None
+    s.screen.done = if s.open() is .Some(i) { steps(s.home, s.list[i]) } else { [] }
     let _ = s.look()
 }
 

@@ -47,7 +47,7 @@ pub fn Job.close(move j: Job) needs { std.sys.Process } {
 pub fn Measure.start(mut m: Measure, mut j: Job) -> Went needs { std.sys.Fs, std.sys.Process } {
     let copy = "${m.home}/copy"
     m.rounds = 0
-    match try mirror(m.root, copy, m.leave) {
+    match try follow(m.root, copy, m.leave) {
         .Ok(list) => m.list = move list
         .Err(why) => return .Wrong("Can't copy the project: ${why.path} ${why.kind}")
     }

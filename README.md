@@ -36,8 +36,11 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
   for an agent to work in. Your files don't change. Start any agent in the copy: **Terminal there** opens one in the right folder.
   **Review** shows what the agent did, by definition, side by side or inline, and who uses what it changed. Mark what
   you've seen, and next time look at only what's new. **Open the copy** opens it as a project of its own, without running its
-  tests or Git, since the agent may have changed those. Accepting changes comes next: see
-  [docs/agent-review.md](docs/agent-review.md).
+  tests or Git, since the agent may have changed those.
+- **Accept or reject.** Decide on one block, a definition, a file or everything. Marrow first tries an accept on a copy of
+  your project: if a change needs another one to compile, it offers both. Your own edits to the same file stay, and where you
+  both changed the same lines it shows the two and you choose. **Undo the last one** takes back one step after another. How it
+  all works is in [docs/agent-review.md](docs/agent-review.md).
 - **Run, build and test.** **Run** and **Build** at the top right start the project's program in a terminal of its own, where
   you can type to it, and **Stop** ends it. With several programs, Marrow asks once which one you mean. The triangle beside a
   test runs that test, the double one at the top of a file runs all of its tests, and the one beside `main` runs the program.

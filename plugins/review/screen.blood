@@ -16,6 +16,9 @@ pub struct Screen {
     pub open: Set<str> = Set.new()
     /// Who uses a definition, by its full name, once asked.
     pub users: Map<str, Vec<User>> = Map.new()
+    /// What you've decided so far, and what's waiting for an answer.
+    pub done: Vec<Step> = []
+    pub asked: Option<Asked> = .None
 }
 
 /// A definition that uses another.
@@ -39,17 +42,28 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
     let list = if s.fresh { since(all, looks) } else { all.clone() }
     let out: Vec<page.Block> = [page.Block { kind: "heading", level: 1, id: "top", spans: [say(p.title)] }]
     if all.is_empty() && list.is_empty() {
+        if !s.done.is_empty() {
+            out.push(page.Block { kind: "text", spans: [page.Span { text: "Nothing is left to decide.", bold: true }, say(" ${tally(s.done)} The agent can go on in the copy, and new changes show up here.")] })
+            out.push(page.Block { kind: "actions", buttons: [link("Undo the last one", "review.undo", ""), link("Open a terminal there", "terminal.open", p.copy), link("Delete the proposal", "review.finish", p.id)] })
+            return out
+        }
         out.push(page.Block { kind: "text", spans: [say("Nothing has changed in the copy yet. Start an agent there, and its changes show up here by themselves.")] })
         out.push(page.Block { kind: "actions", buttons: [link("Open a terminal there", "terminal.open", p.copy), link("Copy the path", "clip.copy", p.copy)] })
         return out
     }
-    out.push(page.Block { kind: "text", spans: [say(summary(all, looks))] })
+    out.push(page.Block { kind: "text", spans: [say("${summary(all, looks)}${if s.done.is_empty() { "" } else { " ${tally(s.done)}" }}")] })
+    let every: Vec<Pick> = []
+    for q in all { if !(q.what is .Undone) { every.push(Pick { id: q.id.clone() }) } }
     let bar: Vec<page.Span> = [
+        page.Span { text: "Accept everything", bold: true, run: "review.accept", arg: write_picks(every) }
+        link("Reject everything", "review.reject", write_picks(every))
         link(if s.split { "Show inline" } else { "Show side by side" }, "review.split", "")
         link(if s.fresh { "Show everything" } else { "Show only what's new" }, "review.fresh", "")
     ]
     if (all.any { q => !is_seen(looks, q) }) { bar.push(link("Mark all as seen", "review.seen-all", "")) }
+    if !s.done.is_empty() { bar.push(link("Undo the last one", "review.undo", "")) }
     out.push(page.Block { kind: "actions", buttons: move bar })
+    if s.asked is .Some(a) && a.picks.len() != 1 { show_asked(a, s, mut out) }
     if list.is_empty() { out.push(page.Block { kind: "text", spans: [say("Nothing is new since you last looked.")] }) }
     let last: str = ""
     for q in list {
@@ -62,6 +76,7 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
         }
         show_piece(q, p, is_seen(looks, q), s, mut out)
     }
+    if !s.fresh { show_files(all, mut out) }
     out
 }
 
@@ -82,6 +97,10 @@ pub fn summary(all: Vec<Piece>, looks: Vec<Look>) -> str {
 fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, mut out: Vec<page.Block>) {
     let shut = seen && !s.open.contains(q.id)
     let buttons: Vec<page.Span> = []
+    if !(q.what is .Undone) {
+        buttons.push(link("Accept", "review.accept", q.id))
+        buttons.push(link("Reject", "review.reject", q.id))
+    }
     if !q.full.is_empty() && !shut { buttons.push(link("Who uses it", "review.users", q.full)) }
     if seen { buttons.push(link(if shut { "Show" } else { "Hide" }, "review.open-piece", q.id)) }
     buttons.push(link(if q.what is .Undone { "OK" } else if seen { "Not seen" } else { "Mark as seen" }, "review.seen", q.id))
@@ -93,6 +112,7 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, mut out: Vec<page.Bl
         spans.push(page.Span { text: q.path.clone(), code: true, run: if there { "go.place" } else { "" }, arg: "${p.copy}/${q.path}:${q.line}:1" })
     }
     out.push(page.Block { kind: "heading", level: 4, id: q.id.clone(), mark: if seen { "check" } else { q.icon.clone() }, spans: move spans, buttons: move buttons })
+    if s.asked is .Some(a) && a.picks.len() == 1 && a.picks[0].id == q.id { show_asked(a, s, mut out) }
     if shut { return }
     if !q.from.is_empty() { out.push(page.Block { kind: "text", spans: [say("It moved here from "), page.Span { text: q.from.clone(), code: true }, say(", unchanged.")] }) }
     else if q.what is .Moved { out.push(page.Block { kind: "text", spans: [say("It moved within the file, unchanged.")] }) }
@@ -101,7 +121,7 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, mut out: Vec<page.Bl
     if q.what is .Moved | .Undone || q.lines.is_empty() { return }
     // With nothing on one side there's nothing to set beside it.
     let both = q.count(.Cut) > 0 && q.count(.Add) > 0
-    out.push(page.Block { kind: "diff", lang: ext_of(q.path), split: s.split && both, lines: shown(q, s.open) })
+    out.push(page.Block { kind: "diff", lang: ext_of(q.path), split: s.split && both, lines: if s.fresh || q.blocks() < 2 { shown(q, s.open) } else { with_bars(q, shown(q, s.open)) } })
 }
 
 fn ext_of(path: str) -> str {
@@ -167,6 +187,28 @@ pub fn shown(q: Piece, open: Set<str>) -> Vec<page.DiffLine> {
     out
 }
 
+/// Above each block of changed lines, what you can do with only that one.
+fn with_bars(q: Piece, lines: Vec<page.DiffLine>) -> Vec<page.DiffLine> {
+    let out: Vec<page.DiffLine> = []
+    let all = q.blocks()
+    // A block cut off by a gap still counts, so number them from the piece's own lines.
+    let at: Map<str, u64> = Map.new()
+    let n: u64 = 0
+    for i in 0..q.lines.len() {
+        if q.lines[i].side is .Same || (i > 0 && q.lines[i - 1].side != .Same) { continue }
+        let _ = at.insert("${q.lines[i].old} ${q.lines[i].new}", n)
+        n += 1
+    }
+    for l in lines {
+        if (l.side == "cut" || l.side == "add") && at.get_view("${l.old} ${l.new}") is .Some(k) {
+            let arg = write_picks([Pick { id: q.id.clone(), block: .Some(k.to_owned()) }])
+            out.push(page.DiffLine { side: "bar", text: "Block ${k.to_owned() + 1} of $all", links: [link("Accept block", "review.accept", arg), link("Reject block", "review.reject", arg)] })
+        }
+        out.push(l.clone())
+    }
+    out
+}
+
 /// Where lines were replaced one for one, mark the words that differ.
 fn mark_words(mut lines: Vec<page.DiffLine>) {
     let i: u64 = 0
@@ -201,4 +243,85 @@ pub fn users_of(root: str, full: str) -> Option<Vec<User>> needs { std.sys.Proce
     std.sys.timeout(mut cmd, 30_000_000_000)
     let o = (try std.sys.Process.run_status(cmd)).ok() ?? return .None
     if (try std.json.decode<UserReport>(o.stdout)).ok() is .Some(r) && o.stdout.contains("\"callers\"") { .Some(r.callers.clone()) } else { .None }
+}
+
+// ---- questions ----
+
+/// Something you have to settle before a decision goes ahead.
+pub struct Asked {
+    /// `needs`, `fails` or `clash`.
+    pub kind: str
+    /// What it's about: the picks, and what else they need.
+    pub picks: Vec<Pick>
+    pub more: Vec<Pick> = []
+    /// Their names.
+    pub name: str
+    pub others: str = ""
+    /// What goes wrong.
+    pub problems: Vec<str> = []
+    /// Your version against the agent's.
+    pub lines: Vec<Line> = []
+    pub path: str = ""
+}
+
+/// The question, for right below what it's about, or for the top when it's about several pieces.
+fn show_asked(a: Asked, s: Screen, mut out: Vec<page.Block>) {
+    let mine = write_picks(a.picks)
+    let cancel = link("Cancel", "review.cancel", "")
+    match a.kind {
+        "needs" => {
+            out.push(page.Block { kind: "text", spans: [page.Span { text: "${a.name} needs ${a.others}", bold: true }, say(" to compile in your project.")] })
+            let both = a.picks.clone()
+            for m in a.more { both.push(m.clone()) }
+            out.push(page.Block { kind: "actions", buttons: [page.Span { text: if a.more.len() == 1 { "Accept both" } else { "Accept them all" }, bold: true, run: "review.accept", arg: write_picks(both) }, link("Accept only this", "review.accept-anyway", mine), cancel] })
+        }
+        "fails" => {
+            out.push(page.Block { kind: "text", spans: [page.Span { text: "With this accepted, your project won't check.", bold: true }, say(" Nothing has changed yet.")] })
+            for i in 0..(if a.problems.len() > 3 { 3 } else { a.problems.len() }) { out.push(page.Block { kind: "item", mark: "-", spans: [page.Span { text: short_problem(a.problems[i]), code: true }] }) }
+            if a.problems.len() > 3 { out.push(page.Block { kind: "text", spans: [say("And ${count(a.problems.len() - 3, "more problem")}.")] }) }
+            out.push(page.Block { kind: "actions", buttons: [link("Accept anyway", "review.accept-anyway", mine), cancel] })
+        }
+        _ => {
+            out.push(page.Block { kind: "text", spans: [page.Span { text: "You changed ${a.name} too since this proposal started.", bold: true }, say(" On the left is yours, and on the right the agent's.")] })
+            if !a.lines.is_empty() { out.push(page.Block { kind: "diff", lang: ext_of(a.path), split: s.split, lines: a.lines.map { l => page.DiffLine { side: match l.side { .Same => "", .Cut => "cut", .Add => "add" }, old: l.old, new: l.new, text: l.text.clone() } } }) }
+            out.push(page.Block { kind: "actions", buttons: [link("Keep mine", "review.keep-mine", mine), link("Take the agent's", "review.take-theirs", mine), cancel] })
+        }
+    }
+}
+
+/// A diagnostic's first line, without the stage it came from.
+fn short_problem(d: str) -> str {
+    let line = d.split("\n")[0].clone()
+    let at = line.find("rejected ") ?? return line
+    line[(at + 9)..line.len()].clone()
+}
+
+fn tally(done: Vec<Step>) -> str {
+    let yes: u64 = 0
+    let no: u64 = 0
+    let kept: u64 = 0
+    for s in done { match s.what { "accept" => yes += s.count, "reject" => no += s.count, _ => kept += s.count } }
+    let out: Vec<str> = []
+    if yes > 0 { out.push("accepted ${count(yes, "change")}") }
+    if no > 0 { out.push("rejected ${if yes > 0 { "$no" } else { count(no, "change") }}") }
+    if kept > 0 { out.push("kept your own version $kept ${if kept == 1 { "time" } else { "times" }}") }
+    if out.is_empty() { return "" }
+    let said = out[0].clone()
+    for i in 1..out.len() { said.push(if i + 1 == out.len() { " and ${out[i]}" } else { ", ${out[i]}" }) }
+    "You've $said."
+}
+
+/// The files that changed, to decide on one as a whole.
+fn show_files(all: Vec<Piece>, mut out: Vec<page.Block>) {
+    let paths: Vec<str> = []
+    for q in all { if !(q.what is .Undone) && !paths.contains(q.path) { paths.push(q.path.clone()) } }
+    if paths.len() < 2 { return }
+    paths.sort()
+    out.push(page.Block { kind: "heading", level: 2, id: "group-files", spans: [say("By file (${paths.len()})")] })
+    for path in paths {
+        let picks: Vec<Pick> = []
+        for q in all { if q.path == path && !(q.what is .Undone) { picks.push(Pick { id: q.id.clone() }) } }
+        let arg = write_picks(picks)
+        out.push(page.Block { kind: "heading", level: 4, spans: [page.Span { text: path.clone(), code: true }, say("\u{2002}${count(picks.len(), "change")}")], buttons: [link("Accept file", "review.accept", arg), link("Reject file", "review.reject", arg)] })
+    }
 }

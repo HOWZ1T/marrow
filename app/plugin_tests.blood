@@ -152,3 +152,16 @@ test "each kind of definition has its own symbol" {
     }
     assert seen.len() == defs.len()
 }
+
+test "plugins' tabs keep their order, whichever starts first" {
+    provide { std.sys.MemFs } {
+        let a = hosted()
+        a.desk.plugins = [Plugin { name: "x", live: true }, Plugin { name: "y", live: true }]
+        let asks: Vec<Ask> = []
+        a.take(1, marrow_plugin.Act { verb: "panel", id: "second", title: "Second", slot: "left" }, mut asks)
+        a.take(0, marrow_plugin.Act { verb: "panel", id: "first", title: "First", slot: "left" }, mut asks)
+        let own: Vec<str> = []
+        for p in a.desk.panels.list { if p.id == "first" || p.id == "second" { own.push("${p.id} ${p.title}") } }
+        assert own == ["first First", "second Second"]
+    }
+}

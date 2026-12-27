@@ -10,16 +10,10 @@ Nothing right now.
 
 ## Todo
 
-### Next
-
-- [ ] **Tasks across projects.** One task that covers several projects, such as a library and the program that uses it. The
-  agent gets a copy of each, and you review them as one change.
-
 ### Reviewing agent changes, in order
 
 How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
-- [ ] **Accept and reject.** By block, definition, file or everything. Partial accepts are checked, and can be undone.
 - [ ] **Notes.** Change requests and questions, sent together or at once. Any note can become a rule in `AGENTS.md`.
 - [ ] **Blood tools for agents.** A tool server that any agent can use: read and answer notes, one definition's source,
   who uses it, checks, tests and the matching guide page.
@@ -31,6 +25,11 @@ How each one works is in [docs/agent-review.md](docs/agent-review.md).
 - [ ] **Agent panel.** Start and talk to an existing agent, such as Claude Code or Codex, inside Marrow.
 - [ ] **Contract first.** The agent proposes signatures, access and test names. You approve those before it writes code.
 - [ ] **Finish.** A summary, a commit of the accepted pieces, and going back to before any round.
+
+### After that
+
+- [ ] **Tasks across projects.** One task that covers several projects, such as a library and the program that uses it. The
+  agent gets a copy of each, and you review them as one change.
 
 ### Everyday editing
 
@@ -71,6 +70,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Accept and reject.** An agent's changes by block, definition, file or all at once. Each accept is tried on a copy first,
+  what you both changed waits for you to choose, and every step can be undone. `done/accept`
 - [x] **Run buttons.** Run, Stop and Build at the top right, and a button beside every test, for one, a file's, or those that
   failed. `done/run-buttons`
 - [x] **Several projects at once.** Several projects open in one window, each with its own files, checks, terminals and Git

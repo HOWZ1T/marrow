@@ -24,8 +24,9 @@ pub struct Piece {
     /// The symbol for its type.
     pub icon: str = ""
     pub what: What
-    /// The file it moved from.
+    /// The file it moved from, and what its going is called there.
     pub from: str = ""
+    pub left: str = ""
     /// The code before and after.
     pub was: str = ""
     pub now: str = ""
@@ -43,10 +44,10 @@ pub fn Piece.count(p: Piece, side: Side) -> u64 {
 }
 
 /// A stretch of a file that belongs together: a definition with the comments above it, or what's before the first.
-priv struct Part { key: str, name: str, full: str, icon: str, from: u64, to: u64, text: str }
+struct Part { key: str, name: str, full: str, icon: str, from: u64, to: u64, text: str }
 
 /// Lines without their endings. Nothing at all is no lines.
-priv fn cut(text: str) -> Vec<str> {
+fn cut(text: str) -> Vec<str> {
     let out: Vec<str> = []
     if text.is_empty() { return out }
     for l in text.split("\n") { out.push(if l.ends_with("\r") { l[0..(l.len() - 1)].clone() } else { l.clone() }) }
@@ -54,7 +55,7 @@ priv fn cut(text: str) -> Vec<str> {
     out
 }
 
-priv fn join(lines: Vec<str>, from: u64, to: u64) -> str {
+fn join(lines: Vec<str>, from: u64, to: u64) -> str {
     let out: str = ""
     for i in from..to {
         if i > from { out.push("\n") }
@@ -70,7 +71,7 @@ fn icon_name(k: outline.DefKind) -> str {
     }
 }
 
-priv fn parts(lines: Vec<str>) -> Vec<Part> {
+fn parts(lines: Vec<str>) -> Vec<Part> {
     let defs = outline.read(lines)
     let starts: Vec<u64> = []
     for i in 0..defs.len() {
@@ -171,7 +172,7 @@ priv fn whole(path: str, was: Option<str>, now: Option<str>) -> Piece {
     p
 }
 
-priv fn ending(text: str) -> str {
+fn ending(text: str) -> str {
     let all: u64 = 0
     let cr: u64 = 0
     for i in 0..text.len() {
@@ -258,6 +259,7 @@ pub fn join_moves(list: Vec<Piece>) -> Vec<Piece> {
                 gone.push(i)
                 q.what = .Moved
                 q.from = o.path.clone()
+                q.left = o.id.clone()
                 q.was = o.was.clone()
                 q.lines = compare(q.was, q.now, o.line - 1, q.line - 1)
                 break

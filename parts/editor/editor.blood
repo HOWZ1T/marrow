@@ -331,6 +331,14 @@ pub fn Editor.take(mut e: Editor, owner: u64, act: marrow_plugin.Act) -> bool {
         }
         "show" => e.show(owner, act, true)
         "refresh" => e.show(owner, act, false)
+        "close" => {
+            let path = "show:$owner:${act.id}"
+            for k in 0..e.docs.len() {
+                if e.docs[k].path != path { continue }
+                e.remove(k)
+                break
+            }
+        }
         "view" => for k in 0..e.docs.len() { if !e.docs[k].read_only && e.docs[k].path == words.slashes(act.path) { e.docs[k].show_page(act.blocks, owner) } }
         "tools" => {
             let path = if act.id.is_empty() { words.slashes(act.path) } else { "show:$owner:${act.id}" }

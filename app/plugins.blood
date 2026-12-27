@@ -150,7 +150,10 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
             for m in act.marks { a.desk.project.paths.push((i, m.clone())) }
         }
         "open" => go_to(mut a, words.slashes(act.path), words.less_one(act.line), words.less_one(act.col))
-        "reload" => a.reload_files()
+        "reload" => {
+            a.reload_files()
+            if act.arg == "check" { asks.push(.Check) }
+        }
         "note" => a.desk.note = act.text.clone()
         "run" => a.act(act.run, act.arg, .Some(i), mut asks, Extent {})
         "watch" => {
