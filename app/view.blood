@@ -15,7 +15,7 @@ pub fn code_id() -> ui.Id { ui.key("root").child("body").child("main").child("ed
 pub fn focus_id(a: App) -> ui.Id {
     if a.menu is .Some(_) { return ui.key("root").child("menus").child("menu-veil") }
     if a.finder is .Some(_) { return ui.key("root").child("finder").child("veil") }
-    if a.home is .Some(_) { ui.key("root").child("under").child("home") } else { code_id() }
+    if a.home is .Some(_) { ui.key("root").child("under").child("start").child("home") } else { code_id() }
 }
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
@@ -40,7 +40,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(p.side_bg), color: .Some(p.text), font: look.face(13.0) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         if a.home is .Some(home) {
-            v.col("under", ui.Box { pad: ui.Insets { left: 0.0, top: commands.MENU_H, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(w, h) }) { mut v => draw_home(a, home, p, w, h - commands.MENU_H, mut v) }
+            v.col("under", ui.Box { pad: ui.Insets { left: 0.0, top: commands.MENU_H, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(w, h) }) { mut v => v.scope("start", from_start, { mut v => home.draw(a.around(), p, w, h - commands.MENU_H, mut v) }) }
             draw_menus(a, p, w, mut v)
             draw_over(a, p, w, mut v)
             return
@@ -91,6 +91,15 @@ fn from_editor(move m: editor.Msg, defs: u64) -> Msg {
         .CloseAt(i) => .CloseAt(i)
         .Act { run, arg, confirm, owner } => .Act { run, arg, confirm, owner }
         other => .Edit(move other)
+    }
+}
+
+/// A message from the start screen.
+fn from_start(move m: start.Msg) -> Msg {
+    match move m {
+        .Key { key, mods } => .Key { key, mods, ext: Extent {} }
+        .Text { text } => .Text { text, ext: Extent {} }
+        .Act { run, arg, confirm } => .Act { run, arg, confirm, owner: .None }
     }
 }
 

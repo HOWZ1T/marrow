@@ -107,3 +107,9 @@ pub fn key_for(c: Command, keys: Map<str, str>) -> str {
     let all = keys_for(c, keys)
     if all.is_empty() { "" } else { all[0].clone() }
 }
+
+/// A command by its name.
+pub fn named(all: Vec<Command>, id: str) -> Option<Command> {
+    for c in all { if c.id == id { return .Some(c.clone()) } }
+    .None
+}

@@ -1,0 +1,237 @@
+/// The start screen: recent projects, a new one, settings and shortcuts. What it asks for, the shell does.
+namespace start
+
+@derive(Copy, Eq)
+pub enum Page { Projects, New, Settings, Keys }
+
+@derive(Copy, Eq)
+pub enum ProjectKind { Program, Library, Workspace }
+
+/// The field that takes the typing on the page for a new project.
+@derive(Copy, Eq)
+pub enum Spot { Name, Place }
+
+@derive(std.Json)
+pub struct Recent {
+    pub path: str
+    /// When it was last opened, in seconds since 1970.
+    pub opened: i64 = 0
+}
+
+pub struct Home {
+    page: Page = .Projects
+    recents: Vec<Recent> = []
+    /// Paths in `recents` that aren't there any more.
+    missing: Vec<str> = []
+    query: str = ""
+    /// Indexes into `recents` that match the query.
+    picks: Vec<u64> = []
+    at: u64 = 0
+    now: i64 = 0
+
+    name: str = ""
+    place: str = ""
+    kind: ProjectKind = .Program
+    git: bool = true
+    spot: Spot = .Name
+    short: Shortcuts = Shortcuts {}
+    /// What's wrong with the form, or why something didn't work.
+    trouble: str = ""
+}
+
+/// What the page is in the middle of.
+pub struct Shortcuts {
+    query: str = ""
+    /// The command waiting for new keys.
+    recording: str = ""
+    /// Keys that another command has. Pressing them again moves them.
+    want: str = ""
+    /// The name for a new profile, while it's being typed.
+    naming: Option<str> = .None
+}
+
+/// What the shell should do after a key.
+pub enum Wish { Open(str), Create, Leave, SaveProfile }
+
+pub enum Msg {
+    /// Keys and typed text. The shell looks for shortcuts first, then passes the rest to `key` and `type_in`.
+    Key { key: ui.KeyIn, mods: ui.Mods }
+    Text { text: str }
+    /// Run a command by name. One with a `confirm` text needs a second press.
+    Act { run: str, arg: str, confirm: str }
+}
+
+/// Show a page, clean of whatever the last one was in the middle of.
+pub fn Home.turn_to(mut h: Home, page: Page) {
+    h.page = page
+    h.trouble = ""
+    h.short = Shortcuts {}
+}
+
+pub fn Home.rank(mut h: Home) {
+    h.picks.clear()
+    h.at = 0
+    if h.query.trim().is_empty() || is_place(h.query) {
+        for i in 0..h.recents.len() { h.picks.push(i) }
+        return
+    }
+    let paths: Vec<str> = []
+    for r in h.recents { paths.push(r.path.clone()) }
+    let m = fuzzy.Matcher.new(.Smart)
+    for r in m.rank_lines(h.query, paths, 0, .Fuzzy) { h.picks.push(r.index) }
+}
+
+pub fn Home.type_in(mut h: Home, text: str) {
+    h.trouble = ""
+    match h.page {
+        .Projects => {
+            h.query.push(text)
+            h.rank()
+        }
+        .New => match h.spot {
+            .Name => h.name.push(text)
+            .Place => h.place.push(text)
+        }
+        .Keys => if h.short.naming is .Some(n) { h.short.naming = .Some("$n$text") } else if h.short.recording.is_empty() { h.short.query.push(text) }
+        .Settings => {}
+    }
+}
+
+fn Home.erase(mut h: Home) {
+    h.trouble = ""
+    match h.page {
+        .Projects => {
+            h.query = words.drop_last(h.query)
+            h.rank()
+        }
+        .New => match h.spot {
+            .Name => h.name = words.drop_last(h.name)
+            .Place => h.place = words.drop_last(h.place)
+        }
+        .Keys => if h.short.naming is .Some(n) { h.short.naming = .Some(words.drop_last(n)) } else { h.short.query = words.drop_last(h.short.query) }
+        .Settings => {}
+    }
+}
+
+/// A key that isn't a shortcut. An answer is something only the shell can do.
+pub fn Home.key(mut h: Home, key: ui.KeyIn) -> Option<Wish> {
+    match key {
+        .Space => h.type_in(" ")
+        .Backspace => h.erase()
+        .Escape => {
+            if h.page is .Keys && (h.short.naming is .Some(_)) {
+                h.trouble = ""
+                h.short.naming = .None
+            } else if h.page is .Keys && !h.short.query.is_empty() {
+                h.trouble = ""
+                h.short.query = ""
+            } else if h.page is .Projects && !h.query.is_empty() {
+                h.query = ""
+                h.trouble = ""
+                h.rank()
+            } else { return .Some(Wish.Leave) }
+        }
+        .Enter => match h.page {
+            .Projects => {
+                if is_place(h.query) { return .Some(Wish.Open(h.query.clone())) }
+                if h.at < h.picks.len() { return .Some(Wish.Open(h.recents[h.picks[h.at]].path.clone())) }
+            }
+            .New => return .Some(Wish.Create)
+            .Settings => {}
+            .Keys => if h.short.naming is .Some(_) { return .Some(Wish.SaveProfile) }
+        }
+        .Up | .Down | .Tab => {
+            if h.page is .New { h.spot = if h.spot is .Name { .Place } else { .Name } }
+            let n = h.picks.len()
+            if h.page is .Projects && n > 0 { h.at = if key is .Up { (h.at + n - 1) % n } else { (h.at + 1) % n } }
+        }
+        _ => {}
+    }
+    .None
+}
+
+/// The commands that only change what these pages show. Returns false for any other.
+pub fn Home.act(mut h: Home, run: str, arg: str) -> bool {
+    match run {
+        "project.kind" => h.kind = if arg == "library" { .Library } else if arg == "workspace" { .Workspace } else { .Program }
+        "project.git" => h.git = !h.git
+        "project.field" => h.spot = if arg == "place" { .Place } else { .Name }
+        "keys.change" => {
+            h.trouble = ""
+            h.short.recording = if h.short.recording == arg { "" } else { arg.clone() }
+            h.short.want = ""
+            h.short.naming = .None
+        }
+        "keys.name" => {
+            h.trouble = ""
+            h.short.naming = if h.short.naming is .None { .Some("") } else { .None }
+            h.short.recording = ""
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Drop a project from the list.
+pub fn Home.forget(mut h: Home, path: str) {
+    h.recents.retain { r => r.path != path }
+    h.rank()
+}
+
+/// Whether the next keys are for a command that's waiting for them.
+pub fn Home.records(h: Home) -> bool { h.page is .Keys && !h.short.recording.is_empty() }
+
+/// Keys for the command that's waiting. An answer is that command and its new keys, which are empty to leave it
+/// without any.
+pub fn Home.record(mut h: Home, key: ui.KeyIn, mods: ui.Mods, all: Vec<commands.Command>, binds: Vec<commands.Binding>) -> Option<(commands.Command, str)> {
+    let id = h.short.recording.clone()
+    let none = !(mods.cmd || mods.opt || mods.ctrl || mods.shift)
+    let c = commands.named(all, id) ?? return .None
+    if (key is .Escape | .Backspace) && none {
+        h.trouble = ""
+        h.short.recording = ""
+        return if key is .Escape { .None } else { .Some((c, "")) }
+    }
+    let chord = commands.chord_text(key, mods)
+    if chord.is_empty() {
+        h.trouble = "Use Ctrl or Alt with another key, or a function key."
+        return .None
+    }
+    let owner = commands.find_binding(binds, key, mods) ?? ""
+    if !owner.is_empty() && owner != id && h.short.want != chord {
+        let who = if commands.named(all, owner) is .Some(o) { commands.title_for(o) } else { owner.clone() }
+        h.short.want = chord.clone()
+        h.trouble = "$chord already runs \"$who\". Press it again to use it here instead."
+        return .None
+    }
+    h.trouble = ""
+    h.short.recording = ""
+    h.short.want = ""
+    .Some((c, chord))
+}
+
+/// How long ago, in the words people use.
+pub fn ago(then: i64, now: i64) -> str {
+    let s = now - then
+    if then <= 0 { return "" }
+    if s < 60 { return "Just now" }
+    let (n, unit): (i64, str) = if s < 3600 { (s / 60, "minute") } else if s < 86_400 { (s / 3600, "hour") } else if s < 604_800 { (s / 86_400, "day") } else if s < 2_629_800 { (s / 604_800, "week") } else if s < 31_557_600 { (s / 2_629_800, "month") } else { (s / 31_557_600, "year") }
+    if n == 1 { "1 $unit ago" } else { "$n ${unit}s ago" }
+}
+
+/// Whether typed text means a place on disk, not something to search for.
+fn is_place(text: str) -> bool {
+    text.starts_with("/") || text.starts_with("~") || text.starts_with("\\\\") || (text.len() > 1 && text.byte(1) == ':')
+}
+
+/// What's wrong with a project's name, if anything.
+pub fn name_trouble(name: str) -> str {
+    if name.is_empty() { return "Give the project a name" }
+    let c = name.byte(0)
+    if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { return "Start the name with a letter" }
+    for i in 0..name.len() {
+        let k = name.byte(i)
+        if !(std.text.is_ascii_alnum(k) || k == '-' || k == '_') { return "Use only letters, digits, - and _ in the name" }
+    }
+    ""
+}

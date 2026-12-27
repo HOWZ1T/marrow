@@ -133,7 +133,7 @@ fn switch_to(mut a: App, mut c: Crew, path: str, file: str) needs { std.sys.Fs, 
 }
 
 /// Make a project with `blood new`. Returns what went wrong, or nothing.
-fn create(place: str, name: str, kind: ProjectKind, git: bool) -> str needs { std.sys.Process } {
+fn create(place: str, name: str, kind: start.ProjectKind, git: bool) -> str needs { std.sys.Process } {
     let cmd = std.sys.command("blood")
     for w in ["--json", "new", name.clone()] { std.sys.arg(mut cmd, w) }
     if kind is .Library { std.sys.arg(mut cmd, "--lib") }
@@ -319,7 +319,7 @@ fn open_app(o: Options, config: str) -> App needs { std.sys.Fs, std.sys.FsSys, s
     if a.theme == "system" { a.light = system_is_light() }
     if full.is_empty() {
         a.go_home(.Projects)
-        if !asked.is_empty() { a.complain("There's nothing at ${a.short_path(asked)}") }
+        if !asked.is_empty() { a.complain("There's nothing at ${words.short_path(a.user, asked)}") }
     } else {
         remember(config, full, a.now)
         for f in first { let _ = a.open_file(f) }

@@ -16,6 +16,7 @@ Package {
         Dep { name: "panels", source: .Path { path: "../parts/panels" }, caps: [.Stdio] }
         Dep { name: "project", source: .Path { path: "../parts/project" }, caps: [.Stdio] }
         Dep { name: "settings", source: .Path { path: "../parts/settings" } }
+        Dep { name: "start", source: .Path { path: "../parts/start" } }
         Dep { name: "words", source: .Path { path: "../parts/words" } }
         Dep { name: "look", source: .Path { path: "../parts/look" } }
         Dep { name: "pageview", source: .Path { path: "../parts/pageview" } }

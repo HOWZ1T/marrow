@@ -87,7 +87,7 @@ pub struct App {
     again: bool = false
 
     /// The start screen, when it's up.
-    home: Option<Home> = .None
+    home: Option<start.Home> = .None
     /// The user's own folder, and the time in seconds since 1970.
     user: str = ""
     now: i64 = 0
@@ -170,7 +170,7 @@ pub enum Ask {
     Browse { place: bool }
     /// Open a project in this window, and then a file in it.
     Project { path: str, file: str }
-    Create { place: str, name: str, kind: ProjectKind, git: bool }
+    Create { place: str, name: str, kind: start.ProjectKind, git: bool }
 }
 
 // ---- commands ----
@@ -832,7 +832,7 @@ fn type_into(mut a: App, text: str, ext: Extent) {
         return
     }
     if a.home is .Some(_) {
-        home_type(mut a, text)
+        a.at_home { mut h => h.type_in(text) }
         return
     }
     if a.panels.typing_at() is .Some(i) {
@@ -851,8 +851,11 @@ pub fn App.paste(mut a: App, text: str) {
 }
 
 fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Vec<Ask>) needs { std.sys.Fs } {
-    if a.records() {
-        a.record(key, mods)
+    if a.home is .Some(up) && up.records() {
+        let .Some(h) = std.mem.take(mut a.home) else { return }
+        let got = h.record(key, mods, a.commands, a.binds)
+        a.home = .Some(move h)
+        if got is .Some((c, chord)) { a.change_keys { mut keys => commands.rebind(mut keys, c, chord) } }
         return
     }
     if a.menu is .Some(_) {

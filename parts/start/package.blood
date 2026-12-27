@@ -1,0 +1,14 @@
+/// `start`: the start screen, as state, messages, updates and views.
+Package {
+    name: "start"
+    version: "0.2.0"
+    caps: []
+    deps: [
+        Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "commands", source: .Path { path: "../commands" } }
+        Dep { name: "look", source: .Path { path: "../look" } }
+        Dep { name: "settings", source: .Path { path: "../settings" } }
+        Dep { name: "words", source: .Path { path: "../words" } }
+        Dep { name: "ui", allow_ffi: true }
+    ]
+}

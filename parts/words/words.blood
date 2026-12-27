@@ -35,3 +35,17 @@ fn upper_first(s: str) -> str {
 
 /// Where a line ends up when lines were added or removed above it.
 pub fn shifted(line: u64, was: u64, now: u64) -> u64 { if now > was { line + (now - was) } else if line > was - now { line - (was - now) } else { 0 } }
+
+/// A typed or picked path as the IDE spells it: forward slashes, `~` filled in, no slash at the end.
+pub fn tidy_path(user: str, text: str) -> str {
+    let p = slashes(text.trim())
+    if p == "~" || p.starts_with("~/") { p = "${user}${p[1..p.len()]}" }
+    while p.len() > 1 && p.ends_with("/") && !p.ends_with(":/") { p = p[0..p.len() - 1].clone() }
+    p
+}
+
+/// A path with the user's own folder shortened to `~`.
+pub fn short_path(user: str, path: str) -> str {
+    if !user.is_empty() && path == user { return "~" }
+    if !user.is_empty() && path.starts_with("${user}/") { "~${path[user.len()..path.len()]}" } else { path.clone() }
+}

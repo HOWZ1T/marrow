@@ -1,12 +1,30 @@
 /// How the start screen looks: a rail to move between pages, and one page beside it.
-namespace marrow
+namespace start
+
+/// What these pages show that comes from elsewhere.
+pub struct Around {
+    /// The user's own folder, and the settings file.
+    pub user: str
+    pub file: str
+    /// The open project's name, when there's one to go back to.
+    pub back: str = ""
+    pub settings: settings.Settings
+    pub themes: Vec<str> = []
+    /// Every panel by id, with its name and its slot.
+    pub places: Vec<(str, str, settings.Slot)> = []
+    pub plugins: Vec<Addon> = []
+    pub commands: Vec<commands.Command> = []
+}
+
+/// A plugin, and how it's doing. One that only brings themes doesn't run.
+pub struct Addon { pub name: str, pub state: str, pub runs: bool }
 
 const RAIL_W: f32 = 232.0
 const PROJECT_H: f32 = 50.0
 
-fn press(run: str, arg: str) -> Msg { .Act { run: run.clone(), arg: arg.clone(), confirm: "", owner: .None } }
+fn press(run: str, arg: str) -> Msg { .Act { run: run.clone(), arg: arg.clone(), confirm: "" } }
 
-fn draw_home(a: App, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
+pub fn Home.draw(h: Home, a: Around, p: look.Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.code_bg), clip_children: true })
     let f = p.on_rail()
     let rail = v.style(ui.Style { bg: .Some(f.side_bg), clip_children: true })
@@ -24,7 +42,7 @@ fn draw_home(a: App, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.View
             rail_item(f, "settings", "sliders", "Settings", h.page is .Settings, "settings.show", mut v)
             rail_item(f, "keys", "keyboard", "Shortcuts", h.page is .Keys, "settings.keys", mut v)
             v.space()
-            if !a.root.is_empty() { rail_item(f, "back", "back", "Back to ${a.name}", false, "project.back", mut v) }
+            if !a.back.is_empty() { rail_item(f, "back", "back", "Back to ${a.back}", false, "project.back", mut v) }
         }
         v.stack("page-box", ui.Box { style: base, ..ui.Box.fixed(page_w, tall) }) { mut v =>
             // The picture only shows where the window leaves room beside the page.
@@ -45,8 +63,8 @@ fn draw_home(a: App, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.View
     }
     v.on_input({ move e =>
         match e.kind {
-            .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods, ext: Extent {} })
-            .Text { text } => .Send(Msg.Text { text: text.clone(), ext: Extent {} })
+            .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods})
+            .Text { text } => .Send(Msg.Text { text: text.clone()})
             _ => .Pass
         }
     })
@@ -64,7 +82,7 @@ fn rail_item(p: look.Palette, key: str, icon: str, label: str, on: bool, run: st
 
 // ---- projects ----
 
-fn page_projects(a: App, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
+fn page_projects(a: Around, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
     look.page_title(p, "Projects", mut v)
     v.row("find", ui.Box { w: .Fixed { pt: w }, gap: 10.0, align: .Center }) { mut v =>
         look.text_box(p, "box", h.query, "Search, or type a folder's path", true, 0.0, .None, mut v)
@@ -97,7 +115,7 @@ fn page_projects(a: App, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.
     }
 }
 
-fn project_row(a: App, h: Home, p: look.Palette, i: u64, mut v: ui.View<Msg>) {
+fn project_row(a: Around, h: Home, p: look.Palette, i: u64, mut v: ui.View<Msg>) {
     let r: view Recent = h.recents[h.picks[i]]
     let gone = h.missing.contains(r.path)
     let on = i == h.at
@@ -111,7 +129,7 @@ fn project_row(a: App, h: Home, p: look.Palette, i: u64, mut v: ui.View<Msg>) {
         look.draw_icon(mut v, "i", "folder", if gone { p.faint } else { p.accent })
         v.col("w", ui.Box { w: .Fill, gap: 2.0, style: clip }) { mut v =>
             v.text("n", words.leaf(r.path), name)
-            v.text("p", a.short_path(words.folder_of(r.path)), soft)
+            v.text("p", words.short_path(a.user, words.folder_of(r.path)), soft)
         }
         if gone { v.text("g", "Not found", bad) } else { v.text("t", ago(r.opened, h.now), soft) }
         look.bar_button(p, 0, "", "Remove", false, press("project.forget", r.path), mut v)
@@ -120,7 +138,7 @@ fn project_row(a: App, h: Home, p: look.Palette, i: u64, mut v: ui.View<Msg>) {
 
 // ---- a new project ----
 
-fn page_new(a: App, h: Home, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
+fn page_new(a: Around, h: Home, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
     let soft = look.ink(mut v, p.muted, look.face(13.0))
     look.page_title(p, "New project", mut v)
     look.label(p, "l-name", "Name", mut v)
@@ -147,7 +165,7 @@ fn page_new(a: App, h: Home, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
     v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 18.0 })
     let named = h.name.trim()
     if !named.is_empty() && !h.place.is_empty() && name_trouble(named).is_empty() {
-        v.row("where", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 14.0 } }) { mut v => v.text("t", "Creates ${a.short_path(std.path.join(a.tidy_path(h.place), named))}", soft) }
+        v.row("where", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 14.0 } }) { mut v => v.text("t", "Creates ${words.short_path(a.user, std.path.join(words.tidy_path(a.user, h.place), named))}", soft) }
     }
     look.push_button(p, "create", "Create project", true, press("project.create", ""), mut v)
     look.trouble_line(p, h.trouble, mut v)
@@ -157,7 +175,7 @@ fn page_new(a: App, h: Home, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
 
 const SLOTS: [(str, str); 5] = [("left", "Left"), ("left-bottom", "Below left"), ("right", "Right"), ("bottom", "Bottom"), ("hidden", "Hidden")]
 
-fn page_settings(a: App, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
+fn page_settings(a: Around, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
     let name = look.ink(mut v, p.text, look.face(13.5))
     let soft = look.ink(mut v, p.muted, look.face(13.0))
     let line = ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 42.0 }, align: .Center, gap: 10.0 }
@@ -175,7 +193,7 @@ fn page_settings(a: App, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.
                 look.choice(p, "dark", "Dark", a.settings.theme == "dark", press("settings.set", "theme=dark"), mut v)
                 // The palette lists every theme, so a long list doesn't have to fit here.
                 for i in 0..(if a.themes.len() > 2 { 2 } else { a.themes.len() }) {
-                    let t = a.themes[i].name.clone()
+                    let t = a.themes[i].clone()
                     look.choice(p, "t-$t", t, a.settings.theme == t, press("settings.set", "theme=$t"), mut v)
                 }
                 if a.themes.len() > 2 { look.choice(p, "more", "More", false, press("view.theme", ""), mut v) }
@@ -206,7 +224,7 @@ fn page_settings(a: App, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.
             look.push_button(p, "b", "Change shortcuts", false, press("settings.keys", ""), mut v)
         }
         look.section(p, "s-panels", "Panels", mut v)
-        for q in a.placeable() {
+        for q in a.places {
             v.row("p-${q.0}", line) { mut v =>
                 v.text("l", q.1, name)
                 v.space()
@@ -221,9 +239,9 @@ fn page_settings(a: App, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.
             let off = a.settings.off.contains(g.name)
             v.row("g-${g.name}", line) { mut v =>
                 v.text("l", g.name, name)
-                v.text("d", if g.run.is_empty() { "Theme" } else if !g.why.is_empty() { "Stopped: ${g.why}" } else if g.live { "Running" } else if off { "Off" } else { "Runs when a project is open" }, soft)
+                v.text("d", g.state, soft)
                 v.space()
-                if !g.run.is_empty() {
+                if g.runs {
                     let box = look.choices_box(p, mut v)
                     v.row("c", box) { mut v =>
                         look.choice(p, "on", "On", !off, press("settings.set", "plugin.${g.name}=on"), mut v)
@@ -233,7 +251,65 @@ fn page_settings(a: App, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.
             }
         }
         look.section(p, "s-more", "Colors and the rest", mut v)
-        v.row("about", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } }) { mut v => v.text("t", "Everything here is kept in ${a.short_path(settings_path(a.config))}", soft) }
+        v.row("about", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } }) { mut v => v.text("t", "Everything here is kept in ${words.short_path(a.user, a.file)}", soft) }
         v.row("edit", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 40.0 } }) { mut v => look.push_button(p, "file", "Edit settings.json", false, press("settings.open", ""), mut v) }
+    }
+}
+
+// ---- shortcuts ----
+
+fn page_keys(a: Around, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
+    let name = look.ink(mut v, p.text, look.face(13.5))
+    let soft = look.ink(mut v, p.muted, look.face(13.0))
+    let s: view Shortcuts = h.short
+    look.page_title(p, "Shortcuts", mut v)
+    let named = a.settings.profiles.contains(a.settings.profile)
+    v.row("profiles", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 42.0 }, align: .Center, gap: 10.0 }) { mut v =>
+        v.text("l", "Profile", name)
+        let box = look.choices_box(p, mut v)
+        v.row("c", box) { mut v =>
+            look.choice(p, "default", "Default", !named, press("keys.profile", ""), mut v)
+            for n in a.settings.profiles.keys_view() { look.choice(p, "p-$n", n, a.settings.profile == n, press("keys.profile", n), mut v) }
+        }
+        v.space()
+        if s.naming is .None {
+            look.push_button(p, "new", "Save as", false, press("keys.name", ""), mut v)
+            if named { look.ask_button(p, "delete", "Delete", Msg.Act { run: "keys.delete", arg: a.settings.profile.clone(), confirm: "Delete the ${a.settings.profile} profile? Press Delete again to go ahead." }, mut v) }
+            look.ask_button(p, "reset", "Reset all", Msg.Act { run: "keys.reset-all", arg: "", confirm: "Go back to the keys Marrow comes with in this profile? Press Reset all again to go ahead." }, mut v)
+        }
+    }
+    if s.naming is .Some(n) {
+        v.row("naming", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 46.0 }, align: .Center, gap: 10.0 }) { mut v =>
+            look.text_box(p, "box", n, "A name for this set of shortcuts", true, 0.0, .None, mut v)
+            look.push_button(p, "save", "Save", true, press("keys.save-as", ""), mut v)
+            look.push_button(p, "cancel", "Cancel", false, press("keys.name", ""), mut v)
+        }
+    }
+    v.row("find", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 50.0 }, align: .Center }) { mut v =>
+        look.text_box(p, "box", s.query, "Search commands or keys", s.naming is .None && s.recording.is_empty(), 0.0, .None, mut v)
+    }
+    let trouble: str = if !h.trouble.is_empty() { h.trouble.clone() } else if !s.recording.is_empty() { "Press the new keys. Backspace leaves the command without any, and Escape cancels." } else { "" }
+    v.row("say", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 24.0 }, align: .Center }) { mut v => v.text("t", trouble, look.ink(mut v, if h.trouble.is_empty() { p.accent } else { p.bad }, look.face(13.0))) }
+    let keys = a.settings.chosen()
+    let want = std.text.lower(s.query.trim())
+    let row = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 6.0, clip_children: true })
+    let live = v.style(ui.Style { bg: .Some(p.raised), radius: 6.0, clip_children: true })
+    let room = tall - 200.0 - (if s.naming is .Some(_) { 46.0 } else { 0.0 })
+    v.scroll("scroll", ui.Box.fixed(w + 24.0, std.num.max(room, 120.0))) { mut v =>
+        for c in a.commands {
+            let title = commands.title_for(c)
+            let have = commands.keys_for(c, keys)
+            if !want.is_empty() && !std.text.lower(title).contains(want) && !(have.any { k => std.text.lower(k).contains(want) }) { continue }
+            let now = s.recording == c.id
+            v.row(c.id, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 36.0 }, align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0), style: if now { live } else { row } }) { mut v =>
+                v.text("n", title, name)
+                v.space()
+                if now { v.text("w", "Waiting for keys", soft) } else {
+                    for i in 0..have.len() { look.key_cap(p, i, have[i], mut v) }
+                    if commands.is_changed(c, keys) { look.small_button(p, "back", "Reset", press("keys.reset", c.id), mut v) }
+                }
+                look.small_button(p, "set", if now { "Cancel" } else { "Change" }, press("keys.change", c.id), mut v)
+            }
+        }
     }
 }

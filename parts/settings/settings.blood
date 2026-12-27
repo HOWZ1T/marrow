@@ -81,3 +81,20 @@ pub fn Layout.move_to(mut l: Layout, id: str, slot: Slot) {
         .Hidden => l.hidden.push(id.clone())
     }
 }
+
+/// Every panel the settings can place: the ones here now, with a name and a slot, then ones the layout names whose plugin
+/// isn't running.
+pub fn placeable(have: Vec<(str, str, Slot)>, l: Layout) -> Vec<(str, str, Slot)> {
+    let out: Vec<(str, str, Slot)> = have.clone()
+    for list in [l.left.clone(), l.left_bottom.clone(), l.right.clone(), l.bottom.clone(), l.hidden.clone()] {
+        for id in list {
+            let here = false
+            for o in out { if o.0 == id { here = true } }
+            if here || id.is_empty() { continue }
+            let title = words.upper_first(id)
+            let slot = match l.place(id) { .Some((s, _)) => s, .None => Slot.Bottom }
+            out.push((id.clone(), move title, slot))
+        }
+    }
+    out
+}

@@ -181,7 +181,7 @@ test "the start screen hears the keyboard, and Remove doesn't open the project" 
         r.held.app.act("project.recent", "", .None, mut asks, Extent {})
         r.scene.invalidate()
         r.frame()
-        let home = ui.key("root").child("under").child("home")
+        let home = ui.key("root").child("under").child("start").child("home")
         r.click(home, 600.0, 500.0)
         r.send(.Commit { text: "p" })
         if r.held.app.home is .Some(h) { assert h.query == "p" } else { assert false }
