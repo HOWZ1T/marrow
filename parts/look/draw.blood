@@ -1,0 +1,40 @@
+/// Fonts, shapes and text. Every module draws with these, so that they look like one program.
+namespace look
+
+fn face(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_REGULAR) }
+fn strong(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_SEMIBOLD) }
+fn mono(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_MONO) }
+
+fn ink<M>(mut v: ui.View<M>, color: ui.Color, font: ui.Font) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font })
+}
+
+fn fill<M>(mut v: ui.View<M>, x: f32, y: f32, w: f32, h: f32, c: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: c })
+}
+
+fn round<M>(mut v: ui.View<M>, x: f32, y: f32, w: f32, h: f32, c: ui.Color, radius: f32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: c, radius })
+}
+
+fn put<M>(mut v: ui.View<M>, text: str, x: f32, y: f32, w: f32, h: f32, color: ui.Color, font: ui.Font) {
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, w, h), color, font })
+}
+
+fn at_most(x: f32, most: f32) -> f32 { if x > most { most } else { x } }
+
+/// A disclosure arrow, pointing right when closed and down when open.
+fn chevron<M>(mut v: ui.View<M>, color: ui.Color, open: bool) {
+    v.canvas_static("chev", ui.Size { w: 12.0, h: 12.0 }, { mut c =>
+        let st = ui.canvas.StrokeStyle { width: 1.4, ink: color, caps: ui.CAP_ROUND }
+        if open {
+            c.line(ui.canvas.Pt { x: 2.5, y: 4.5 }, ui.canvas.Pt { x: 6.0, y: 8.0 }, st)
+            c.line(ui.canvas.Pt { x: 6.0, y: 8.0 }, ui.canvas.Pt { x: 9.5, y: 4.5 }, st)
+        } else {
+            c.line(ui.canvas.Pt { x: 4.5, y: 2.5 }, ui.canvas.Pt { x: 8.0, y: 6.0 }, st)
+            c.line(ui.canvas.Pt { x: 8.0, y: 6.0 }, ui.canvas.Pt { x: 4.5, y: 9.5 }, st)
+        }
+    })
+}
+
+pub fn clamp_f(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }

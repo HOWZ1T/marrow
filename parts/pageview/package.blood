@@ -1,0 +1,12 @@
+/// `pageview`: draws a `page`, and says what a press on it means.
+Package {
+    name: "pageview"
+    version: "0.2.0"
+    caps: []
+    deps: [
+        Dep { name: "look", source: .Path { path: "../look" } }
+        Dep { name: "page", source: .Path { path: "../../libs/page" } }
+        Dep { name: "syntax", source: .Blood }
+        Dep { name: "ui", allow_ffi: true }
+    ]
+}

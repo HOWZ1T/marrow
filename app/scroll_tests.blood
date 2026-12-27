@@ -1,25 +1,5 @@
 namespace marrow
 
-test "a bar reaches both ends, and where it's dropped is where it stays" {
-    for end in [10.0f32, 500.0, 90000.0] {
-        let b = Bar.of(300.0, 400.0, end)
-        assert b.y(0.0) == 0.0
-        assert b.y(end) + b.long == 400.0
-        assert b.long >= 28.0 && b.long < 400.0
-        for part in [0.0f32, 0.25, 0.5, 1.0] {
-            let back = b.top(b.y(end * part)) - end * part
-            assert back < 0.1 && back > 0.0 - 0.1
-        }
-    }
-    assert Bar.of(300.0, 400.0, 0.0).y(50.0) == 0.0
-}
-
-test "the middle button scrolls faster further out, both ways, and rests in the middle" {
-    assert pan_speed(5.0) == 0.0 && pan_speed(0.0 - 5.0) == 0.0
-    assert pan_speed(40.0) > 0.0 && pan_speed(200.0) > pan_speed(40.0) * 5.0
-    assert pan_speed(0.0 - 40.0) == 0.0 - pan_speed(40.0)
-}
-
 priv fn long_file() -> str {
     let text: str = ""
     for i in 0..300u64 { text.push("let line_$i = ${"x".repeat(200)}\n") }
@@ -40,18 +20,10 @@ test "dragging the bar scrolls and selects nothing" {
         r.send(.Move { x: at.x + 50.0, y: at.y + at.h + 500.0 })
         assert r.held.app.docs[0].top == 300.0
         r.send(.Up { x: at.x + 50.0, y: at.y + 100.0 })
-        assert r.held.app.grab is .None
+        assert r.held.app.scroller.grab is .None
         assert r.held.app.docs[0].buf.main().is_empty()
         assert r.held.app.docs[0].buf.main().head == textbuf.Pos { line: 0, col: 0 }
     }
-}
-
-test "shift turns the wheel sideways, unless the system did" {
-    let e = ui.InputEvent { kind: .Wheel { dx: 0.0, dy: 9.0, precise: false }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods { shift: true }, time_ns: 0 }
-    assert wheel(e, 0.0, 9.0) == (9.0, 0.0)
-    assert wheel(e, 9.0, 0.0) == (9.0, 0.0)
-    e.mods = ui.Mods {}
-    assert wheel(e, 0.0, 9.0) == (0.0, 9.0)
 }
 
 test "sideways goes as far as the longest line, and a file that fits doesn't move" {
@@ -71,24 +43,24 @@ test "the middle button scrolls while it's held and moved, or until the next pre
         let a = App.open("/p", "p")
         a.docs.push(Doc.open("/p/a.blood", long_file()))
         let asks: Vec<Ask> = []
-        let start = Pan { panel: "", x0: 300.0, y0: 100.0, x: 300.0, y: 100.0, unit: 20.0, end: 5980.0, wide: 0.0 }
+        let start = look.Pan { what: "", x0: 300.0, y0: 100.0, x: 300.0, y: 100.0, unit: 20.0, end: 5980.0, wide: 0.0 }
         // A click, then moving away.
-        update(mut a, .PanStart(start.clone()), mut asks)
-        update(mut a, .PanUp, mut asks)
-        assert a.pan is .Some(_)
-        update(mut a, .PanMove { x: 300.0, y: 250.0 }, mut asks)
-        for _ in 0..10u64 { update(mut a, .PanTick, mut asks) }
+        update(mut a, .Scroll(.PanStart(start.clone())), mut asks)
+        update(mut a, .Scroll(.PanUp), mut asks)
+        assert a.scroller.pan is .Some(_)
+        update(mut a, .Scroll(.PanMove { x: 300.0, y: 250.0 }), mut asks)
+        for _ in 0..10u64 { update(mut a, .Scroll(.PanTick), mut asks) }
         let far = a.docs[0].top
         assert far > 3.0
-        update(mut a, .PanMove { x: 300.0, y: 20.0 }, mut asks)
-        for _ in 0..500u64 { update(mut a, .PanTick, mut asks) }
+        update(mut a, .Scroll(.PanMove { x: 300.0, y: 20.0 }), mut asks)
+        for _ in 0..500u64 { update(mut a, .Scroll(.PanTick), mut asks) }
         assert a.docs[0].top == 0.0
-        update(mut a, .PanStop, mut asks)
-        assert a.pan is .None
+        update(mut a, .Scroll(.PanStop), mut asks)
+        assert a.scroller.pan is .None
         // Held and moved, it ends with the button.
-        update(mut a, .PanStart(start.clone()), mut asks)
-        update(mut a, .PanMove { x: 300.0, y: 160.0 }, mut asks)
-        update(mut a, .PanUp, mut asks)
-        assert a.pan is .None
+        update(mut a, .Scroll(.PanStart(start.clone())), mut asks)
+        update(mut a, .Scroll(.PanMove { x: 300.0, y: 160.0 }), mut asks)
+        update(mut a, .Scroll(.PanUp), mut asks)
+        assert a.scroller.pan is .None
     }
 }

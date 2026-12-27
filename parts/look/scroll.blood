@@ -1,0 +1,185 @@
+/// Scrolling with the mouse: bars you can drag, and the middle button. Code, lists and pages all use this.
+///
+/// It doesn't know what scrolls, only its name. `hear` turns an event into a message, and `update` turns a
+/// message into a `Shift` for whoever holds the thing with that name.
+namespace look
+
+/// Room at the right edge that belongs to the bar.
+pub const BAR_W: f32 = 12.0
+
+/// What the mouse is in the middle of.
+pub struct Scroller { pub grab: Option<Grab> = .None, pub pan: Option<Pan> = .None }
+
+/// A scroll bar being dragged.
+@derive(Eq)
+pub struct Grab {
+    pub what: str
+    /// How far below the top of the thumb the pointer holds it.
+    pub off: f32
+}
+
+/// Scrolling with the middle button: the further the pointer is from where it went down, the faster.
+pub struct Pan {
+    pub what: str
+    pub x0: f32
+    pub y0: f32
+    pub x: f32
+    pub y: f32
+    /// Points in one step of what scrolls: a line of code, a row, or a point.
+    pub unit: f32
+    /// As far as it goes, in points down and in cells to the right.
+    pub end: f32
+    pub wide: f32
+    pub cell: f32 = 8.0
+    /// The button is still down, and the pointer has moved since.
+    pub held: bool = true
+    pub went: bool = false
+}
+
+pub enum ScrollMsg {
+    /// Go to a place, in steps of what scrolls.
+    To { what: str, top: f32 }
+    Grab { what: str, off: f32, top: f32 }
+    Drop
+    PanStart(Pan)
+    PanMove { x: f32, y: f32 }
+    PanUp
+    PanStop
+    PanTick
+}
+
+/// A move of the thing called `what`: to `top`, or by `down` and `right`, but no further than `end` and `wide`.
+pub struct Shift {
+    pub what: str
+    pub top: Option<f32> = .None
+    pub down: f32 = 0.0
+    pub right: f32 = 0.0
+    pub end: f32 = 0.0
+    pub wide: f32 = 0.0
+}
+
+/// Where a shift takes something that's at `top`.
+pub fn Shift.from(s: Shift, top: f32) -> f32 { s.top ?? clamp_f(top + s.down, 0.0, s.end) }
+
+pub fn Shift.across(s: Shift, left: f32) -> f32 { if s.right == 0.0 { left } else { clamp_f(left + s.right, 0.0, s.wide) } }
+
+pub fn Scroller.update(mut s: Scroller, move m: ScrollMsg) -> Option<Shift> {
+    match move m {
+        .To { what, top } => .Some(Shift { what, top: .Some(top) })
+        .Grab { what, off, top } => {
+            s.grab = .Some(Grab { what: what.clone(), off })
+            .Some(Shift { what, top: .Some(top) })
+        }
+        .Drop => {
+            s.grab = .None
+            .None
+        }
+        .PanStart(q) => {
+            s.pan = .Some(move q)
+            .None
+        }
+        .PanMove { x, y } => {
+            if std.mem.take(mut s.pan) is .Some(q) {
+                q.x = x
+                q.y = y
+                if pan_speed(x - q.x0) != 0.0 || pan_speed(y - q.y0) != 0.0 { q.went = true }
+                s.pan = .Some(move q)
+            }
+            .None
+        }
+        // A press and a drag ends with the button. A plain click goes on until the next press.
+        .PanUp => {
+            if std.mem.take(mut s.pan) is .Some(q) && !(q.held && q.went) {
+                q.held = false
+                s.pan = .Some(move q)
+            }
+            .None
+        }
+        .PanStop => {
+            s.pan = .None
+            .None
+        }
+        .PanTick => {
+            let .Some(q) = s.pan else { return .None }
+            .Some(Shift { what: q.what.clone(), down: pan_speed(q.y - q.y0) / q.unit, right: if q.wide > 0.0 { pan_speed(q.x - q.x0) / q.cell } else { 0.0 }, end: q.end / q.unit, wide: q.wide })
+        }
+    }
+}
+
+pub fn Scroller.holds(s: Scroller, what: str) -> bool { if s.grab is .Some(g) { g.what == what } else { false } }
+
+/// Nothing happens this close to where the button went down.
+const STILL: f32 = 12.0
+
+/// Points to scroll in one tick for a pointer that's `d` points away.
+pub fn pan_speed(d: f32) -> f32 {
+    let far = (if d < 0.0 { 0.0 - d } else { d }) - STILL
+    if far <= 0.0 { return 0.0 }
+    let fast = far * 0.09 + far * far / 2400.0
+    if d < 0.0 { 0.0 - fast } else { fast }
+}
+
+/// The thumb of a scroll bar. Everything is in points, and `end` is as far as the content scrolls.
+@derive(Copy)
+pub struct Bar { pub width: f32, pub height: f32, pub long: f32, pub end: f32 }
+
+pub fn Bar.of(width: f32, height: f32, end: f32) -> Bar {
+    let long = height * height / (height + std.num.max(end, 0.0))
+    Bar { width, height, long: if long < 28.0 { 28.0 } else { long }, end }
+}
+
+/// Where the thumb starts when the content is scrolled to `top`, and the other way around.
+pub fn Bar.y(b: Bar, top: f32) -> f32 { if b.end > 0.0 { clamp_f(top / b.end, 0.0, 1.0) * (b.height - b.long) } else { 0.0 } }
+
+pub fn Bar.top(b: Bar, y: f32) -> f32 { if b.height > b.long { clamp_f(y / (b.height - b.long), 0.0, 1.0) * b.end } else { 0.0 } }
+
+pub fn Bar.paint<M>(b: Bar, top: f32, held: bool, p: Palette, mut v: ui.View<M>) {
+    if b.end <= 0.0 { return }
+    round(mut v, b.width - 9.0, b.y(top) + 1.0, 6.0, b.long - 2.0, if held { p.faint } else { p.line }, 3.0)
+}
+
+/// Something that scrolls, as its input handler needs to know it.
+pub struct Scroll { pub what: str, pub bar: Bar, pub top: f32, pub unit: f32, pub wide: f32 = 0.0, pub cell: f32 = 8.0 }
+
+/// What an event means for scrolling, if anything.
+pub fn Scroller.hear(a: Scroller, e: ui.InputEvent, s: Scroll) -> Option<ScrollMsg> {
+    let grab: Option<f32> = if a.grab is .Some(g) && g.what == s.what { .Some(g.off) } else { .None }
+    let pans = a.pan is .Some(_)
+    match e.kind {
+        .Down { button, clicks: _ } => {
+            if pans { return .Some(ScrollMsg.PanStop) }
+            if button is .Middle {
+                if s.bar.end <= 0.0 && s.wide <= 0.0 { return .None }
+                return .Some(ScrollMsg.PanStart(Pan { what: s.what.clone(), x0: e.x, y0: e.y, x: e.x, y: e.y, unit: s.unit, end: s.bar.end, wide: s.wide, cell: s.cell }))
+            }
+            if button is .Left && s.bar.end > 0.0 && e.x >= s.bar.width - BAR_W {
+                let y = s.bar.y(s.top)
+                // Off the thumb, its middle comes to the pointer.
+                let off = if e.y >= y && e.y <= y + s.bar.long { e.y - y } else { s.bar.long / 2.0 }
+                return .Some(ScrollMsg.Grab { what: s.what.clone(), off, top: s.bar.top(e.y - off) / s.unit })
+            }
+            .None
+        }
+        .Move => {
+            if grab is .Some(off) { return .Some(ScrollMsg.To { what: s.what.clone(), top: s.bar.top(e.y - off) / s.unit }) }
+            if a.pan is .Some(q) && q.what == s.what { .Some(ScrollMsg.PanMove { x: e.x, y: e.y }) } else { .None }
+        }
+        .Up { button } => if button is .Middle && pans { .Some(ScrollMsg.PanUp) } else if grab is .Some(_) { .Some(ScrollMsg.Drop) } else { .None }
+        .Cancel => if pans { .Some(ScrollMsg.PanStop) } else if grab is .Some(_) { .Some(ScrollMsg.Drop) } else { .None }
+        _ => .None
+    }
+}
+
+/// Which way a wheel goes. Shift turns it sideways, unless the system has done that already.
+pub fn wheel(e: ui.InputEvent, dx: f32, dy: f32) -> (f32, f32) { if e.mods.shift && dx == 0.0 { (dy, 0.0) } else { (dx, dy) } }
+
+/// A mark where the middle button went down, so it's clear what the pointer is measured from.
+pub fn Scroller.paint<M>(s: Scroller, what: str, p: Palette, mut v: ui.View<M>) {
+    let .Some(q) = s.pan else { return }
+    if q.what != what { return }
+    round(mut v, q.x0 - 13.0, q.y0 - 13.0, 26.0, 26.0, p.faint, 13.0)
+    round(mut v, q.x0 - 12.0, q.y0 - 12.0, 24.0, 24.0, p.raised, 12.0)
+    round(mut v, q.x0 - 2.0, q.y0 - 2.0, 4.0, 4.0, p.text, 2.0)
+    for y in [0.0f32 - 8.0, 5.0] { round(mut v, q.x0 - 1.0, q.y0 + y, 2.0, 3.0, p.text, 1.0) }
+    if q.wide > 0.0 { for x in [0.0f32 - 8.0, 5.0] { round(mut v, q.x0 + x, q.y0 - 1.0, 3.0, 2.0, p.text, 1.0) } }
+}

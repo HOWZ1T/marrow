@@ -1,5 +1,5 @@
 /// Small symbols, drawn as strokes so that they look the same whatever fonts a system has.
-namespace marrow
+namespace look
 
 pub const ICON: f32 = 14.0
 
@@ -15,7 +15,7 @@ fn path(mut c: ui.canvas.Ctx, points: [(f32, f32)], close: bool, st: ui.canvas.S
 }
 
 /// Draw the symbol called `name`, or nothing for a name it doesn't know, in a 14-point square.
-fn draw_icon(mut v: ui.View<Msg>, key: str, name: str, color: ui.Color) {
+fn draw_icon<M>(mut v: ui.View<M>, key: str, name: str, color: ui.Color) {
     v.canvas_static(key, ui.Size { w: ICON, h: ICON }, { mut c =>
         let st = ui.canvas.StrokeStyle { width: 1.3, ink: color, caps: ui.CAP_ROUND }
         let round: f32 = 6.2832
@@ -100,20 +100,4 @@ fn draw_icon(mut v: ui.View<Msg>, key: str, name: str, color: ui.Color) {
             _ => {}
         }
     })
-}
-
-/// The symbol and the tone for a definition. A test shows how its last run went.
-fn icon_of(k: outline.DefKind, verdict: Option<Verdict>) -> (str, str) {
-    match k {
-        .Struct => ("struct", "kind")
-        .Enum => ("enum", "kind")
-        .Type => ("type", "kind")
-        .Trait => ("trait", "keyword")
-        .Impl => ("impl", "keyword")
-        .Service => ("service", "string")
-        .Layer => ("layer", "string")
-        .Const => ("const", "number")
-        .Fn => ("fn", "call")
-        .Test => match verdict { .Some(.Pass) => ("check", "good"), .Some(_) => ("cross", "bad"), .None => ("test", "faint") }
-    }
 }

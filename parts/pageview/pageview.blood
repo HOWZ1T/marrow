@@ -1,6 +1,6 @@
 /// Pages: formatted text that a plugin fills, in a tab or in a panel. Like the code view, a page is
 /// one node that paints only what's in sight.
-namespace marrow
+namespace pageview
 
 const BODY: f32 = 14.5
 /// Lines sit further apart than their letters are tall.
@@ -14,8 +14,8 @@ struct Widths { faces: Vec<f32>, mono: f32 }
 
 const PROBE: f32 = 20.0
 
-fn Widths.read(mut v: ui.View<Msg>) -> Widths {
-    let out = Widths { faces: [], mono: v.measure_text("MMMMMMMMMM", mono(PROBE)) / 10.0 / PROBE }
+fn Widths.read<M>(mut v: ui.View<M>) -> Widths {
+    let out = Widths { faces: [], mono: v.measure_text("MMMMMMMMMM", look.mono(PROBE)) / 10.0 / PROBE }
     for f in [ui.FACE_REGULAR, ui.FACE_SEMIBOLD] {
         for c in 0..128u64 {
             let w = if c < 32 { 0.0 } else { v.measure_text(std.text.from_utf8_lossy([c.to_u8()]), ui.Font.sized(PROBE, f)) / PROBE }
@@ -32,7 +32,7 @@ struct Face { size: f32, bold: bool, code: bool }
 fn Face.of(s: page.Span, size: f32, bold: bool) -> Face { Face { size: if s.code { size - 1.0 } else { size }, bold: bold || s.bold, code: s.code } }
 
 fn Face.font(f: Face, line: f32) -> ui.Font {
-    let base = if f.code { mono(f.size) } else if f.bold { strong(f.size) } else { face(f.size) }
+    let base = if f.code { look.mono(f.size) } else if f.bold { look.strong(f.size) } else { look.face(f.size) }
     ui.Font { line_height: line, trim_line_height: false, ..base }
 }
 
@@ -261,7 +261,7 @@ fn height_of(b: page.Block, width: f32, w: Widths) -> f32 {
         "code" => {
             let (lines, cols) = code_lines(b.text, room, w)
             let n: u64 = 0
-            for l in lines { n += if l.is_empty() { 1 } else { (cell_of(l, l.len()) + cols - 1) / cols } }
+            for l in lines { n += if l.is_empty() { 1 } else { (look.cell_of(l, l.len()) + cols - 1) / cols } }
             n.to_f32() * CODE_LINE + 22.0
         }
         "table" => {
@@ -303,15 +303,15 @@ struct Hit { x: f32, y: f32, w: f32, h: f32, run: str, arg: str, to: Option<f32>
 struct Laid { w: Widths, tops: Vec<f32>, talls: Vec<f32>, width: f32, height: f32, top: f32, end: f32, hits: Vec<Hit> }
 
 /// Paints, or with `quiet` only notes what can be pressed.
-struct Pen { p: Palette, back: ui.Color, quiet: bool, hits: Vec<Hit> = [] }
+struct Pen { p: look.Palette, back: ui.Color, quiet: bool, hits: Vec<Hit> = [] }
 
-fn Pen.fill(k: Pen, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, c: ui.Color) { if !k.quiet { fill(mut v, x, y, w, h, c) } }
+fn Pen.fill<M>(k: Pen, mut v: ui.View<M>, x: f32, y: f32, w: f32, h: f32, c: ui.Color) { if !k.quiet { look.fill(mut v, x, y, w, h, c) } }
 
-fn Pen.round(k: Pen, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, c: ui.Color, r: f32) { if !k.quiet { round(mut v, x, y, w, h, c, r) } }
+fn Pen.round<M>(k: Pen, mut v: ui.View<M>, x: f32, y: f32, w: f32, h: f32, c: ui.Color, r: f32) { if !k.quiet { look.round(mut v, x, y, w, h, c, r) } }
 
-fn Pen.put(k: Pen, mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, c: ui.Color, f: ui.Font) { if !k.quiet { put(mut v, text, x, y, w, h, c, f) } }
+fn Pen.put<M>(k: Pen, mut v: ui.View<M>, text: str, x: f32, y: f32, w: f32, h: f32, c: ui.Color, f: ui.Font) { if !k.quiet { look.put(mut v, text, x, y, w, h, c, f) } }
 
-fn lay_page(page: Vec<page.Block>, at: f32, p: Palette, width: f32, height: f32, mut v: ui.View<Msg>) -> Laid {
+fn lay_page<M>(page: Vec<page.Block>, at: f32, p: look.Palette, width: f32, height: f32, mut v: ui.View<M>) -> Laid {
     let w = Widths.read(mut v)
     let room = width - page_left(width) * 2.0
     let tops: Vec<f32> = []
@@ -326,24 +326,24 @@ fn lay_page(page: Vec<page.Block>, at: f32, p: Palette, width: f32, height: f32,
     }
     let full = y + 40.0
     let end = std.num.max(full - height, 0.0)
-    let out = Laid { w: move w, tops: move tops, talls: move talls, width, height, top: clamp_f(at, 0.0, end), end, hits: [] }
+    let out = Laid { w: move w, tops: move tops, talls: move talls, width, height, top: look.clamp_f(at, 0.0, end), end, hits: [] }
     let pen = Pen { p: p.clone(), back: p.code_bg, quiet: true }
     walk_page(page, out, mut pen, mut v)
     for h in 0..pen.hits.len() {
         if pen.hits[h].run != "page.go" { continue }
-        for i in 0..page.len() { if !page[i].id.is_empty() && page[i].id == pen.hits[h].arg { pen.hits[h].to = .Some(clamp_f(out.tops[i] - 14.0, 0.0, end)) } }
+        for i in 0..page.len() { if !page[i].id.is_empty() && page[i].id == pen.hits[h].arg { pen.hits[h].to = .Some(look.clamp_f(out.tops[i] - 14.0, 0.0, end)) } }
     }
     out.hits = move pen.hits
     out
 }
 
-fn paint_page(page: Vec<page.Block>, l: Laid, p: Palette, mut v: ui.View<Msg>) {
+fn paint_page<M>(page: Vec<page.Block>, l: Laid, p: look.Palette, mut v: ui.View<M>) {
     let pen = Pen { p: p.clone(), back: p.code_bg, quiet: false }
     walk_page(page, l, mut pen, mut v)
 }
 
 /// Go over the blocks in sight.
-fn walk_page(page: Vec<page.Block>, l: Laid, mut pen: Pen, mut v: ui.View<Msg>) {
+fn walk_page<M>(page: Vec<page.Block>, l: Laid, mut pen: Pen, mut v: ui.View<M>) {
     let x0 = page_left(l.width)
     let room = l.width - x0 * 2.0
     for i in 0..page.len() {
@@ -360,7 +360,7 @@ fn walk_page(page: Vec<page.Block>, l: Laid, mut pen: Pen, mut v: ui.View<Msg>) 
     }
 }
 
-fn paint_block(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths, mut pen: Pen, mut v: ui.View<Msg>) {
+fn paint_block<M>(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths, mut pen: Pen, mut v: ui.View<M>) {
     let p = pen.p.clone()
     match b.kind {
         "rule" => pen.fill(mut v, x, y, room, 1.0, p.line)
@@ -380,14 +380,14 @@ fn paint_block(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths, m
     }
 }
 
-fn paint_mark(mark: str, x: f32, y: f32, line: f32, w: Widths, pen: Pen, mut v: ui.View<Msg>) {
+fn paint_mark<M>(mark: str, x: f32, y: f32, line: f32, w: Widths, pen: Pen, mut v: ui.View<M>) {
     let p = pen.p.clone()
     if mark == "-" {
         pen.round(mut v, x - 15.0, y + line / 2.0 - 2.0, 5.0, 5.0, p.muted, 2.5)
     } else if mark == "[ ]" || mark == "[x]" {
         let on = mark == "[x]"
         pen.round(mut v, x - 22.0, y + line / 2.0 - 7.0, 14.0, 14.0, if on { p.accent } else { p.faint }, 3.5)
-        if on { pen.put(mut v, "✓", x - 19.5, y, 14.0, line, p.code_bg, ui.Font { line_height: line, trim_line_height: false, ..strong(10.5) }) }
+        if on { pen.put(mut v, "✓", x - 19.5, y, 14.0, line, p.code_bg, ui.Font { line_height: line, trim_line_height: false, ..look.strong(10.5) }) }
         else { pen.round(mut v, x - 20.7, y + line / 2.0 - 5.7, 11.4, 11.4, p.code_bg, 2.6) }
     } else {
         let f = Face { size: BODY, bold: false, code: false }
@@ -396,7 +396,7 @@ fn paint_mark(mark: str, x: f32, y: f32, line: f32, w: Widths, pen: Pen, mut v: 
     }
 }
 
-fn paint_flow(got: Flow, spans: Vec<page.Span>, size: f32, bold: bool, line: f32, color: ui.Color, x0: f32, y0: f32, mut pen: Pen, mut v: ui.View<Msg>) {
+fn paint_flow<M>(got: Flow, spans: Vec<page.Span>, size: f32, bold: bool, line: f32, color: ui.Color, x0: f32, y0: f32, mut pen: Pen, mut v: ui.View<M>) {
     let p = pen.p.clone()
     // Letters fit together a little closer than their widths say, so each piece starts where the one
     // before it really ends.
@@ -427,13 +427,13 @@ fn paint_flow(got: Flow, spans: Vec<page.Span>, size: f32, bold: bool, line: f32
     }
 }
 
-fn paint_code_block(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths, mut pen: Pen, mut v: ui.View<Msg>) {
+fn paint_code_block<M>(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths, mut pen: Pen, mut v: ui.View<M>) {
     let p = pen.p.clone()
     pen.round(mut v, x, y, room, tall, p.line, 7.0)
     pen.round(mut v, x + 1.0, y + 1.0, room - 2.0, tall - 2.0, ui.Color.over_srgb(pen.back, p.text, 0.035), 6.0)
     let (lines, cols) = code_lines(b.text, room, w)
     let cw = w.mono * CODE
-    let font = ui.Font { line_height: CODE_LINE, trim_line_height: false, ..mono(CODE) }
+    let font = ui.Font { line_height: CODE_LINE, trim_line_height: false, ..look.mono(CODE) }
     let lexer = syntax.start(b.lang)
     let spans: Vec<syntax.Span> = []
     let ly = y + 11.0
@@ -446,17 +446,17 @@ fn paint_code_block(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widt
             // A long line carries on below, broken at the edge.
             let from = s.start
             while from < s.end {
-                let cell = cell_of(l, from)
+                let cell = look.cell_of(l, from)
                 let edge = (cell / cols + 1) * cols
-                let to = col_of(l, edge)
+                let to = look.col_of(l, edge)
                 if to > s.end || to <= from { to = s.end }
                 pen.put(mut v, l[from..to], x + 14.0 + (cell % cols).to_f32() * cw, ly + (cell / cols).to_f32() * CODE_LINE, (to - from).to_f32() * cw + 8.0, CODE_LINE, p.tone(s.tone), font)
                 from = to
             }
         }
-        ly += CODE_LINE * (if l.is_empty() { 1.0 } else { ((cell_of(l, l.len()) + cols - 1) / cols).to_f32() })
+        ly += CODE_LINE * (if l.is_empty() { 1.0 } else { ((look.cell_of(l, l.len()) + cols - 1) / cols).to_f32() })
     }
-    let label = face(12.0)
+    let label = look.face(12.0)
     let lw = v.measure_text("Copy", label)
     let bx = x + room - lw - 18.0
     pen.round(mut v, bx, y + 7.0, lw + 12.0, 22.0, p.raised, 5.0)
@@ -464,7 +464,7 @@ fn paint_code_block(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widt
     pen.hits.push(Hit { x: bx, y: y + 7.0, w: lw + 12.0, h: 22.0, run: "clip.copy", arg: b.text.clone() })
 }
 
-fn paint_table(b: page.Block, x: f32, y: f32, room: f32, w: Widths, mut pen: Pen, mut v: ui.View<Msg>) {
+fn paint_table<M>(b: page.Block, x: f32, y: f32, room: f32, w: Widths, mut pen: Pen, mut v: ui.View<M>) {
     let p = pen.p.clone()
     let cols = columns(b, room, w)
     let wide: f32 = 0.0
@@ -494,15 +494,22 @@ fn paint_table(b: page.Block, x: f32, y: f32, room: f32, w: Widths, mut pen: Pen
     }
 }
 
+/// What a press on a page asks for.
+pub enum Press {
+    /// Scroll here.
+    To(f32)
+    Run { run: str, arg: str }
+}
+
 /// What a press at a place on the page does.
-fn hit_at(hits: Vec<Hit>, x: f32, y: f32, panel: str, owner: Option<u64>) -> Option<Msg> {
+pub fn hit_at(hits: Vec<Hit>, x: f32, y: f32) -> Option<Press> {
     for h in hits {
         if x < h.x || x > h.x + h.w || y < h.y || y > h.y + h.h { continue }
         if h.run == "page.go" {
             let to = h.to ?? return .None
-            return .Some(Msg.ScrollTo { panel: panel.clone(), top: to })
+            return .Some(Press.To(to))
         }
-        return .Some(Msg.Act { run: h.run.clone(), arg: h.arg.clone(), confirm: "", owner })
+        return .Some(Press.Run { run: h.run.clone(), arg: h.arg.clone() })
     }
     .None
 }

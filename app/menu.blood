@@ -156,7 +156,7 @@ fn title_places(list: Vec<Menu>, mut v: ui.View<Msg>) -> Vec<(f32, f32)> {
     let out: Vec<(f32, f32)> = []
     let x: f32 = 6.0
     for m in list {
-        let w = std.f32.ceil(v.measure_text(m.title, face(MENU_FONT))) + 20.0
+        let w = std.f32.ceil(v.measure_text(m.title, look.face(MENU_FONT))) + 20.0
         out.push((x, w))
         x += w
     }
@@ -168,18 +168,18 @@ fn title_at(places: Vec<(f32, f32)>, x: f32) -> Option<u64> {
     .None
 }
 
-fn draw_menubar(a: App, p: Palette, width: f32, mut v: ui.View<Msg>) {
+fn draw_menubar(a: App, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
     let list = a.menus()
     let places = title_places(list, mut v)
     let base = v.style(ui.Style { bg: .Some(p.side_bg), hover_bg: .Some(p.side_bg), pressed_bg: .Some(p.side_bg), clip_children: true })
     let open: Option<u64> = if a.menu is .Some(m) { .Some(m.menu) } else { .None }
-    let font = ui.Font { line_height: 22.0, trim_line_height: false, ..face(MENU_FONT) }
+    let font = ui.Font { line_height: 22.0, trim_line_height: false, ..look.face(MENU_FONT) }
     v.stack("menubar", ui.Box { style: base, ..ui.Box.fixed(width, MENU_H) }) { mut v =>
         for i in 0..list.len() {
-            if open == .Some(i) { round(mut v, places[i].0, 4.0, places[i].1, 22.0, p.line, 5.0) }
-            put(mut v, list[i].title, places[i].0 + 10.0, 4.0, places[i].1, 22.0, if open == .Some(i) { p.text } else { p.muted }, font)
+            if open == .Some(i) { look.round(mut v, places[i].0, 4.0, places[i].1, 22.0, p.line, 5.0) }
+            look.put(mut v, list[i].title, places[i].0 + 10.0, 4.0, places[i].1, 22.0, if open == .Some(i) { p.text } else { p.muted }, font)
         }
-        fill(mut v, 0.0, MENU_H - 1.0, width, 1.0, p.line)
+        look.fill(mut v, 0.0, MENU_H - 1.0, width, 1.0, p.line)
     }
     v.on_input({ move e => if e.kind is .Down { button: .Left, .. } && title_at(places, e.x) is .Some(i) { .Send(Msg.OpenMenu(.Some(i))) } else { .Pass } })
 }
@@ -188,8 +188,8 @@ fn menu_width(m: Menu, mut v: ui.View<Msg>) -> f32 {
     let label: f32 = 0.0
     let keys: f32 = 0.0
     for i in m.items {
-        label = std.num.max(label, v.measure_text(i.label, face(MENU_FONT)))
-        keys = std.num.max(keys, v.measure_text(first_key(i.keys), mono(11.5)))
+        label = std.num.max(label, v.measure_text(i.label, look.face(MENU_FONT)))
+        keys = std.num.max(keys, v.measure_text(first_key(i.keys), look.mono(11.5)))
     }
     std.f32.ceil(label + keys) + (if keys > 0.0 { 66.0 } else { 40.0 })
 }
@@ -198,13 +198,13 @@ fn menu_width(m: Menu, mut v: ui.View<Msg>) -> f32 {
 fn first_key(keys: str) -> str { keys.split(" ")[0].clone() }
 
 /// The open menu, over everything, with a sheet below it that catches presses elsewhere.
-fn draw_menu(a: App, at: MenuAt, p: Palette, width: f32, mut v: ui.View<Msg>) {
+fn draw_menu(a: App, at: MenuAt, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
     let list = a.menus()
     if at.menu >= list.len() { return }
     let places = title_places(list, mut v)
     let m: view Menu = list[at.menu]
     let w = menu_width(m, mut v)
-    let x = clamp_f(places[at.menu].0, 0.0, std.num.max(width - w - 6.0, 0.0))
+    let x = look.clamp_f(places[at.menu].0, 0.0, std.num.max(width - w - 6.0, 0.0))
     let tall: f32 = 10.0
     for i in m.items { tall += MENU_ROW + (if i.gap { MENU_GAP } else { 0.0 }) }
     let veil = v.style(ui.Style { overlay: true })
@@ -212,15 +212,15 @@ fn draw_menu(a: App, at: MenuAt, p: Palette, width: f32, mut v: ui.View<Msg>) {
     let on = v.style(ui.Style { bg: .Some(p.select), radius: 5.0, clip_children: true })
     let live = v.style(ui.Style { hover_bg: .Some(p.select), radius: 5.0, clip_children: true })
     let dead = v.style(ui.Style { clip_children: true })
-    let name = ink(mut v, p.text, face(MENU_FONT))
-    let off = ink(mut v, p.faint, face(MENU_FONT))
-    let keys = ink(mut v, p.muted, mono(11.5))
+    let name = look.ink(mut v, p.text, look.face(MENU_FONT))
+    let off = look.ink(mut v, p.faint, look.face(MENU_FONT))
+    let keys = look.ink(mut v, p.muted, look.mono(11.5))
     v.col("menu-veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: x, top: MENU_H - 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("menu", ui.Box { style: box, pad: ui.Insets.all(5.0), ..ui.Box.fixed(w, tall) }) { mut v =>
             for i in 0..m.items.len() {
                 let it: view MenuItem = m.items[i]
                 if it.gap {
-                    v.stack("gap$i", ui.Box.fixed(w - 10.0, MENU_GAP)) { mut v => fill(mut v, 6.0, 5.0, w - 22.0, 1.0, p.line) }
+                    v.stack("gap$i", ui.Box.fixed(w - 10.0, MENU_GAP)) { mut v => look.fill(mut v, 6.0, 5.0, w - 22.0, 1.0, p.line) }
                 }
                 v.row_ix(i, ui.Box { h: .Fixed { pt: MENU_ROW }, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: if it.off { dead } else if at.item == .Some(i) { on } else { live } }) { mut v =>
                     if !it.off { v.on_click(.PickMenu { menu: at.menu, item: i }) }

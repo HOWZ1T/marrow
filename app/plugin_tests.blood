@@ -131,7 +131,7 @@ test "plugin folders are found, and a broken one says what's wrong" {
         a.light = true
         let asks: Vec<Ask> = []
         a.act("theme.use", "Rust belt", .None, mut asks, Extent {})
-        assert !a.light && a.palette().accent == rgb(0xc8553d)
+        assert !a.light && a.palette().accent == look.rgb(0xc8553d)
     }
 }
 

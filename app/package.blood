@@ -11,6 +11,8 @@ Package {
         Dep { name: "marrow.markdown", source: .Path { path: "../plugins/markdown" }, caps: [.Fs, .Stdio] }
         Dep { name: "marrow.review", source: .Path { path: "../plugins/review" }, caps: [.Fs, .Process, .Stdio] }
         Dep { name: "marrow_plugin", source: .Path { path: "../libs/marrow_plugin" }, caps: [.Stdio] }
+        Dep { name: "look", source: .Path { path: "../parts/look" } }
+        Dep { name: "pageview", source: .Path { path: "../parts/pageview" } }
         Dep { name: "outline", source: .Path { path: "../libs/outline" } }
         Dep { name: "page", source: .Path { path: "../libs/page" } }
         Dep { name: "textbuf", source: .Path { path: "../libs/textbuf" } }

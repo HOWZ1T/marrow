@@ -70,7 +70,7 @@ test "a click lands on the character under it and a drag selects" {
         let r = Rig.open("hello world\nsecond")
         r.click(row("files", 1), 30.0, 10.0)
         let at = r.scene.rect_of(code_id()) ?? ui.Rect.zero()
-        let cw = r.scene.draft.measure_text("MMMMMMMMMM", mono(14.0)) / 10.0
+        let cw = r.scene.draft.measure_text("MMMMMMMMMM", look.mono(14.0)) / 10.0
         let x0 = at.x + 3.0 * cw + 34.0
         r.send(.Down { x: x0 + 6.0 * cw, y: at.y + 10.0 })
         assert r.held.app.docs[0].buf.main().head == textbuf.Pos { line: 0, col: 6 }
@@ -218,7 +218,7 @@ test "a page follows its links, copies code and scrolls no further than its end"
         let at = r.scene.rect_of(code) ?? return assert false
         let start = r.held.app.docs[r.held.app.active].top
         assert start == 0.0
-        r.click(code, page_left(at.w) + 8.0, page_top(at.w) + 12.0)
+        r.click(code, pageview.page_left(at.w) + 8.0, pageview.page_top(at.w) + 12.0)
         let after = r.held.app.docs[r.held.app.active].top
         assert after > 200.0
         // The end is as far as it goes.
@@ -230,16 +230,16 @@ test "a page follows its links, copies code and scrolls no further than its end"
 test "words wrap at spaces and long ones break" {
     let faces: Vec<f32> = []
     for _i in 0..256u64 { faces.push(0.5) }
-    let w = Widths { faces: move faces, mono: 0.5 }
-    let got = flow([word("aaaa bbbb cc", "", "")], 10.0, false, 46.0, w)
+    let w = pageview.Widths { faces: move faces, mono: 0.5 }
+    let got = pageview.flow([word("aaaa bbbb cc", "", "")], 10.0, false, 46.0, w)
     assert got.lines == 2
     assert got.pieces[0].text == "aaaa bbbb"
     assert got.pieces[1].text == "cc"
-    let long = flow([word("aaaaaaaaaaaaaaa", "", "")], 10.0, false, 50.0, w)
+    let long = pageview.flow([word("aaaaaaaaaaaaaaa", "", "")], 10.0, false, 50.0, w)
     assert long.lines == 2
-    assert flow([word("a\nb", "", "")], 10.0, false, 50.0, w).lines == 2
+    assert pageview.flow([word("a\nb", "", "")], 10.0, false, 50.0, w).lines == 2
     // A word that changes style halfway stays in one piece on its line.
-    let mixed = flow([word("aaaa bb", "", ""), page.Span { text: "bb", bold: true }], 10.0, false, 42.0, w)
+    let mixed = pageview.flow([word("aaaa bb", "", ""), page.Span { text: "bb", bold: true }], 10.0, false, 42.0, w)
     assert mixed.lines == 2
     assert mixed.pieces[1].text == "bb" && mixed.pieces[1].line == 1
 }
@@ -247,7 +247,7 @@ test "words wrap at spaces and long ones break" {
 test "counting lines agrees with laying them out" {
     let faces: Vec<f32> = []
     for i in 0..256u64 { faces.push(0.3 + (i % 7).to_f32() * 0.07) }
-    let w = Widths { faces: move faces, mono: 0.6 }
+    let w = pageview.Widths { faces: move faces, mono: 0.6 }
     let some: Vec<page.Span> = [
         word("The quick brown fox jumps over the lazy dog, twice.", "", "")
         page.Span { text: "bold", bold: true }
@@ -258,7 +258,7 @@ test "counting lines agrees with laying them out" {
     ]
     for i in 3..60u64 {
         let width = i.to_f32() * 11.0
-        assert lines_of(some, 14.5, false, width, w) == flow(some, 14.5, false, width, w).lines
-        for p in flow(some, 14.5, false, width, w).pieces { assert p.x + p.w <= width + 0.01 }
+        assert pageview.lines_of(some, 14.5, false, width, w) == pageview.flow(some, 14.5, false, width, w).lines
+        for p in pageview.flow(some, 14.5, false, width, w).pieces { assert p.x + p.w <= width + 0.01 }
     }
 }

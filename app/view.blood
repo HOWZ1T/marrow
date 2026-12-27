@@ -25,38 +25,16 @@ pub fn focus_id(a: App) -> ui.Id {
     if a.home is .Some(_) { ui.key("root").child("under").child("home") } else { code_id() }
 }
 
-fn face(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_REGULAR) }
-fn strong(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_SEMIBOLD) }
-fn mono(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_MONO) }
-
 /// The size of code, from the settings.
 @derive(Copy)
 struct Type { size: f32, line: f32 }
 
 pub fn App.code_type(a: App) -> Type {
-    let size = clamp_f(a.settings.font_size.to_f32(), 8.0, 40.0)
+    let size = look.clamp_f(a.settings.font_size.to_f32(), 8.0, 40.0)
     Type { size, line: std.f32.round(size * 1.5) }
 }
 
-fn Type.font(t: Type) -> ui.Font { ui.Font { line_height: t.line, trim_line_height: false, ..mono(t.size) } }
-
-fn ink(mut v: ui.View<Msg>, color: ui.Color, font: ui.Font) -> ui.StyleId {
-    v.style(ui.Style { color: .Some(color), font })
-}
-
-fn fill(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, c: ui.Color) {
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: c })
-}
-
-fn round(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, c: ui.Color, radius: f32) {
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: c, radius })
-}
-
-fn put(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, color: ui.Color, font: ui.Font) {
-    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, w, h), color, font })
-}
-
-fn at_most(x: f32, most: f32) -> f32 { if x > most { most } else { x } }
+fn Type.font(t: Type) -> ui.Font { ui.Font { line_height: t.line, trim_line_height: false, ..look.mono(t.size) } }
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let p = a.palette()
@@ -70,14 +48,14 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let has_side = a.side_open && (!left.is_empty() || !low.is_empty())
     let has_right = !right.is_empty()
     let has_bottom = a.panel_open && !bottom.is_empty()
-    let side_w = if has_side { at_most(a.side_w, w - 240.0) } else { 0.0 }
-    let right_w = if has_right { at_most(a.right_w, w - side_w - 240.0) } else { 0.0 }
+    let side_w = if has_side { look.at_most(a.side_w, w - 240.0) } else { 0.0 }
+    let right_w = if has_right { look.at_most(a.right_w, w - side_w - 240.0) } else { 0.0 }
     let main_w = w - side_w - right_w - (if has_side { GRIP } else { 0.0 }) - (if has_right { GRIP } else { 0.0 })
-    let panel_h = if has_bottom { at_most(a.panel_h, body_h - 160.0) } else { 0.0 }
+    let panel_h = if has_bottom { look.at_most(a.panel_h, body_h - 160.0) } else { 0.0 }
     let code_h = body_h - TAB_H - panel_h - (if has_bottom { GRIP } else { 0.0 })
-    let low_h = if low.is_empty() { 0.0 } else if left.is_empty() { body_h } else { at_most(a.low_h, body_h - 140.0) }
+    let low_h = if low.is_empty() { 0.0 } else if left.is_empty() { body_h } else { look.at_most(a.low_h, body_h - 140.0) }
     let left_h = if low.is_empty() { body_h } else { body_h - low_h - GRIP }
-    let root = v.style(ui.Style { bg: .Some(p.side_bg), color: .Some(p.text), font: face(13.0) })
+    let root = v.style(ui.Style { bg: .Some(p.side_bg), color: .Some(p.text), font: look.face(13.0) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         if a.home is .Some(home) {
             v.col("under", ui.Box { pad: ui.Insets { left: 0.0, top: MENU_H, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(w, h) }) { mut v => draw_home(a, home, p, w, h - MENU_H, mut v) }
@@ -116,13 +94,13 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
 }
 
 /// The thin strip between two parts. Dragging it resizes them.
-fn draw_grip(p: Palette, split: Split, long: f32, mut v: ui.View<Msg>) {
+fn draw_grip(p: look.Palette, split: Split, long: f32, mut v: ui.View<Msg>) {
     let upright = split is .Side | .Right
     let key: str = match split { .Side => "grip-side", .Right => "grip-right", .Low => "grip-low", .Panel => "grip-panel" }
     let size = if upright { ui.Box.fixed(GRIP, long) } else { ui.Box.fixed(long, GRIP) }
     let hot = v.style(ui.Style { hover_bg: .Some(p.hover) })
     v.stack(key, ui.Box { style: hot, ..size }) { mut v =>
-        if upright { fill(mut v, 2.0, 0.0, 1.0, long, p.line) } else { fill(mut v, 0.0, 2.0, long, 1.0, p.line) }
+        if upright { look.fill(mut v, 2.0, 0.0, 1.0, long, p.line) } else { look.fill(mut v, 0.0, 2.0, long, 1.0, p.line) }
     }
     let window = v.vp()
     v.on_drag({ e =>
@@ -147,22 +125,8 @@ fn window_of(count: u64, top: f32, height: f32) -> (u64, u64) {
     (first, if last > count { count } else { last })
 }
 
-/// A disclosure arrow, pointing right when closed and down when open.
-fn chevron(mut v: ui.View<Msg>, color: ui.Color, open: bool) {
-    v.canvas_static("chev", ui.Size { w: 12.0, h: 12.0 }, { mut c =>
-        let st = ui.canvas.StrokeStyle { width: 1.4, ink: color, caps: ui.CAP_ROUND }
-        if open {
-            c.line(ui.canvas.Pt { x: 2.5, y: 4.5 }, ui.canvas.Pt { x: 6.0, y: 8.0 }, st)
-            c.line(ui.canvas.Pt { x: 6.0, y: 8.0 }, ui.canvas.Pt { x: 9.5, y: 4.5 }, st)
-        } else {
-            c.line(ui.canvas.Pt { x: 4.5, y: 2.5 }, ui.canvas.Pt { x: 8.0, y: 6.0 }, st)
-            c.line(ui.canvas.Pt { x: 8.0, y: 6.0 }, ui.canvas.Pt { x: 4.5, y: 9.5 }, st)
-        }
-    })
-}
-
 /// The panels in one slot: the front one, under a title or under tabs when there are several.
-fn draw_slot(a: App, p: Palette, key: str, panels: Vec<u64>, width: f32, height: f32, mut v: ui.View<Msg>) {
+fn draw_slot(a: App, p: look.Palette, key: str, panels: Vec<u64>, width: f32, height: f32, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
     let k = a.front_of(panels)
     v.col(key, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
@@ -170,7 +134,7 @@ fn draw_slot(a: App, p: Palette, key: str, panels: Vec<u64>, width: f32, height:
             if panels.len() > 1 || key == "bottom" {
                 for i in panels { slot_tab(p, a.panels[i], i == k, mut v) }
             } else {
-                let title = ink(mut v, p.muted, strong(12.0))
+                let title = look.ink(mut v, p.muted, look.strong(12.0))
                 v.row("t", ui.Box { w: .Hug, gap: 7.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
                     v.text("t", a.panels[k].title, title)
                     draw_badge(p, a.panels[k], mut v)
@@ -188,15 +152,15 @@ fn draw_slot(a: App, p: Palette, key: str, panels: Vec<u64>, width: f32, height:
     }
 }
 
-fn draw_badge(p: Palette, panel: Panel, mut v: ui.View<Msg>) {
+fn draw_badge(p: look.Palette, panel: Panel, mut v: ui.View<Msg>) {
     if panel.badge.is_empty() { return }
-    let num = ink(mut v, if panel.tone.is_empty() { p.faint } else { p.named(panel.tone) }, face(12.5))
+    let num = look.ink(mut v, if panel.tone.is_empty() { p.faint } else { p.named(panel.tone) }, look.face(12.5))
     v.text("c", panel.badge, num)
 }
 
-fn slot_tab(p: Palette, panel: Panel, on: bool, mut v: ui.View<Msg>) {
+fn slot_tab(p: look.Palette, panel: Panel, on: bool, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { bg: if on { .Some(p.raised) } else { .None }, hover_bg: .Some(if on { p.raised } else { p.hover }), radius: 5.0 })
-    let name = ink(mut v, if on { p.text } else { p.muted }, strong(12.5))
+    let name = look.ink(mut v, if on { p.text } else { p.muted }, look.strong(12.5))
     v.row(panel.id, ui.Box { w: .Hug, h: .Fixed { pt: 23.0 }, align: .Center, gap: 6.0, pad: ui.Insets.xy(9.0, 0.0), style }) { mut v =>
         if !on { v.on_click(.Act { run: "show.${panel.id}", arg: "", confirm: "", owner: .None }) }
         v.text("l", panel.title, name)
@@ -204,27 +168,27 @@ fn slot_tab(p: Palette, panel: Panel, on: bool, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_button(p: Palette, b: marrow_plugin.Button, owner: Option<u64>, i: u64, mut v: ui.View<Msg>) {
+fn draw_button(p: look.Palette, b: marrow_plugin.Button, owner: Option<u64>, i: u64, mut v: ui.View<Msg>) {
     if !b.icon.is_empty() {
         let back = v.style(if b.on { ui.Style { bg: .Some(p.line), radius: 5.0 } } else { ui.Style { hover_bg: .Some(p.hover), radius: 5.0 } })
         v.row_ix(i, ui.Box { align: .Center, justify: .Center, style: back, ..ui.Box.fixed(TOOL_W - 2.0, 24.0) }) { mut v =>
             v.on_click(.Act { run: b.run.clone(), arg: b.arg.clone(), confirm: b.confirm.clone(), owner })
-            draw_icon(mut v, "i", b.icon, if b.on { p.text } else { p.muted })
+            look.draw_icon(mut v, "i", b.icon, if b.on { p.text } else { p.muted })
         }
         return
     }
     let style = v.style(ui.Style { hover_bg: .Some(p.line), radius: 4.0 })
-    let label = ink(mut v, p.muted, face(12.0))
+    let label = look.ink(mut v, p.muted, look.face(12.0))
     v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style }) { mut v =>
         v.on_click(.Act { run: b.run.clone(), arg: b.arg.clone(), confirm: b.confirm.clone(), owner })
         v.text("l", b.label, label)
     }
 }
 
-fn draw_field(p: Palette, panel: Panel, f: marrow_plugin.Field, on: bool, width: f32, mut v: ui.View<Msg>) {
+fn draw_field(p: look.Palette, panel: Panel, f: marrow_plugin.Field, on: bool, width: f32, mut v: ui.View<Msg>) {
     let box = v.style(ui.Style { bg: .Some(p.code_bg), border: .Some(if on { p.accent } else { p.line }), border_w: 1.0, radius: 5.0, clip_children: true })
-    let typed = ink(mut v, p.text, face(13.0))
-    let hint = ink(mut v, p.faint, face(13.0))
+    let typed = look.ink(mut v, p.text, look.face(13.0))
+    let hint = look.ink(mut v, p.faint, look.face(13.0))
     let bar = v.style(ui.Style { bg: .Some(p.accent) })
     v.row("field", ui.Box { pad: ui.Insets { left: 10.0, top: 3.0, right: 10.0, bottom: 7.0 }, ..ui.Box.fixed(width, FIELD_H) }) { mut v =>
         v.row("box", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 1.0, pad: ui.Insets.xy(9.0, 0.0), style: box }) { mut v =>
@@ -236,18 +200,18 @@ fn draw_field(p: Palette, panel: Panel, f: marrow_plugin.Field, on: bool, width:
     }
 }
 
-fn draw_rows(a: App, p: Palette, k: u64, width: f32, height: f32, mut v: ui.View<Msg>) {
+fn draw_rows(a: App, p: look.Palette, k: u64, width: f32, height: f32, mut v: ui.View<Msg>) {
     let clip = v.style(ui.Style { clip_children: true })
     let id = a.panels[k].id.clone()
     let count = a.panels[k].shown.len()
     let end = std.num.max(count.to_f32() * ROW_H - height + 4.0, 0.0)
-    let bar = Bar.of(width, height, end)
-    let top = clamp_f(a.panels[k].top, 0.0, end / ROW_H)
+    let bar = look.Bar.of(width, height, end)
+    let top = look.clamp_f(a.panels[k].top, 0.0, end / ROW_H)
     // Rows leave the bar alone, so a press there is never a press on a row.
-    let pad = ui.Insets { left: 6.0, top: 0.0, right: if end > 0.0 { BAR_W } else { 6.0 }, bottom: 0.0 }
+    let pad = ui.Insets { left: 6.0, top: 0.0, right: if end > 0.0 { look.BAR_W } else { 6.0 }, bottom: 0.0 }
     v.col(id, ui.Box { style: clip, pad, ..ui.Box.fixed(width, height) }) { mut v =>
         if count == 0 {
-            let hint = ink(mut v, p.faint, face(13.0))
+            let hint = look.ink(mut v, p.faint, look.face(13.0))
             v.row("none", ui.Box { pad: ui.Insets.xy(8.0, 5.0) }) { mut v => v.text("t", a.panels[k].empty, hint) }
         }
         // Where some rows have an arrow, the others leave room for one, so their text lines up.
@@ -255,27 +219,27 @@ fn draw_rows(a: App, p: Palette, k: u64, width: f32, height: f32, mut v: ui.View
         for r in a.panels[k].rows { if r.open is .Some(_) { arrows = true } }
         let (first, last) = window_of(count, std.f32.ceil(top), height)
         for i in first..last { draw_row(a.panels[k], p, a.panels[k].shown[i], arrows, mut v) }
-        bar.paint(top * ROW_H, a.holds_bar(id), p, mut v)
+        bar.paint(top * ROW_H, a.scroller.holds(id), p, mut v)
     }
     v.on_input({ move e =>
-        if a.scroll(e, Scroll { panel: id.clone(), bar, top: top * ROW_H, unit: ROW_H }) is .Some(m) { .Send(move m) } else {
+        if a.scroller.hear(e, look.Scroll { what: id.clone(), bar, top: top * ROW_H, unit: ROW_H }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
             match e.kind {
-                .Wheel { dx: _, dy, precise: _ } => if end > 0.0 { .Send(Msg.ScrollTo { panel: id.clone(), top: clamp_f(top + dy / ROW_H, 0.0, end / ROW_H) }) } else { .Pass }
+                .Wheel { dx: _, dy, precise: _ } => if end > 0.0 { .Send(Msg.Scroll(.To { what: id.clone(), top: look.clamp_f(top + dy / ROW_H, 0.0, end / ROW_H) })) } else { .Pass }
                 _ => .Pass
             }
         }
     })
 }
 
-fn draw_row(panel: Panel, p: Palette, i: u64, arrows: bool, mut v: ui.View<Msg>) {
+fn draw_row(panel: Panel, p: look.Palette, i: u64, arrows: bool, mut v: ui.View<Msg>) {
     let r: view marrow_plugin.Row = panel.rows[i]
     let on = !r.id.is_empty() && r.id == panel.at
     let style = v.style(ui.Style { bg: if on { .Some(p.raised) } else { .None }, hover_bg: .Some(if on { p.raised } else { p.hover }), radius: 5.0, clip_children: true })
     let clip = v.style(ui.Style { clip_children: true })
     let tone = p.named(r.tone)
-    let name = ink(mut v, if r.heading { p.muted } else if r.mark.is_empty() && r.icon.is_empty() { tone } else { p.text }, if r.heading { strong(12.0) } else { face(13.0) })
-    let soft = ink(mut v, p.faint, face(12.5))
-    let mark = ink(mut v, tone, mono(12.0))
+    let name = look.ink(mut v, if r.heading { p.muted } else if r.mark.is_empty() && r.icon.is_empty() { tone } else { p.text }, if r.heading { look.strong(12.0) } else { look.face(13.0) })
+    let soft = look.ink(mut v, p.faint, look.face(12.5))
+    let mark = look.ink(mut v, tone, look.mono(12.0))
     let pad = ui.Insets { left: 6.0 + r.indent.to_f32() * 12.0, top: 0.0, right: 4.0, bottom: 0.0 }
     v.row_ix(i, ui.Box { h: .Fixed { pt: ROW_H }, align: .Center, gap: 6.0, pad, style }) { mut v =>
         if r.heading && !r.id.is_empty() {
@@ -283,9 +247,9 @@ fn draw_row(panel: Panel, p: Palette, i: u64, arrows: bool, mut v: ui.View<Msg>)
         } else if !r.run.is_empty() {
             v.on_click(.Act { run: r.run.clone(), arg: r.arg.clone(), confirm: "", owner: panel.owner })
         }
-        if r.open is .Some(open) { chevron(mut v, p.faint, open) }
+        if r.open is .Some(open) { look.chevron(mut v, p.faint, open) }
         else if arrows { v.spacer("s", .Fixed { pt: 12.0 }, .Fixed { pt: 12.0 }) }
-        if !r.icon.is_empty() { draw_icon(mut v, "icon", r.icon, tone) }
+        if !r.icon.is_empty() { look.draw_icon(mut v, "icon", r.icon, tone) }
         if !r.dot.is_empty() {
             let dot = v.style(ui.Style { bg: .Some(p.named(r.dot)), radius: 3.5 })
             v.rect("d", ui.Box { style: dot, ..ui.Box.fixed(7.0, 7.0) })
@@ -305,13 +269,13 @@ fn draw_row(panel: Panel, p: Palette, i: u64, arrows: bool, mut v: ui.View<Msg>)
 const TOOL_W: f32 = 30.0
 
 /// Buttons for the file in front, at the end of the tab bar.
-fn draw_tools(t: Tools, p: Palette, width: f32, mut v: ui.View<Msg>) {
+fn draw_tools(t: Tools, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
     v.row("tools", ui.Box { align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), ..ui.Box.fixed(width, TAB_H) }) { mut v =>
         for i in 0..t.buttons.len() { draw_button(p, t.buttons[i], .Some(t.owner), i, mut v) }
     }
 }
 
-fn draw_tabs(a: App, p: Palette, width: f32, mut v: ui.View<Msg>) {
+fn draw_tabs(a: App, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
     let on = v.style(ui.Style { bg: .Some(p.code_bg), clip_children: true })
     let off = v.style(ui.Style { hover_bg: .Some(p.hover), clip_children: true })
@@ -321,7 +285,7 @@ fn draw_tabs(a: App, p: Palette, width: f32, mut v: ui.View<Msg>) {
     let wides: Vec<f32> = []
     let all: f32 = 0.0
     for d in a.docs {
-        let w = std.f32.ceil(v.measure_text(d.name, face(13.0))) + 1.0
+        let w = std.f32.ceil(v.measure_text(d.name, look.face(13.0))) + 1.0
         wides.push(w)
         all += w + TAB_PAD
     }
@@ -337,12 +301,12 @@ fn draw_tabs(a: App, p: Palette, width: f32, mut v: ui.View<Msg>) {
             let dirty = a.docs[i].buf.is_dirty()
             v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: TAB_H }, align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: if live { on } else { off } }) { mut v =>
                 v.on_click(.Tab(i))
-                v.stack("n", ui.Box { style: clip, ..ui.Box.fixed(at_most(wides[i], most), 20.0) }) { mut v =>
-                    put(mut v, a.docs[i].name, 0.0, 0.0, wides[i] + 8.0, 20.0, if live { p.text } else { p.muted }, ui.Font { line_height: 20.0, trim_line_height: false, ..face(13.0) })
+                v.stack("n", ui.Box { style: clip, ..ui.Box.fixed(look.at_most(wides[i], most), 20.0) }) { mut v =>
+                    look.put(mut v, a.docs[i].name, 0.0, 0.0, wides[i] + 8.0, 20.0, if live { p.text } else { p.muted }, ui.Font { line_height: 20.0, trim_line_height: false, ..look.face(13.0) })
                 }
                 v.stack("x", ui.Box { style: shut, ..ui.Box.fixed(18.0, 18.0) }) { mut v =>
                     v.on_click(.CloseAt(i))
-                    if dirty { round(mut v, 5.5, 5.5, 7.0, 7.0, p.accent, 3.5) } else {
+                    if dirty { look.round(mut v, 5.5, 5.5, 7.0, 7.0, p.accent, 3.5) } else {
                         v.canvas_static("c", ui.Size { w: 18.0, h: 18.0 }, { mut c =>
                             let st = ui.canvas.StrokeStyle { width: 1.2, ink: p.faint, caps: ui.CAP_ROUND }
                             c.line(ui.canvas.Pt { x: 6.0, y: 6.0 }, ui.canvas.Pt { x: 12.0, y: 12.0 }, st)
@@ -361,9 +325,9 @@ fn draw_tabs(a: App, p: Palette, width: f32, mut v: ui.View<Msg>) {
 
 fn digits(n: u64) -> u64 { if n < 10 { 1 } else { 1 + digits(n / 10) } }
 
-fn draw_code(a: App, p: Palette, width: f32, height: f32, defs: u64, mut v: ui.View<Msg>) {
+fn draw_code(a: App, p: look.Palette, width: f32, height: f32, defs: u64, mut v: ui.View<Msg>) {
     let t = a.code_type()
-    let cw = v.measure_text("MMMMMMMMMM", mono(t.size)) / 10.0
+    let cw = v.measure_text("MMMMMMMMMM", look.mono(t.size)) / 10.0
     if !(cw > 1.0) { cw = t.size * 0.6 }
     let lines = if a.has_doc() { a.docs[a.active].buf.lines.len() } else { 1 }
     let wide = digits(lines)
@@ -379,12 +343,12 @@ fn draw_code(a: App, p: Palette, width: f32, height: f32, defs: u64, mut v: ui.V
     let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
     // The last line can come up to the top, but a file that fits stays put.
     let end = if lines.to_f32() * t.line > height { (lines - 1).to_f32() * t.line } else { 0.0 }
-    let bar = Bar.of(width, height, end)
+    let bar = look.Bar.of(width, height, end)
     v.stack("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
         if a.has_doc() {
             paint_code(a, p, width, height, cw, gutter, mut v)
-            bar.paint(top * t.line, a.holds_bar(""), p, mut v)
-            paint_pan(a, "", p, mut v)
+            bar.paint(top * t.line, a.scroller.holds(""), p, mut v)
+            a.scroller.paint("", p, mut v)
             if a.search is .Some(s) { paint_search(s, p, width, mut v) }
         } else { paint_welcome(a, p, width, height, mut v) }
     }
@@ -395,7 +359,7 @@ fn draw_code(a: App, p: Palette, width: f32, height: f32, defs: u64, mut v: ui.V
         let across = (x - gutter) / cw + left + 0.5
         let cell = if across > 0.0 { across.to_u64() } else { 0 }
         let wide = if a.has_doc() && (e.kind is .Wheel { .. } | .Down { .. }) { std.num.max(longest(a.docs[a.active].buf.lines) + 4.0 - room, 0.0) } else { 0.0 }
-        if a.scroll(e, Scroll { panel: "", bar, top: top * t.line, unit: t.line, wide, cell: cw }) is .Some(m) { .Send(move m) } else {
+        if a.scroller.hear(e, look.Scroll { what: "", bar, top: top * t.line, unit: t.line, wide, cell: cw }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
             match e.kind {
                 .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods, ext })
                 .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
@@ -403,7 +367,7 @@ fn draw_code(a: App, p: Palette, width: f32, height: f32, defs: u64, mut v: ui.V
                 .Move => if a.selecting { .Send(Msg.DragTo { line, cell, ext }) } else { .Pass }
                 .Up { button: _ } | .Cancel => .Send(Msg.Release)
                 .Wheel { dx, dy, precise: _ } => {
-                    let (h, u) = wheel(e, dx, dy)
+                    let (h, u) = look.wheel(e, dx, dy)
                     .Send(Msg.Wheel { dx: h / cw, dy: u / t.line, end: end / t.line, wide })
                 }
                 _ => .Pass
@@ -415,62 +379,68 @@ fn draw_code(a: App, p: Palette, width: f32, height: f32, defs: u64, mut v: ui.V
 /// About how many cells the longest line takes.
 fn longest(lines: Vec<str>) -> f32 {
     let most: u64 = 0
-    for l in lines { if l.len() * 4 > most { most = std.num.max(most, cell_of(l, l.len())) } }
+    for l in lines { if l.len() * 4 > most { most = std.num.max(most, look.cell_of(l, l.len())) } }
     most.to_f32()
 }
 
-fn App.holds_bar(a: App, panel: str) -> bool { if a.grab is .Some(g) { g.panel == panel } else { false } }
-
 /// The page in the front tab. It takes the code view's place, and the keyboard with it.
-fn draw_page_tab(a: App, p: Palette, width: f32, height: f32, base_ext: Extent, mut v: ui.View<Msg>) {
+fn draw_page_tab(a: App, p: look.Palette, width: f32, height: f32, base_ext: Extent, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
     let d: view Doc = a.docs[a.active]
-    let l = lay_page(d.page, d.top, p, width, height, mut v)
-    let bar = Bar.of(width, height, l.end)
+    let l = pageview.lay_page(d.page, d.top, p, width, height, mut v)
+    let bar = look.Bar.of(width, height, l.end)
     v.stack("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
-        paint_page(d.page, l, p, mut v)
-        bar.paint(l.top, a.holds_bar(""), p, mut v)
-        paint_pan(a, "", p, mut v)
+        pageview.paint_page(d.page, l, p, mut v)
+        bar.paint(l.top, a.scroller.holds(""), p, mut v)
+        a.scroller.paint("", p, mut v)
     }
     let ext = Extent { tall: height, end: l.end, ..base_ext }
     let owner = d.owner
     v.on_input({ move e =>
-        if a.scroll(e, Scroll { panel: "", bar, top: l.top, unit: 1.0 }) is .Some(m) { .Send(move m) } else {
+        if a.scroller.hear(e, look.Scroll { what: "", bar, top: l.top, unit: 1.0 }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
             match e.kind {
                 .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods, ext })
                 .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
-                .Down { button, clicks: _ } => if button is .Left && hit_at(l.hits, e.x, e.y, "", owner) is .Some(m) { .Send(move m) } else { .Take }
-                .Wheel { dx: _, dy, precise: _ } => .Send(Msg.ScrollTo { panel: "", top: clamp_f(l.top + dy, 0.0, l.end) })
+                .Down { button, clicks: _ } => if button is .Left && pageview.hit_at(l.hits, e.x, e.y) is .Some(m) { .Send(press_on(move m, "", owner)) } else { .Take }
+                .Wheel { dx: _, dy, precise: _ } => .Send(Msg.Scroll(.To { what: "", top: look.clamp_f(l.top + dy, 0.0, l.end) }))
                 _ => .Pass
             }
         }
     })
 }
 
+/// What a press on a page means here. `what` names the page to scroll.
+fn press_on(move m: pageview.Press, what: str, owner: Option<u64>) -> Msg {
+    match move m {
+        .To(top) => .Scroll(.To { what: what.clone(), top })
+        .Run { run, arg } => .Act { run, arg, confirm: "", owner }
+    }
+}
+
 /// A page in a panel.
-fn draw_page_panel(a: App, panel: Panel, p: Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
+fn draw_page_panel(a: App, panel: Panel, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
-    let l = lay_page(panel.page, panel.top, p, width, height, mut v)
-    let bar = Bar.of(width, height, l.end)
+    let l = pageview.lay_page(panel.page, panel.top, p, width, height, mut v)
+    let bar = look.Bar.of(width, height, l.end)
     v.stack(panel.id, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
-        paint_page(panel.page, l, p, mut v)
-        bar.paint(l.top, a.holds_bar(panel.id), p, mut v)
-        paint_pan(a, panel.id, p, mut v)
+        pageview.paint_page(panel.page, l, p, mut v)
+        bar.paint(l.top, a.scroller.holds(panel.id), p, mut v)
+        a.scroller.paint(panel.id, p, mut v)
     }
     let id = panel.id.clone()
     let owner = panel.owner
     v.on_input({ move e =>
-        if a.scroll(e, Scroll { panel: id.clone(), bar, top: l.top, unit: 1.0 }) is .Some(m) { .Send(move m) } else {
+        if a.scroller.hear(e, look.Scroll { what: id.clone(), bar, top: l.top, unit: 1.0 }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
             match e.kind {
-                .Down { button, clicks: _ } => if button is .Left && hit_at(l.hits, e.x, e.y, id, owner) is .Some(m) { .Send(move m) } else { .Pass }
-                .Wheel { dx: _, dy, precise: _ } => .Send(Msg.ScrollTo { panel: id.clone(), top: clamp_f(l.top + dy, 0.0, l.end) })
+                .Down { button, clicks: _ } => if button is .Left && pageview.hit_at(l.hits, e.x, e.y) is .Some(m) { .Send(press_on(move m, id, owner)) } else { .Pass }
+                .Wheel { dx: _, dy, precise: _ } => .Send(Msg.Scroll(.To { what: id.clone(), top: look.clamp_f(l.top + dy, 0.0, l.end) }))
                 _ => .Pass
             }
         }
     })
 }
 
-fn paint_code(a: App, p: Palette, width: f32, height: f32, cw: f32, gutter: f32, mut v: ui.View<Msg>) {
+fn paint_code(a: App, p: look.Palette, width: f32, height: f32, cw: f32, gutter: f32, mut v: ui.View<Msg>) {
     let d: view Doc = a.docs[a.active]
     let t = a.code_type()
     let lh = t.line
@@ -484,7 +454,7 @@ fn paint_code(a: App, p: Palette, width: f32, height: f32, cw: f32, gutter: f32,
 
     // Backgrounds first: `ui` draws rectangles under text whatever the order, and this keeps
     // selections over the current line.
-    if lone && here >= first && here < last { fill(mut v, 0.0, skew + (here - first).to_f32() * lh, width, lh, p.current) }
+    if lone && here >= first && here < last { look.fill(mut v, 0.0, skew + (here - first).to_f32() * lh, width, lh, p.current) }
     if a.search is .Some(s) {
         for hit in s.hits { if hit.head.line >= first && hit.head.line < last { paint_span(d, hit, p.match_bg, first, last, skew, lh, cw, gutter, mut v) } }
     }
@@ -510,36 +480,36 @@ fn paint_code(a: App, p: Palette, width: f32, height: f32, cw: f32, gutter: f32,
         syntax.lex_line(mut lexer, line, mut spans)
         paint_line(line, spans, p, font, y, cw, gutter - d.left * cw, gutter, width, mut v)
         let n = "${i + 1}"
-        put(mut v, n, number_w - n.len().to_f32() * cw, y, n.len().to_f32() * cw + 4.0, lh, if i == here { p.muted } else { p.faint }, font)
+        look.put(mut v, n, number_w - n.len().to_f32() * cw, y, n.len().to_f32() * cw + 4.0, lh, if i == here { p.muted } else { p.faint }, font)
         let noted = false
         for m in tags {
             if i + 1 < m.line || i + 1 > (if m.end > m.line { m.end } else { m.line }) { continue }
             let c = p.named(m.tone)
             if m.text.is_empty() {
-                fill(mut v, gutter - 9.0, y, 3.0, lh, c)
+                look.fill(mut v, gutter - 9.0, y, 3.0, lh, c)
             } else if !noted && i + 1 == m.line {
                 // The first note on a line has the room after the code.
                 noted = true
-                round(mut v, 7.0, y + lh / 2.0 - 3.5, 7.0, 7.0, c, 3.5)
-                let end = gutter + (cell_of(line, line.len()).to_f32() - d.left + 3.0) * cw
-                put(mut v, m.text, end, y, 2000.0, lh, c, ui.Font { size_pt: t.size - 1.5, ..font })
+                look.round(mut v, 7.0, y + lh / 2.0 - 3.5, 7.0, 7.0, c, 3.5)
+                let end = gutter + (look.cell_of(line, line.len()).to_f32() - d.left + 3.0) * cw
+                look.put(mut v, m.text, end, y, 2000.0, lh, c, ui.Font { size_pt: t.size - 1.5, ..font })
             }
         }
     }
     for k in d.defs {
         if k.line < first || k.line >= last { continue }
-        if verdict_of(a.tests, k) is .Some(got) { round(mut v, gutter - 15.0, skew + (k.line - first).to_f32() * lh + 3.0, 3.0, lh - 6.0, if got is .Pass { p.good } else { p.bad }, 1.5) }
+        if verdict_of(a.tests, k) is .Some(got) { look.round(mut v, gutter - 15.0, skew + (k.line - first).to_f32() * lh + 3.0, 3.0, lh - 6.0, if got is .Pass { p.good } else { p.bad }, 1.5) }
     }
     for c in d.buf.carets {
         if c.head.line < first || c.head.line >= last { continue }
-        let x = gutter + (cell_of(d.buf.lines[c.head.line], c.head.col).to_f32() - d.left) * cw
-        if x >= gutter - 1.0 { fill(mut v, x - 0.5, skew + (c.head.line - first).to_f32() * lh + 2.0, 2.0, lh - 4.0, p.accent) }
+        let x = gutter + (look.cell_of(d.buf.lines[c.head.line], c.head.col).to_f32() - d.left) * cw
+        if x >= gutter - 1.0 { look.fill(mut v, x - 0.5, skew + (c.head.line - first).to_f32() * lh + 2.0, 2.0, lh - 4.0, p.accent) }
     }
 }
 
 /// One line of code. Plain ASCII goes down in whole runs; anything else is pinned character by
 /// character, so a font's own widths can't push the caret off its column.
-fn paint_line(line: str, spans: Vec<syntax.Span>, p: Palette, font: ui.Font, y: f32, cw: f32, x0: f32, edge: f32, width: f32, mut v: ui.View<Msg>) {
+fn paint_line(line: str, spans: Vec<syntax.Span>, p: look.Palette, font: ui.Font, y: f32, cw: f32, x0: f32, edge: f32, width: f32, mut v: ui.View<Msg>) {
     let ascii = std.bytes.is_ascii(line) && !line.contains("\t")
     let cell: u64 = 0
     for s in spans {
@@ -555,16 +525,16 @@ fn paint_line(line: str, spans: Vec<syntax.Span>, p: Palette, font: ui.Font, y: 
                 x += hidden.to_f32() * cw
             }
             if x > width { return }
-            put(mut v, line[from..s.end], x, y, (s.end - from).to_f32() * cw + 8.0, font.line_height, p.tone(s.tone), font)
+            look.put(mut v, line[from..s.end], x, y, (s.end - from).to_f32() * cw + 8.0, font.line_height, p.tone(s.tone), font)
             continue
         }
         let i = s.start
         while i < s.end {
             let c = std.text.decode_char(line, i)
-            let w = char_cells(c.c, cell)
+            let w = look.char_cells(c.c, cell)
             let x = x0 + cell.to_f32() * cw
             if x >= edge && x <= width && c.c != '\t' && c.c != ' ' {
-                put(mut v, line[i..(i + c.len)], x, y, w.to_f32() * cw + 8.0, font.line_height, p.tone(s.tone), font)
+                look.put(mut v, line[i..(i + c.len)], x, y, w.to_f32() * cw + 8.0, font.line_height, p.tone(s.tone), font)
             }
             cell += w
             i += c.len
@@ -580,15 +550,15 @@ fn paint_span(d: Doc, c: textbuf.Caret, color: ui.Color, first: u64, last: u64, 
     let to = if z.line + 1 < last { z.line + 1 } else { last }
     for line in from..to {
         let text: view str = d.buf.lines[line]
-        let x = gutter + ((if line == a.line { cell_of(text, a.col) } else { 0 }).to_f32() - d.left) * cw
-        let end = gutter + (cell_of(text, if line == z.line { z.col } else { text.len() }).to_f32() - d.left) * cw
+        let x = gutter + ((if line == a.line { look.cell_of(text, a.col) } else { 0 }).to_f32() - d.left) * cw
+        let end = gutter + (look.cell_of(text, if line == z.line { z.col } else { text.len() }).to_f32() - d.left) * cw
         if line != z.line { end += cw / 2.0 }
         if x < gutter { x = gutter }
-        if end > x { fill(mut v, x, skew + (line - first).to_f32() * lh, end - x, lh, color) }
+        if end > x { look.fill(mut v, x, skew + (line - first).to_f32() * lh, end - x, lh, color) }
     }
 }
 
-fn paint_search(s: Search, p: Palette, width: f32, mut v: ui.View<Msg>) {
+fn paint_search(s: Search, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
     let w: f32 = if width < 380.0 { width - 24.0 } else { 340.0 }
     let x = width - w - 20.0
     let box = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(p.raised), border: .Some(p.line), border_w: 1.0, radius: 7.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.18 })
@@ -597,26 +567,26 @@ fn paint_search(s: Search, p: Palette, width: f32, mut v: ui.View<Msg>) {
         v.row("box", ui.Box { style: box, align: .Center, gap: 1.0, pad: ui.Insets.xy(12.0, 0.0), ..ui.Box.fixed(w, 36.0) }) { mut v =>
             query_line(s.query, "Find", p, mut v)
             v.space()
-            let note = ink(mut v, if s.hits.is_empty() { p.bad } else { p.muted }, face(12.0))
+            let note = look.ink(mut v, if s.hits.is_empty() { p.bad } else { p.muted }, look.face(12.0))
             v.text("n", count, note)
         }
     }
 }
 
 /// Typed text with a caret after it, or a hint when there's none.
-fn query_line(query: str, hint: str, p: Palette, mut v: ui.View<Msg>) {
-    let typed = ink(mut v, p.text, face(14.0))
-    let faint = ink(mut v, p.faint, face(14.0))
+fn query_line(query: str, hint: str, p: look.Palette, mut v: ui.View<Msg>) {
+    let typed = look.ink(mut v, p.text, look.face(14.0))
+    let faint = look.ink(mut v, p.faint, look.face(14.0))
     let bar = v.style(ui.Style { bg: .Some(p.accent) })
     if !query.is_empty() { v.text("q", query, typed) }
     v.rect("caret", ui.Box { style: bar, ..ui.Box.fixed(2.0, 17.0) })
     if query.is_empty() { v.text("h", hint, faint) }
 }
 
-fn paint_welcome(a: App, p: Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
-    let title = ink(mut v, p.text, strong(20.0))
-    let label = ink(mut v, p.muted, face(13.5))
-    let keys = ink(mut v, p.faint, mono(12.5))
+fn paint_welcome(a: App, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let title = look.ink(mut v, p.text, look.strong(20.0))
+    let label = look.ink(mut v, p.muted, look.face(13.5))
+    let keys = look.ink(mut v, p.faint, look.mono(12.5))
     let pad_x = if width > 420.0 { (width - 340.0) / 2.0 } else { 24.0 }
     let pad_y = if height > 320.0 { (height - 230.0) / 2.5 } else { 20.0 }
     let named: Vec<Command> = []
@@ -644,11 +614,11 @@ fn paint_welcome(a: App, p: Palette, width: f32, height: f32, mut v: ui.View<Msg
 
 // ---- status bar ----
 
-fn draw_status(a: App, q: Palette, width: f32, mut v: ui.View<Msg>) {
+fn draw_status(a: App, q: look.Palette, width: f32, mut v: ui.View<Msg>) {
     let p = q.on_field()
     let bar = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
-    let soft = ink(mut v, p.muted, face(12.5))
-    let alert = ink(mut v, p.warn, face(12.5))
+    let soft = look.ink(mut v, p.muted, look.face(12.5))
+    let alert = look.ink(mut v, p.warn, look.face(12.5))
     v.row("status", ui.Box { style: bar, align: .Center, gap: 16.0, pad: ui.Insets.xy(14.0, 0.0), ..ui.Box.fixed(width, STATUS_H) }) { mut v =>
         let (word, tone) = health(a, p)
         let dot = v.style(ui.Style { bg: .Some(tone), radius: 3.5 })
@@ -658,7 +628,7 @@ fn draw_status(a: App, q: Palette, width: f32, mut v: ui.View<Msg>) {
             v.text("t", word, soft)
         }
         for i in 0..a.status.len() {
-            let tone = ink(mut v, if a.status[i].tone.is_empty() { p.muted } else { p.named(a.status[i].tone) }, face(12.5))
+            let tone = look.ink(mut v, if a.status[i].tone.is_empty() { p.muted } else { p.named(a.status[i].tone) }, look.face(12.5))
             v.row_ix(i, ui.Box { w: .Hug, align: .Center }) { mut v =>
                 if !a.status[i].run.is_empty() { v.on_click(.Act { run: a.status[i].run.clone(), arg: "", confirm: "", owner: .Some(a.status[i].owner) }) }
                 v.text("t", a.status[i].text, tone)
@@ -670,7 +640,7 @@ fn draw_status(a: App, q: Palette, width: f32, mut v: ui.View<Msg>) {
             let c = a.docs[a.active].buf.main()
             let n = a.docs[a.active].buf.carets.len()
             if n > 1 { v.text("many", "$n cursors", soft) }
-            v.text("at", "Ln ${c.head.line + 1}, Col ${cell_of(a.docs[a.active].buf.lines[c.head.line], c.head.col) + 1}", soft)
+            v.text("at", "Ln ${c.head.line + 1}, Col ${look.cell_of(a.docs[a.active].buf.lines[c.head.line], c.head.col) + 1}", soft)
             if a.docs[a.active].read_only { v.text("ro", "Read-only", soft) }
             v.text("eol", if a.docs[a.active].buf.crlf { "CRLF" } else { "LF" }, soft)
         }
@@ -678,7 +648,7 @@ fn draw_status(a: App, q: Palette, width: f32, mut v: ui.View<Msg>) {
 }
 
 /// The project in a few words.
-pub fn health(a: App, p: Palette) -> (str, ui.Color) {
+pub fn health(a: App, p: look.Palette) -> (str, ui.Color) {
     match a.stage {
         .Checking => return ("Checking", p.accent)
         .Testing => return ("Running tests", p.accent)
@@ -700,15 +670,15 @@ pub fn health(a: App, p: Palette) -> (str, ui.Color) {
 
 const FINDER_ROWS: u64 = 12
 
-fn draw_finder(a: App, f: Finder, p: Palette, width: f32, mut v: ui.View<Msg>) {
+fn draw_finder(a: App, f: Finder, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
     let w: f32 = if width < 640.0 { width - 40.0 } else { 600.0 }
     let veil = v.style(ui.Style { overlay: true })
     let box = v.style(ui.Style { overlay: true, bg: .Some(p.raised), border: .Some(p.line), border_w: 1.0, radius: 10.0, shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.32, clip_children: true })
     let on = v.style(ui.Style { bg: .Some(p.select), radius: 5.0, clip_children: true })
     let off = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 5.0, clip_children: true })
-    let name = ink(mut v, p.text, face(13.5))
-    let soft = ink(mut v, p.muted, face(12.5))
-    let keys = ink(mut v, p.muted, mono(12.0))
+    let name = look.ink(mut v, p.text, look.face(13.5))
+    let soft = look.ink(mut v, p.muted, look.face(12.5))
+    let keys = look.ink(mut v, p.muted, look.mono(12.0))
     let hint: str = match f.kind { .Files => "Go to file", .Commands => "Run a command", .Symbols => "Go to definition", .Themes => "Choose a theme" }
     let all = a.listed()
     v.col("veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: (width - w) / 2.0, top: 64.0, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -729,7 +699,7 @@ fn draw_finder(a: App, f: Finder, p: Palette, width: f32, mut v: ui.View<Msg>) {
                     } else {
                         if f.kind is .Symbols && a.has_doc() && pick < a.docs[a.active].defs.len() {
                             let (icon, tone) = icon_of(a.docs[a.active].defs[pick].kind, verdict_of(a.tests, a.docs[a.active].defs[pick]))
-                            draw_icon(mut v, "icon", icon, p.named(tone))
+                            look.draw_icon(mut v, "icon", icon, p.named(tone))
                         }
                         v.text("n", f.items[pick], name)
                         if f.kind is .Commands {

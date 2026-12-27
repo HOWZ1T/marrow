@@ -232,38 +232,38 @@ fn App.erase_shortcut(mut a: App) {
 
 // ---- the page ----
 
-fn page_keys(a: App, h: Home, p: Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
-    let name = ink(mut v, p.text, face(13.5))
-    let soft = ink(mut v, p.muted, face(13.0))
+fn page_keys(a: App, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
+    let name = look.ink(mut v, p.text, look.face(13.5))
+    let soft = look.ink(mut v, p.muted, look.face(13.0))
     let s: view Shortcuts = h.short
-    page_title(p, "Shortcuts", mut v)
+    look.page_title(p, "Shortcuts", mut v)
     let named = a.settings.profiles.contains(a.settings.profile)
     v.row("profiles", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 42.0 }, align: .Center, gap: 10.0 }) { mut v =>
         v.text("l", "Profile", name)
-        let box = choices_box(p, mut v)
+        let box = look.choices_box(p, mut v)
         v.row("c", box) { mut v =>
-            choice(p, "default", "Default", !named, "keys.profile", "", mut v)
-            for n in a.settings.profiles.keys_view() { choice(p, "p-$n", n, a.settings.profile == n, "keys.profile", n, mut v) }
+            look.choice(p, "default", "Default", !named, press("keys.profile", ""), mut v)
+            for n in a.settings.profiles.keys_view() { look.choice(p, "p-$n", n, a.settings.profile == n, press("keys.profile", n), mut v) }
         }
         v.space()
         if s.naming is .None {
-            push_button(p, "new", "Save as", false, "keys.name", "", mut v)
-            if named { ask_button(p, "delete", "Delete", "keys.delete", a.settings.profile, "Delete the ${a.settings.profile} profile? Press Delete again to go ahead.", mut v) }
-            ask_button(p, "reset", "Reset all", "keys.reset-all", "", "Go back to the keys Marrow comes with in this profile? Press Reset all again to go ahead.", mut v)
+            look.push_button(p, "new", "Save as", false, press("keys.name", ""), mut v)
+            if named { look.ask_button(p, "delete", "Delete", Msg.Act { run: "keys.delete", arg: a.settings.profile.clone(), confirm: "Delete the ${a.settings.profile} profile? Press Delete again to go ahead.", owner: .None }, mut v) }
+            look.ask_button(p, "reset", "Reset all", Msg.Act { run: "keys.reset-all", arg: "", confirm: "Go back to the keys Marrow comes with in this profile? Press Reset all again to go ahead.", owner: .None }, mut v)
         }
     }
     if s.naming is .Some(n) {
         v.row("naming", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 46.0 }, align: .Center, gap: 10.0 }) { mut v =>
-            text_box(p, "box", n, "A name for this set of shortcuts", true, 0.0, "", "", mut v)
-            push_button(p, "save", "Save", true, "keys.save-as", "", mut v)
-            push_button(p, "cancel", "Cancel", false, "keys.name", "", mut v)
+            look.text_box(p, "box", n, "A name for this set of shortcuts", true, 0.0, .None, mut v)
+            look.push_button(p, "save", "Save", true, press("keys.save-as", ""), mut v)
+            look.push_button(p, "cancel", "Cancel", false, press("keys.name", ""), mut v)
         }
     }
     v.row("find", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 50.0 }, align: .Center }) { mut v =>
-        text_box(p, "box", s.query, "Search commands or keys", s.naming is .None && s.recording.is_empty(), 0.0, "", "", mut v)
+        look.text_box(p, "box", s.query, "Search commands or keys", s.naming is .None && s.recording.is_empty(), 0.0, .None, mut v)
     }
     let trouble: str = if !h.trouble.is_empty() { h.trouble.clone() } else if !s.recording.is_empty() { "Press the new keys. Backspace leaves the command without any, and Escape cancels." } else { "" }
-    v.row("say", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 24.0 }, align: .Center }) { mut v => v.text("t", trouble, ink(mut v, if h.trouble.is_empty() { p.accent } else { p.bad }, face(13.0))) }
+    v.row("say", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 24.0 }, align: .Center }) { mut v => v.text("t", trouble, look.ink(mut v, if h.trouble.is_empty() { p.accent } else { p.bad }, look.face(13.0))) }
     let keys = a.settings.chosen()
     let want = std.text.lower(s.query.trim())
     let row = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 6.0, clip_children: true })
@@ -279,36 +279,11 @@ fn page_keys(a: App, h: Home, p: Palette, w: f32, tall: f32, mut v: ui.View<Msg>
                 v.text("n", title, name)
                 v.space()
                 if now { v.text("w", "Waiting for keys", soft) } else {
-                    for i in 0..have.len() { key_cap(p, i, have[i], mut v) }
-                    if is_changed(c, keys) { small_button(p, "back", "Reset", "keys.reset", c.id, mut v) }
+                    for i in 0..have.len() { look.key_cap(p, i, have[i], mut v) }
+                    if is_changed(c, keys) { look.small_button(p, "back", "Reset", press("keys.reset", c.id), mut v) }
                 }
-                small_button(p, "set", if now { "Cancel" } else { "Change" }, "keys.change", c.id, mut v)
+                look.small_button(p, "set", if now { "Cancel" } else { "Change" }, press("keys.change", c.id), mut v)
             }
         }
-    }
-}
-
-fn key_cap(p: Palette, i: u64, text: str, mut v: ui.View<Msg>) {
-    let cap = v.style(ui.Style { bg: .Some(p.side_bg), border: .Some(p.line), border_w: 1.0, radius: 4.0 })
-    let ink = ink(mut v, p.muted, mono(11.5))
-    v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: cap }) { mut v => v.text("t", text, ink) }
-}
-
-fn small_button(p: Palette, key: str, label: str, run: str, arg: str, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { hover_bg: .Some(p.line), radius: 4.0 })
-    let text = ink(mut v, p.muted, face(12.5))
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style }) { mut v =>
-        v.on_click(press(run, arg))
-        v.text("t", label, text)
-    }
-}
-
-/// A button that has to be pressed twice.
-fn ask_button(p: Palette, key: str, label: str, run: str, arg: str, confirm: str, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { bg: .Some(p.raised), hover_bg: .Some(ui.Color.over_srgb(p.raised, p.text, 0.1)), border: .Some(p.line), border_w: 1.0, radius: 6.0 })
-    let text = ink(mut v, p.text, face(13.5))
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style }) { mut v =>
-        v.on_click(.Act { run: run.clone(), arg: arg.clone(), confirm: confirm.clone(), owner: .None })
-        v.text("t", label, text)
     }
 }

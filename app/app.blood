@@ -98,14 +98,7 @@ pub enum Msg {
     /// Scroll the front tab by lines and cells, no further than `end` and `wide`.
     Wheel { dx: f32, dy: f32, end: f32, wide: f32 }
     /// In rows.
-    /// Scroll to a place, in lines, rows or points. An empty panel means the front tab.
-    ScrollTo { panel: str, top: f32 }
-    GrabBar { panel: str, off: f32, top: f32 }
-    PanStart(Pan)
-    PanMove { x: f32, y: f32 }
-    PanUp
-    PanStop
-    PanTick
+    Scroll(look.ScrollMsg)
     Resize { split: Split, to: f32 }
     Tab(u64)
     CloseAt(u64)
@@ -197,8 +190,7 @@ pub struct App {
     selecting: bool = false
     /// The window is the one in front.
     focused: bool = true
-    grab: Option<Grab> = .None
-    pan: Option<Pan> = .None
+    scroller: look.Scroller = look.Scroller {}
     /// What a second press would go ahead with: discarding a tab, overwriting a file, and so on.
     armed: str = ""
 }
@@ -242,8 +234,8 @@ fn App.apply_theme(mut a: App) {
     }
 }
 
-pub fn App.palette(a: App) -> Palette {
-    let p = if a.light { Palette.light() } else { Palette.dark() }
+pub fn App.palette(a: App) -> look.Palette {
+    let p = if a.light { look.Palette.light() } else { look.Palette.dark() }
     for t in a.themes { if t.name == a.theme { p.paint(t.colors) } }
     p.paint(a.settings.colors)
     p
@@ -903,35 +895,6 @@ fn close_tab(mut a: App, i: u64) {
 
 // ---- cells: a column counted in character widths, with tabs to every fourth ----
 
-fn char_cells(c: u32, at: u64) -> u64 {
-    if c == '\t' { 4 - at % 4 } else if c < 128 { 1 } else { ui.tokens.scalar_width(c) }
-}
-
-pub fn cell_of(line: str, col: u64) -> u64 {
-    let cell: u64 = 0
-    let i: u64 = 0
-    while i < col && i < line.len() {
-        let d = std.text.decode_char(line, i)
-        cell += char_cells(d.c, cell)
-        i += d.len
-    }
-    cell
-}
-
-pub fn col_of(line: str, cell: u64) -> u64 {
-    let at: u64 = 0
-    let i: u64 = 0
-    while i < line.len() {
-        let d = std.text.decode_char(line, i)
-        let w = char_cells(d.c, at)
-        // Land on the nearer side of a wide character.
-        if at + (w + 1) / 2 > cell { return i }
-        at += w
-        i += d.len
-    }
-    line.len()
-}
-
 /// Scroll just enough to show the main caret, with a line to spare.
 fn reveal(mut d: Doc, ext: Extent) {
     let p = d.buf.main().head
@@ -942,7 +905,7 @@ fn reveal(mut d: Doc, ext: Extent) {
     } else if p.line + 2 > first + rows {
         d.top = (p.line + 2 - rows).to_f32()
     }
-    let cell = cell_of(d.buf.lines[p.line], p.col)
+    let cell = look.cell_of(d.buf.lines[p.line], p.col)
     let left = d.left.to_u64()
     if cell < left { d.left = (if cell > 8 { cell - 8 } else { 0 }).to_f32() }
     if cell + 4 > left + ext.cols { d.left = (cell + 4 - ext.cols).to_f32() }
@@ -956,7 +919,6 @@ fn center(mut d: Doc, p: textbuf.Pos) {
     d.left = 0.0
 }
 
-fn clamp_f(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }
 
 fn motion(key: ui.KeyIn, mods: ui.Mods, rows: u64) -> Option<textbuf.Motion> {
     let page = if rows > 3 { rows - 2 } else { 1 }
@@ -1425,25 +1387,29 @@ fn page_key(mut d: Doc, key: ui.KeyIn, mods: ui.Mods, ext: Extent) {
         .End => ext.end
         _ => return
     }
-    d.top = clamp_f(to, 0.0, ext.end)
+    d.top = look.clamp_f(to, 0.0, ext.end)
 }
 
-fn scroll_to(mut a: App, panel: str, top: f32) {
-    if panel.is_empty() && a.has_doc() { a.docs[a.active].top = top }
-    for i in 0..a.panels.len() { if a.panels[i].id == panel { a.panels[i].top = top } }
+/// Scroll whatever a shift is about: the front tab when it has no name, or a panel.
+fn App.shift(mut a: App, to: look.Shift) {
+    if to.what.is_empty() && a.has_doc() {
+        a.docs[a.active].top = to.from(a.docs[a.active].top)
+        a.docs[a.active].left = to.across(a.docs[a.active].left)
+    }
+    for i in 0..a.panels.len() { if a.panels[i].id == to.what { a.panels[i].top = to.from(a.panels[i].top) } }
 }
 
 fn App.place_at(a: App, line: u64, cell: u64) -> textbuf.Pos {
     let d: view Doc = a.docs[a.active]
     let row = if line < d.buf.lines.len() { line } else { d.buf.lines.len() - 1 }
-    textbuf.Pos { line: row, col: col_of(d.buf.lines[row], cell) }
+    textbuf.Pos { line: row, col: look.col_of(d.buf.lines[row], cell) }
 }
 
 pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     let follow: Option<u64> = .None
     match move msg {
         .Key { key, mods, ext } => {
-            if std.mem.take(mut a.pan) is .Some(_) && key is .Escape { return }
+            if std.mem.take(mut a.scroller.pan) is .Some(_) && key is .Escape { return }
             press_key(mut a, key, mods, ext, mut asks)
             follow = .Some(ext.defs)
         }
@@ -1471,37 +1437,18 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
         .PickMenu { menu, item } => pick_menu(mut a, menu, item, mut asks, Extent {})
         .Release => {
             a.selecting = false
-            a.grab = .None
         }
         .Wheel { dx, dy, end, wide } => if a.has_doc() {
             let i = a.active
-            a.docs[i].top = clamp_f(a.docs[i].top + dy, 0.0, end)
-            a.docs[i].left = clamp_f(a.docs[i].left + dx, 0.0, wide)
+            a.docs[i].top = look.clamp_f(a.docs[i].top + dy, 0.0, end)
+            a.docs[i].left = look.clamp_f(a.docs[i].left + dx, 0.0, wide)
         }
-        .ScrollTo { panel, top } => scroll_to(mut a, panel, top)
-        .GrabBar { panel, off, top } => {
-            scroll_to(mut a, panel, top)
-            a.grab = .Some(Grab { panel: move panel, off })
-        }
-        .PanStart(q) => a.pan = .Some(move q)
-        .PanMove { x, y } => if std.mem.take(mut a.pan) is .Some(q) {
-            q.x = x
-            q.y = y
-            if pan_speed(x - q.x0) != 0.0 || pan_speed(y - q.y0) != 0.0 { q.went = true }
-            a.pan = .Some(move q)
-        }
-        // A press and a drag ends with the button. A plain click goes on until the next press.
-        .PanUp => if std.mem.take(mut a.pan) is .Some(q) && !(q.held && q.went) {
-            q.held = false
-            a.pan = .Some(move q)
-        }
-        .PanStop => a.pan = .None
-        .PanTick => a.pan_on()
+        .Scroll(m) => if a.scroller.update(move m) is .Some(to) { a.shift(to) }
         .Resize { split, to } => match split {
-            .Side => a.side_w = clamp_f(to, 160.0, 560.0)
-            .Right => a.right_w = clamp_f(to, 160.0, 640.0)
-            .Low => a.low_h = clamp_f(to, 72.0, 900.0)
-            .Panel => a.panel_h = clamp_f(to, 90.0, 700.0)
+            .Side => a.side_w = look.clamp_f(to, 160.0, 560.0)
+            .Right => a.right_w = look.clamp_f(to, 160.0, 640.0)
+            .Low => a.low_h = look.clamp_f(to, 72.0, 900.0)
+            .Panel => a.panel_h = look.clamp_f(to, 90.0, 700.0)
         }
         .Tab(i) => if i < a.docs.len() {
             a.active = i

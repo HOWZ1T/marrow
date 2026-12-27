@@ -1,5 +1,5 @@
 /// The logo: a slice of bone with marrow and blood cells inside, and the name beside it.
-namespace marrow
+namespace look
 
 @derive(Copy)
 struct SliceInk { rim: ui.Color, bone: ui.Color, core: ui.Color, cell: ui.Color, dimple: ui.Color }
@@ -39,7 +39,7 @@ fn fill_round(mut c: ui.canvas.Ctx, shape: [f32], k: f32, ink: ui.Color) {
 }
 
 /// Draw a slice of bone `size` points across. `cells` holds a center, a radius and a tilt for each.
-fn draw_slice(mut v: ui.View<Msg>, key: str, size: f32, cells: [f32], ink: SliceInk) {
+fn draw_slice<M>(mut v: ui.View<M>, key: str, size: f32, cells: [f32], ink: SliceInk) {
     let k = size / 64.0
     let box = ui.Size { w: size, h: size }
     v.stack(key, ui.Box.fixed(size, size)) { mut v =>
@@ -68,7 +68,7 @@ fn draw_slice(mut v: ui.View<Msg>, key: str, size: f32, cells: [f32], ink: Slice
 }
 
 /// The name, with capitals `size` points tall.
-fn draw_name(mut v: ui.View<Msg>, size: f32, ink: ui.Color) {
+fn draw_name<M>(mut v: ui.View<M>, size: f32, ink: ui.Color) {
     let box = ui.Size { w: WORD_W * size, h: size * 1.1 }
     v.stack("word", ui.Box.fixed(box.w, box.h)) { mut v =>
         for j in 0..WORD_ENDS.len() {

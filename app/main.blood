@@ -282,12 +282,12 @@ fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.on_close(.Run(.Quit))
     // The first message also puts the keyboard where it belongs, so typing works before any click.
     if !a.started { sh.every("start", std.time.millis(20), if a.root.is_empty() { .Focus } else { .Run(.RunChecks) }) }
-    if a.pan is .Some(_) { sh.every("pan", std.time.millis(16), .PanTick) }
+    if a.scroller.pan is .Some(_) { sh.every("pan", std.time.millis(16), .Scroll(.PanTick)) }
     if a.theme == "system" { sh.every("theme", std.time.millis(THEME_POLL), .Run(.FollowTheme)) }
 }
 
 fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>, crew: Mutex<Crew>, host: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost } {
-    let quiet = msg is .Run(.FollowTheme) | .PanTick
+    let quiet = msg is .Run(.FollowTheme) | .Scroll(.PanTick)
     let asks: Vec<Ask> = []
     update(mut a, move msg, mut asks)
     if asks.len() > 0 && crew.with({ mut c => settle(mut a, mut c, asks, host) }) { cmds.quit() }

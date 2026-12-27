@@ -1,5 +1,5 @@
 /// Shapes for the logo, as triangles and circles. `brand/shapes.py` writes this file.
-namespace marrow
+namespace look
 
 /// Three corners and a flag for the edges inside a letter, seven numbers each. A capital is 1 tall.
 const WORD_TRIS: [f32; 2632] = [

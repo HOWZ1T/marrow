@@ -1,0 +1,39 @@
+namespace look
+
+test "a bar reaches both ends, and where it's dropped is where it stays" {
+    for end in [10.0f32, 500.0, 90000.0] {
+        let b = Bar.of(300.0, 400.0, end)
+        assert b.y(0.0) == 0.0
+        assert b.y(end) + b.long == 400.0
+        assert b.long >= 28.0 && b.long < 400.0
+        for part in [0.0f32, 0.25, 0.5, 1.0] {
+            let back = b.top(b.y(end * part)) - end * part
+            assert back < 0.1 && back > 0.0 - 0.1
+        }
+    }
+    assert Bar.of(300.0, 400.0, 0.0).y(50.0) == 0.0
+}
+
+test "the middle button scrolls faster further out, both ways, and rests in the middle" {
+    assert pan_speed(5.0) == 0.0 && pan_speed(0.0 - 5.0) == 0.0
+    assert pan_speed(40.0) > 0.0 && pan_speed(200.0) > pan_speed(40.0) * 5.0
+    assert pan_speed(0.0 - 40.0) == 0.0 - pan_speed(40.0)
+}
+
+test "shift turns the wheel sideways, unless the system did" {
+    let e = ui.InputEvent { kind: .Wheel { dx: 0.0, dy: 9.0, precise: false }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods { shift: true }, time_ns: 0 }
+    assert wheel(e, 0.0, 9.0) == (9.0, 0.0)
+    assert wheel(e, 9.0, 0.0) == (9.0, 0.0)
+    e.mods = ui.Mods {}
+    assert wheel(e, 0.0, 9.0) == (0.0, 9.0)
+}
+
+test "columns and cells agree, tabs and wide characters included" {
+    let line: str = "\tа日b"
+    assert cell_of(line, 1) == 4
+    assert cell_of(line, line.len()) == 8
+    assert col_of(line, 0) == 0
+    assert col_of(line, 4) == 1
+    assert col_of(line, 8) == line.len()
+    assert col_of(line, 99) == line.len()
+}

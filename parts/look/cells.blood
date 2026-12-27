@@ -1,0 +1,31 @@
+/// Columns are bytes and cells are places on screen: a tab or a wide character takes several.
+namespace look
+
+fn char_cells(c: u32, at: u64) -> u64 {
+    if c == '\t' { 4 - at % 4 } else if c < 128 { 1 } else { ui.tokens.scalar_width(c) }
+}
+
+pub fn cell_of(line: str, col: u64) -> u64 {
+    let cell: u64 = 0
+    let i: u64 = 0
+    while i < col && i < line.len() {
+        let d = std.text.decode_char(line, i)
+        cell += char_cells(d.c, cell)
+        i += d.len
+    }
+    cell
+}
+
+pub fn col_of(line: str, cell: u64) -> u64 {
+    let at: u64 = 0
+    let i: u64 = 0
+    while i < line.len() {
+        let d = std.text.decode_char(line, i)
+        let w = char_cells(d.c, at)
+        // Land on the nearer side of a wide character.
+        if at + (w + 1) / 2 > cell { return i }
+        at += w
+        i += d.len
+    }
+    line.len()
+}
