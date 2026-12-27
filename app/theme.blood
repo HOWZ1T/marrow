@@ -1,9 +1,16 @@
 /// The two palettes, and which one the system asks for.
 ///
-/// Red means an error or a failed test and nothing else, so the accent is blue.
+/// Red is the brand: the cursor, the selection and the main button. So an error is orange, and always
+/// has a dot or a cross as well.
 namespace marrow
 
 pub struct Palette {
+    /// Whether it's a light one.
+    light: bool
+    /// The brand's dark red, behind the status bar.
+    field: ui.Color
+    /// Behind the start screen's rail.
+    rail: ui.Color
     code_bg: ui.Color
     side_bg: ui.Color
     raised: ui.Color
@@ -30,28 +37,48 @@ pub struct Palette {
 fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 
 pub fn Palette.dark() -> Palette {
-    Palette {
-        code_bg: rgb(0x1a1c22), side_bg: rgb(0x15171c), raised: rgb(0x23262e), line: rgb(0x2b2e37)
-        text: rgb(0xd9dce3), muted: rgb(0x9aa1af), faint: rgb(0x767d8c)
-        accent: rgb(0x6ea2ff), select: rgb(0x2c4270), current: rgb(0x20232a), hover: rgb(0x1f2229), match_bg: rgb(0x4d4423)
-        good: rgb(0x68bd82), bad: rgb(0xf0696b), warn: rgb(0xe0a656)
-        keyword: rgb(0xcf96e6), string: rgb(0x9bcb84), number: rgb(0xe3ab74), kind: rgb(0x6cc7d6), call: rgb(0x86b4ff), comment: rgb(0x878f9f)
-    }
+    Palette { light: false, field: rgb(0x4a0d17), rail: rgb(0x4a0d17), code_bg: rgb(0x1b1617), side_bg: rgb(0x141011), raised: rgb(0x2a2123), line: rgb(0x372b2e), text: rgb(0xf1e8de), muted: rgb(0xb5a6a0), faint: rgb(0x8f807c), accent: rgb(0xf0708a), select: rgb(0x5a2431), current: rgb(0x231c1d), hover: rgb(0x241c1e), match_bg: rgb(0x5a4a1c), good: rgb(0x8fc27e), bad: rgb(0xff8f4f), warn: rgb(0xe8c765), keyword: rgb(0xf08fa1), string: rgb(0xa9c98a), number: rgb(0xc9a9e8), kind: rgb(0xe3bf8c), call: rgb(0x8dbfd6), comment: rgb(0x988985) }
 }
 
 pub fn Palette.light() -> Palette {
-    Palette {
-        code_bg: rgb(0xffffff), side_bg: rgb(0xf4f5f7), raised: rgb(0xffffff), line: rgb(0xdde0e6)
-        text: rgb(0x20242e), muted: rgb(0x5a6170), faint: rgb(0x737a88)
-        accent: rgb(0x2b62d1), select: rgb(0xc9dafb), current: rgb(0xf5f7fa), hover: rgb(0xe9ebef), match_bg: rgb(0xfbe9a8)
-        good: rgb(0x23823f), bad: rgb(0xc9313a), warn: rgb(0x9a6207)
-        keyword: rgb(0x9031ac), string: rgb(0x3a7420), number: rgb(0xa3530a), kind: rgb(0x0a6d80), call: rgb(0x2453bd), comment: rgb(0x6b7382)
-    }
+    Palette { light: true, field: rgb(0x4a0d17), rail: rgb(0xf3e9db), code_bg: rgb(0xfffdf9), side_bg: rgb(0xf6ede1), raised: rgb(0xfffdf9), line: rgb(0xe5d7c4), text: rgb(0x2e181b), muted: rgb(0x66504c), faint: rgb(0x755d55), accent: rgb(0xa3182c), select: rgb(0xf7d0d5), current: rgb(0xfbf5ec), hover: rgb(0xeee1d0), match_bg: rgb(0xf7e09a), good: rgb(0x2b7333), bad: rgb(0xb04000), warn: rgb(0x7f5a00), keyword: rgb(0xa3182c), string: rgb(0x3a6b20), number: rgb(0x6a42a6), kind: rgb(0x7a500a), call: rgb(0x185c79), comment: rgb(0x725f58) }
+}
+
+/// The same tones for text on the marrow-colored field.
+fn Palette.on_field(p: Palette) -> Palette {
+    let q = p.clone()
+    q.code_bg = p.field
+    q.side_bg = p.field
+    q.raised = rgb(0x6d1928)
+    q.line = rgb(0x6d1928)
+    q.hover = rgb(0x5c121f)
+    q.text = rgb(0xf7ece0)
+    q.muted = rgb(0xe5b9b4)
+    q.faint = rgb(0xd9a5a3)
+    q.accent = rgb(0xffb9c4)
+    q.good = rgb(0xb9dfa8)
+    q.bad = rgb(0xffb27d)
+    q.warn = rgb(0xf3d98a)
+    q
+}
+
+/// The start screen's rail: bone in light mode, marrow in dark.
+fn Palette.on_rail(p: Palette) -> Palette {
+    let q = if p.light { p.clone() } else { p.on_field() }
+    q.side_bg = p.rail
+    if !p.light { return move q }
+    q.raised = rgb(0xe8d8c3)
+    q.hover = rgb(0xeddfcd)
+    q.text = rgb(0x4a0d17)
+    q.muted = rgb(0x6d3a3f)
+    q
 }
 
 /// The names a theme or the settings can give colors to.
 fn Palette.set(mut p: Palette, name: str, c: ui.Color) {
     match name {
+        "field" => p.field = c
+        "rail" => p.rail = c
         "code" => p.code_bg = c
         "side" => p.side_bg = c
         "raised" => p.raised = c

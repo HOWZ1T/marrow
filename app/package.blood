@@ -3,6 +3,7 @@ Package {
     name: "marrow"
     version: "0.2.0"
     entry: "marrow.main"
+    windows: Windows { icon: "marrow.ico", product: "Marrow", description: "An IDE for Blood" }
     // A window program on Windows: no console opens behind it.
     ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
     deps: [

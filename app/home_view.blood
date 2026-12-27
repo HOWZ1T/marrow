@@ -8,25 +8,36 @@ fn press(run: str, arg: str) -> Msg { .Act { run: run.clone(), arg: arg.clone(),
 
 fn draw_home(a: App, h: Home, p: Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.code_bg), clip_children: true })
-    let rail = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
+    let f = p.on_rail()
+    let rail = v.style(ui.Style { bg: .Some(f.side_bg), clip_children: true })
     let page_w = w - RAIL_W
     let room = page_w - 96.0
     let wide = if room > 640.0 { 640.0 } else { room }
     v.row("home", ui.Box { style: base, ..ui.Box.fixed(w, tall) }) { mut v =>
         v.col("rail", ui.Box { style: rail, pad: ui.Insets { left: 12.0, top: 44.0, right: 12.0, bottom: 16.0 }, gap: 2.0, ..ui.Box.fixed(RAIL_W, tall) }) { mut v =>
-            let name = ink(mut v, p.text, strong(22.0))
-            v.row("name", ui.Box { pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 18.0 } }) { mut v => v.text("t", "Marrow", name) }
-            rail_item(p, "projects", "folder", "Projects", h.page is .Projects, "project.recent", mut v)
-            rail_item(p, "new", "plus", "New project", h.page is .New, "project.new", mut v)
-            rail_item(p, "settings", "sliders", "Settings", h.page is .Settings, "settings.show", mut v)
+            v.row("name", ui.Box { align: .Center, gap: 11.0, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 26.0 } }) { mut v =>
+                draw_slice(mut v, "slice", 40.0, CELLS, SliceInk.logo())
+                draw_name(mut v, 20.0, f.text)
+            }
+            rail_item(f, "projects", "folder", "Projects", h.page is .Projects, "project.recent", mut v)
+            rail_item(f, "new", "plus", "New project", h.page is .New, "project.new", mut v)
+            rail_item(f, "settings", "sliders", "Settings", h.page is .Settings, "settings.show", mut v)
             v.space()
-            if !a.root.is_empty() { rail_item(p, "back", "back", "Back to ${a.name}", false, "project.back", mut v) }
+            if !a.root.is_empty() { rail_item(f, "back", "back", "Back to ${a.name}", false, "project.back", mut v) }
         }
-        v.col("page", ui.Box { pad: ui.Insets { left: 48.0, top: 44.0, right: 48.0, bottom: 0.0 }, ..ui.Box.fixed(page_w, tall) }) { mut v =>
-            match h.page {
-                .Projects => page_projects(a, h, p, wide, tall - 44.0, mut v)
-                .New => page_new(a, h, p, wide, mut v)
-                .Settings => page_settings(a, h, p, wide, tall - 44.0, mut v)
+        v.stack("page-box", ui.Box { style: base, ..ui.Box.fixed(page_w, tall) }) { mut v =>
+            // The picture only shows where the window leaves room beside the page.
+            if !(h.page is .Settings) && page_w > 1000.0 && tall > 560.0 {
+                v.row("art", ui.Box { pad: ui.Insets { left: page_w - 330.0, top: tall - 430.0, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(page_w, tall) }) { mut v =>
+                    draw_slice(mut v, "slice", 620.0, CELLS_ART, SliceInk.art(p.light))
+                }
+            }
+            v.col("page", ui.Box { pad: ui.Insets { left: 48.0, top: 44.0, right: 48.0, bottom: 0.0 }, ..ui.Box.fixed(page_w, tall) }) { mut v =>
+                match h.page {
+                    .Projects => page_projects(a, h, p, wide, tall - 44.0, mut v)
+                    .New => page_new(a, h, p, wide, mut v)
+                    .Settings => page_settings(a, h, p, wide, tall - 44.0, mut v)
+                }
             }
         }
     }

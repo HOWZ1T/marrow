@@ -530,7 +530,8 @@ fn paint_welcome(a: App, p: Palette, width: f32, height: f32, mut v: ui.View<Msg
 
 // ---- status bar ----
 
-fn draw_status(a: App, p: Palette, width: f32, mut v: ui.View<Msg>) {
+fn draw_status(a: App, q: Palette, width: f32, mut v: ui.View<Msg>) {
+    let p = q.on_field()
     let bar = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
     let soft = ink(mut v, p.muted, face(12.5))
     let alert = ink(mut v, p.warn, face(12.5))

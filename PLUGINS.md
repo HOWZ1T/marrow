@@ -33,7 +33,8 @@ it applies it.
   then plugins'.
 - **`colors`** replaces the theme's: `code`, `side`, `raised`, `line`, `text`, `muted`, `faint`,
   `accent`, `select`, `current`, `hover`, `match`, `good`, `bad`, `warn`, `keyword`, `string`,
-  `number`, `kind`, `call` and `comment`.
+  `number`, `kind`, `call` and `comment`. `rail` is behind the start screen's menu, and `field` behind the
+  status bar.
 - **`off`** leaves plugins off, by name. Even `git`.
 
 ## Plugins

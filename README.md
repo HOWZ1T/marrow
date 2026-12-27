@@ -27,7 +27,7 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
   its own symbol, and a test's symbol shows how it last went.
 - **Code** in the middle: highlighting, several cursors, undo, find, comment, move lines.
 - **Checks on save.** `blood check` runs in the background, then `blood test`. Errors show beside the
-  line, and each test gets a green or red mark.
+  line, and each test gets a green or orange mark.
 - **Git**: changes, diffs, staging, commits, pull and push, with bars beside changed lines.
 - **Plugins.** Panels, commands, keys, colors and layout are all open to change. Git is a plugin
   itself. See [PLUGINS.md](PLUGINS.md).
@@ -65,3 +65,4 @@ committed.
 | `plugins/git/` | The Git plugin. It's built into the program, and runs as a process of its own |
 | `examples/todos/` | A sample plugin to copy |
 | `pkg/` | Blood's window library as source. [Why it's here](pkg/README.md) |
+| `brand/` | The logo, its colors, and the script that draws it |
