@@ -1,4 +1,4 @@
-namespace bide
+namespace marrow
 
 priv fn at(line: u64, col: u64) -> Pos { Pos { line, col } }
 

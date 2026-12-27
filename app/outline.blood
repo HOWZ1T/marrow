@@ -2,7 +2,7 @@
 ///
 /// This doesn't ask the compiler, so it keeps up with every keystroke and still works while the
 /// file has a syntax error. Declarations start at the margin in Blood, which is all it relies on.
-namespace bide
+namespace marrow
 
 @derive(Copy, Eq, Show)
 pub enum DefKind { Fn, Struct, Enum, Trait, Impl, Service, Layer, Const, Type, Test }

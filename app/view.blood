@@ -4,7 +4,7 @@
 /// `panel.blood`. The code is painted rather than built from nodes: `ui`'s own multi-line editor
 /// draws all its text in one style. One node, `focus_id`, hears every key, and `update` decides
 /// what it means.
-namespace bide
+namespace marrow
 
 const TAB_H: f32 = 36.0
 const STATUS_H: f32 = 26.0
@@ -197,7 +197,7 @@ fn slot_tab(p: Palette, panel: Panel, on: bool, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_button(p: Palette, b: bide.plugin.Button, owner: Option<u64>, i: u64, mut v: ui.View<Msg>) {
+fn draw_button(p: Palette, b: marrow.plugin.Button, owner: Option<u64>, i: u64, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { hover_bg: .Some(p.line), radius: 4.0 })
     let label = ink(mut v, p.muted, face(12.0))
     v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style }) { mut v =>
@@ -206,7 +206,7 @@ fn draw_button(p: Palette, b: bide.plugin.Button, owner: Option<u64>, i: u64, mu
     }
 }
 
-fn draw_field(p: Palette, panel: Panel, f: bide.plugin.Field, on: bool, width: f32, mut v: ui.View<Msg>) {
+fn draw_field(p: Palette, panel: Panel, f: marrow.plugin.Field, on: bool, width: f32, mut v: ui.View<Msg>) {
     let box = v.style(ui.Style { bg: .Some(p.code_bg), border: .Some(if on { p.accent } else { p.line }), border_w: 1.0, radius: 5.0, clip_children: true })
     let typed = ink(mut v, p.text, face(13.0))
     let hint = ink(mut v, p.faint, face(13.0))
@@ -245,7 +245,7 @@ fn draw_rows(a: App, p: Palette, k: u64, width: f32, height: f32, mut v: ui.View
 }
 
 fn draw_row(panel: Panel, p: Palette, i: u64, arrows: bool, mut v: ui.View<Msg>) {
-    let r: view bide.plugin.Row = panel.rows[i]
+    let r: view marrow.plugin.Row = panel.rows[i]
     let on = !r.id.is_empty() && r.id == panel.at
     let style = v.style(ui.Style { bg: if on { .Some(p.raised) } else { .None }, hover_bg: .Some(if on { p.raised } else { p.hover }), radius: 5.0, clip_children: true })
     let clip = v.style(ui.Style { clip_children: true })
@@ -374,12 +374,12 @@ fn paint_code(a: App, p: Palette, width: f32, height: f32, cw: f32, gutter: f32,
         syntax.lex_line(mut lexer, d.buf.lines[i], mut spans)
     }
     let number_w = gutter - 24.0
-    let tags: Vec<bide.plugin.Mark> = []
+    let tags: Vec<marrow.plugin.Mark> = []
     for m in a.marks {
         let end = if m.mark.end > m.mark.line { m.mark.end } else { m.mark.line }
         if m.mark.line <= last && end > first && d.path == m.mark.path { tags.push(m.mark.clone()) }
     }
-    for q in a.problems { if q.line >= first && q.line < last && q.is_in(d.path) { tags.push(bide.plugin.Mark { line: q.line + 1, tone: "bad", text: q.message.clone() }) } }
+    for q in a.problems { if q.line >= first && q.line < last && q.is_in(d.path) { tags.push(marrow.plugin.Mark { line: q.line + 1, tone: "bad", text: q.message.clone() }) } }
     for i in first..last {
         let y = skew + (i - first).to_f32() * lh
         let line: view str = d.buf.lines[i]

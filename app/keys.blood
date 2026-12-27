@@ -1,5 +1,5 @@
 /// Commands by name, and the keys that run them.
-namespace bide
+namespace marrow
 
 /// A command anyone can run by its `id`: from the palette, a key, a button or a plugin.
 pub struct Command {

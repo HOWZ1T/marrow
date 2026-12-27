@@ -1,7 +1,7 @@
 /// The two palettes, and which one the system asks for.
 ///
 /// Red means an error or a failed test and nothing else, so the accent is blue.
-namespace bide
+namespace marrow
 
 pub struct Palette {
     code_bg: ui.Color

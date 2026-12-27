@@ -1,6 +1,6 @@
-/// `bide.plugin`: what a plugin and the IDE say to each other, and a loop to say it with.
+/// `marrow.plugin`: what a plugin and the IDE say to each other, and a loop to say it with.
 Package {
-    name: "bide.plugin"
+    name: "marrow.plugin"
     version: "0.1.0"
     caps: []
 }

@@ -10,4 +10,4 @@ workspace is allowed.
 
 When you update Blood, replace these folders with the ones from the same version, then take the
 `test_deps`, `test_caps` and `tests` lines out of each `package.blood`. Don't edit the code here: put
-what `bide` needs in `app/`.
+what Marrow needs in `app/`.

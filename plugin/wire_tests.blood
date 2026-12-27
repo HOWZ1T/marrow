@@ -1,4 +1,4 @@
-namespace bide.plugin
+namespace marrow.plugin
 
 test "messages keep their meaning across the pipe and stay short" {
     let a = Act { verb: "panel", id: "x", rows: [Row { text: "One", open: .Some(true), buttons: [Button { label: "Go", run: "x.go" }] }] }

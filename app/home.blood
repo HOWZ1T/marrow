@@ -1,6 +1,6 @@
 /// The start screen: recent projects, a new one, and settings. It shows when no project is open,
 /// and over an open one when asked for.
-namespace bide
+namespace marrow
 
 @derive(Copy, Eq)
 pub enum Page { Projects, New, Settings }

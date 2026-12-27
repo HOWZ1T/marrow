@@ -1,4 +1,4 @@
-namespace bide
+namespace marrow
 
 test "the outline names definitions, tests and their namespace" {
     let src: str = """

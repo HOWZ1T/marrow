@@ -3,7 +3,7 @@
 ///
 /// Everything a user can press runs a command by name, with an argument. That is one path for the
 /// palette, keys, panel rows, buttons and plugins, so whatever the IDE can do, a plugin can too.
-namespace bide
+namespace marrow
 
 pub struct Doc {
     path: str
@@ -367,7 +367,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
     }
 }
 
-fn App.event(a: App, on: str) -> bide.plugin.Event { bide.plugin.Event { on: on.clone(), root: a.root.clone() } }
+fn App.event(a: App, on: str) -> marrow.plugin.Event { marrow.plugin.Event { on: on.clone(), root: a.root.clone() } }
 
 /// Tell every running plugin what happened to a file.
 fn App.tell_all(mut a: App, on: str, path: str) {
@@ -380,7 +380,7 @@ fn App.tell_all(mut a: App, on: str, path: str) {
 /// The first thing a plugin hears.
 pub fn App.greeting(a: App, i: u64) -> str {
     let e = a.event("start")
-    e.version = bide.plugin.VERSION
+    e.version = marrow.plugin.VERSION
     e.home = a.plugins[i].folder.clone()
     if a.has_doc() && !a.docs[a.active].read_only { e.path = a.docs[a.active].path.clone() }
     e.encode()
@@ -404,7 +404,7 @@ pub fn App.tell_edits(mut a: App) -> bool {
 // ---- what plugins ask for ----
 
 /// Do what plugin `i` asks.
-pub fn App.take(mut a: App, i: u64, act: bide.plugin.Act, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+pub fn App.take(mut a: App, i: u64, act: marrow.plugin.Act, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     match act.verb {
         "panel" => a.put_panel(i, act)
         "command" => {
@@ -452,7 +452,7 @@ pub fn App.take(mut a: App, i: u64, act: bide.plugin.Act, mut asks: Vec<Ask>) ne
     a.rebuild()
 }
 
-fn App.put_panel(mut a: App, i: u64, act: bide.plugin.Act) {
+fn App.put_panel(mut a: App, i: u64, act: marrow.plugin.Act) {
     let at: Option<u64> = .None
     for k in 0..a.panels.len() { if a.panels[k].id == act.id { at = .Some(k) } }
     if at is .Some(k) && a.panels[k].owner != .Some(i) { return }
@@ -469,7 +469,7 @@ fn App.put_panel(mut a: App, i: u64, act: bide.plugin.Act) {
     if renamed { a.wire() }
 }
 
-fn show_text(mut a: App, path: str, act: bide.plugin.Act) {
+fn show_text(mut a: App, path: str, act: marrow.plugin.Act) {
     let d = Doc.open(path, act.text)
     d.name = act.title.clone()
     d.lang = act.lang.clone()
@@ -547,7 +547,7 @@ pub fn App.rebuild(mut a: App) {
                 }
                 "plugins" => {
                     a.panels[k].rows = plugin_rows(a.plugins)
-                    a.panels[k].buttons = [bide.plugin.Button { label: "Reload all", run: "plugins.reload" }]
+                    a.panels[k].buttons = [marrow.plugin.Button { label: "Reload all", run: "plugins.reload" }]
                     a.panels[k].empty = "No plugins. Put one in a folder under ${a.config}/plugins"
                 }
                 _ => {}

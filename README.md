@@ -1,4 +1,4 @@
-# bide
+# Marrow
 
 An IDE for Blood, written in Blood. It draws its own window on the GPU with Blood's `ui` library.
 
@@ -14,10 +14,10 @@ You need Blood 0.0.25 on your `PATH`, and a C compiler for it to link with:
 Then, in this folder:
 
 ```sh
-blood build bide.main -o bide.exe    # leave off .exe outside Windows
+blood build marrow.main -o marrow.exe    # leave off .exe outside Windows
 ```
 
-It starts on your projects. To skip that, give it a folder: `bide path/to/project`.
+It starts on your projects. To skip that, give it a folder: `marrow path/to/project`.
 
 ## What it does
 

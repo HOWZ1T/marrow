@@ -2,7 +2,7 @@
 ///
 /// Columns are byte offsets into a line and always sit on a UTF-8 boundary. Every change goes
 /// through `Buffer.splice`, so undo, the revision and the highlighter see the same edits.
-namespace bide
+namespace marrow
 
 /// A place in the text: a line and a byte offset in it, both from zero.
 @derive(Copy, Eq, Ord, Show)

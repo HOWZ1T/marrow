@@ -1,5 +1,5 @@
 /// The folder on disk: the file tree, and what `blood` reports about the project.
-namespace bide
+namespace marrow
 
 pub struct Entry {
     path: str

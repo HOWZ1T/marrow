@@ -2,7 +2,7 @@
 ///
 /// Nothing here waits. The window loop calls `pump` between frames, so a plugin that is slow,
 /// stuck or gone costs its own panel and nothing else.
-namespace bide
+namespace marrow
 
 /// One plugin's process. It must be closed or stopped, never dropped.
 linear struct Worker {
@@ -181,7 +181,7 @@ fn Crew.pump(mut c: Crew, mut a: App, mut asks: Vec<Ask>) -> bool needs { std.sy
         let alive = send_some(mut c.workers[i].child, mut c.workers[i].outbox)
         let ended = read_some(mut c.workers[i].child, mut c.workers[i].inbox)
         for line in take_lines(mut c.workers[i].inbox) {
-            if (try bide.plugin.Act.decode(line)).ok() is .Some(act) {
+            if (try marrow.plugin.Act.decode(line)).ok() is .Some(act) {
                 a.take(who, act, mut asks)
                 changed = true
             }

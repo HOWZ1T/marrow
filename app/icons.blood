@@ -1,5 +1,5 @@
 /// Small symbols, drawn as strokes so that they look the same whatever fonts a system has.
-namespace bide
+namespace marrow
 
 pub const ICON: f32 = 14.0
 

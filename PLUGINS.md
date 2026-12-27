@@ -1,7 +1,7 @@
-# Changing and extending bide
+# Changing and extending Marrow
 
-Two things live in one folder: `settings.json` and a `plugins` folder. `bide --config` prints where
-that is. On Windows it's `%APPDATA%\bide`; elsewhere it's `~/.config/bide`.
+Two things live in one folder: `settings.json` and a `plugins` folder. `marrow --config` prints where
+that is. On Windows it's `%APPDATA%\marrow`; elsewhere it's `~/.config/marrow`.
 
 ## Settings
 
@@ -29,7 +29,7 @@ it applies it.
 - **`theme`** is `system`, `light`, `dark`, or the name of a theme that a plugin brings.
 - **`layout`** puts panels in slots, in order. Several in one slot become tabs. A panel you don't list
   goes where it asks to.
-- **`keys`** runs any command by name. An empty name frees the key. Your keys come first, then bide's,
+- **`keys`** runs any command by name. An empty name frees the key. Your keys come first, then Marrow's,
   then plugins'.
 - **`colors`** replaces the theme's: `code`, `side`, `raised`, `line`, `text`, `muted`, `faint`,
   `accent`, `select`, `current`, `hover`, `match`, `good`, `bad`, `warn`, `keyword`, `string`,
@@ -38,12 +38,12 @@ it applies it.
 
 ## Plugins
 
-A plugin is a program that bide starts and talks to in lines of JSON. It can be written in any
-language. It runs apart from the editor, so if it's slow or crashes, bide carries on without it.
+A plugin is a program that Marrow starts and talks to in lines of JSON. It can be written in any
+language. It runs apart from the editor, so if it's slow or crashes, Marrow carries on without it.
 **Show Plugins** in the command palette lists them, with buttons to stop and restart each one.
 
 > A plugin is an ordinary program with all of your access: your files, your network, everything. Only
-> install one you trust. bide never runs plugins from a project you open, only from your own folder.
+> install one you trust. Marrow never runs plugins from a project you open, only from your own folder.
 
 Give each one a folder under `plugins`, with a `plugin.json`:
 
@@ -65,7 +65,7 @@ Give each one a folder under `plugins`, with a `plugin.json`:
 }
 ```
 
-Colors you leave out come from bide's own light or dark theme.
+Colors you leave out come from Marrow's own light or dark theme.
 
 ### Writing one in Blood
 
@@ -75,10 +75,10 @@ Colors you leave out come from bide's own light or dark theme.
 namespace hello
 
 pub fn main() needs { std.sys.Stdio } {
-    let port = bide.plugin.Port.new()
+    let port = marrow.plugin.Port.new()
     while port.next() is .Some(e) {
-        if e.on == "start" { bide.plugin.send(bide.plugin.Act { verb: "command", id: "hello.greet", title: "Say hello", keys: "Ctrl+H" }) }
-        if e.on == "run" { bide.plugin.send(bide.plugin.Act { verb: "note", text: "Hello from ${e.path}" }) }
+        if e.on == "start" { marrow.plugin.send(marrow.plugin.Act { verb: "command", id: "hello.greet", title: "Say hello", keys: "Ctrl+H" }) }
+        if e.on == "run" { marrow.plugin.send(marrow.plugin.Act { verb: "note", text: "Hello from ${e.path}" }) }
     }
 }
 ```
@@ -86,7 +86,7 @@ pub fn main() needs { std.sys.Stdio } {
 To install the sample on Windows, from this folder:
 
 ```powershell
-$to = "$env:APPDATA\bide\plugins\todos"
+$to = "$env:APPDATA\marrow\plugins\todos"
 mkdir $to
 blood build todos.main -o "$to\todos.exe"
 copy examples\todos\plugin.json $to
@@ -106,7 +106,7 @@ for line in sys.stdin:
         print(json.dumps({"do": "note", "text": "Saved " + event["path"]}), flush=True)
 ```
 
-## What bide tells a plugin
+## What Marrow tells a plugin
 
 | `on` | When | Fields |
 |---|---|---|

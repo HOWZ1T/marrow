@@ -1,5 +1,5 @@
 /// The whole window without a window: `ui` lays out real frames and routes real input to them.
-namespace bide
+namespace marrow
 
 /// `ui` hands messages to callbacks that can't reach files, so they queue in `sent` first.
 priv struct Held { app: App, sent: Vec<Msg> = [] }
@@ -151,23 +151,23 @@ test "a plugin's panel takes presses and typing like any other" {
         let r = Rig.open("fn a() {}")
         r.held.app.plugins = [Plugin { name: "x", run: ["x"], live: true }]
         let asks: Vec<Ask> = []
-        r.held.app.take(0, bide.plugin.Act { verb: "panel", id: "todo", title: "To do", slot: "right", field: .Some(bide.plugin.Field { hint: "Add", run: "todo.add" })
-            rows: [bide.plugin.Row { text: "One", run: "todo.open", arg: "1", buttons: [bide.plugin.Button { label: "Done", run: "todo.done", arg: "1", confirm: "Sure?" }] }] }, mut asks)
+        r.held.app.take(0, marrow.plugin.Act { verb: "panel", id: "todo", title: "To do", slot: "right", field: .Some(marrow.plugin.Field { hint: "Add", run: "todo.add" })
+            rows: [marrow.plugin.Row { text: "One", run: "todo.open", arg: "1", buttons: [marrow.plugin.Button { label: "Done", run: "todo.done", arg: "1", confirm: "Sure?" }] }] }, mut asks)
         r.scene.invalidate()
         r.frame()
         let slot = ui.key("root").child("body").child("right")
         r.click(slot.child("field").child("box"), 40.0, 10.0)
         r.send(.Commit { text: "milk" })
         r.send(.Key { key: .Enter })
-        let sent = bide.plugin.Event.decode(r.held.app.outbox[0].1)?
+        let sent = marrow.plugin.Event.decode(r.held.app.outbox[0].1)?
         assert sent.run == "todo.add" && sent.arg == "milk"
 
         r.click(slot.child("todo").index(0), 40.0, 10.0)
-        assert bide.plugin.Event.decode(r.held.app.outbox[1].1)?.run == "todo.open"
+        assert marrow.plugin.Event.decode(r.held.app.outbox[1].1)?.run == "todo.open"
         r.click(slot.child("todo").index(0).index(0), 8.0, 8.0)
         assert r.held.app.outbox.len() == 2 && r.held.app.note == "Sure?"
         r.click(slot.child("todo").index(0).index(0), 8.0, 8.0)
-        assert bide.plugin.Event.decode(r.held.app.outbox[2].1)?.run == "todo.done"
+        assert marrow.plugin.Event.decode(r.held.app.outbox[2].1)?.run == "todo.done"
     }
 }
 

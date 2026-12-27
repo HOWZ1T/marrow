@@ -1,7 +1,7 @@
-/// `bide.git`: the Git plugin. It knows the plugin library and nothing else about the IDE.
+/// `marrow.git`: the Git plugin. It knows the plugin library and nothing else about the IDE.
 Package {
-    name: "bide.git"
+    name: "marrow.git"
     version: "0.1.0"
     caps: [.Fs, .Process, .Stdio]
-    deps: [Dep { name: "bide.plugin", source: .Path { path: "../../plugin" } }]
+    deps: [Dep { name: "marrow.plugin", source: .Path { path: "../../plugin" } }]
 }

@@ -3,7 +3,7 @@
 /// The IDE sends an `Event`, tagged by `on`. A plugin answers with any number of `Act`s, tagged by
 /// `do`. Fields that a message doesn't use can be left out, and unknown fields are ignored, so
 /// either side can grow. Lines and columns count from 1, and columns count bytes, as `blood` does.
-namespace bide.plugin
+namespace marrow.plugin
 
 pub const VERSION: u64 = 1
 

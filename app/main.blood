@@ -1,7 +1,7 @@
 /// The program: reads the command line, opens the window and keeps `blood` and the plugins going.
-namespace bide
+namespace marrow
 
-const USAGE: str = "bide [FOLDER] [--open FILE]... [--light | --dark] [--shot FILE.png]\n\nOpens FOLDER, or the start screen without one. --shot draws one frame to a PNG instead of opening a window.\nSettings and plugins live in the folder that --config prints.\n"
+const USAGE: str = "marrow [FOLDER] [--open FILE]... [--light | --dark] [--shot FILE.png]\n\nOpens FOLDER, or the start screen without one. --shot draws one frame to a PNG instead of opening a window.\nSettings and plugins live in the folder that --config prints.\n"
 
 pub struct Options {
     /// Empty for the start screen.
@@ -40,11 +40,17 @@ pub fn Options.read(args: [str]) -> Options {
 }
 
 /// Where this person's settings and plugins are.
-fn config_dir() -> str needs { std.sys.Env } {
-    if std.sys.Env.var("BIDE_CONFIG") is .Some(d) && !d.is_empty() { return slashes(d) }
-    if std.os.target() is .Windows { return std.path.join(slashes(std.sys.Env.var("APPDATA") ?? "."), "bide") }
-    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(d) && !d.is_empty() { return std.path.join(d, "bide") }
-    std.path.join(std.sys.Env.var("HOME") ?? ".", ".config/bide")
+fn config_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("MARROW_CONFIG") is .Some(d) && !d.is_empty() { return slashes(d) }
+    let dir = config_named("marrow")
+    adopt(config_named("bide"), dir)
+    dir
+}
+
+fn config_named(name: str) -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows { return std.path.join(slashes(std.sys.Env.var("APPDATA") ?? "."), name) }
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(d) && !d.is_empty() { return std.path.join(d, name) }
+    std.path.join(std.sys.Env.var("HOME") ?? ".", ".config/$name")
 }
 
 /// The user's own folder.
@@ -193,7 +199,7 @@ fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { st
                 }) catch {
                     ui.desktop.Error.Unsupported => {
                         a.go_home(if place { .New } else { .Projects })
-                        a.complain("This system has no folder dialog for bide to use. Type the folder's path instead.")
+                        a.complain("This system has no folder dialog for Marrow to use. Type the folder's path instead.")
                         .None
                     }
                     _ => {
@@ -238,7 +244,7 @@ fn turn(mut a: App, mut c: Crew, host: u64) -> bool needs { std.sys.Fs, std.sys.
 
 const THEME_POLL: i64 = 5000
 
-fn title_of(a: App) -> str { if a.root.is_empty() { "bide" } else { "${a.name} - bide" } }
+fn title_of(a: App) -> str { if a.root.is_empty() { "Marrow" } else { "${a.name} - Marrow" } }
 
 /// What the window needs besides its drawing: a title, a theme and a few timers.
 fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
@@ -360,7 +366,7 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if args.len() > 1 && args[0] == "--plugin" && args[1] == "git" {
             // The IDE runs itself as its Git plugin, so there's one program to build and install.
-            bide.git.serve()
+            marrow.git.serve()
             return 0
         }
         let o = Options.read(args)
@@ -369,7 +375,7 @@ pub fn main() -> u8 {
             return 0
         }
         if start(o, config_dir()) { return 0 }
-        std.sys.Stdio.eprintln("bide: can't open a window")
+        std.sys.Stdio.eprintln("marrow: can't open a window")
         2
     }
 }

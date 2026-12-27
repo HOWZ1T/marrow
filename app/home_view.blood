@@ -1,5 +1,5 @@
 /// How the start screen looks: a rail to move between pages, and one page beside it.
-namespace bide
+namespace marrow
 
 const RAIL_W: f32 = 232.0
 const PROJECT_H: f32 = 50.0
@@ -15,7 +15,7 @@ fn draw_home(a: App, h: Home, p: Palette, w: f32, tall: f32, mut v: ui.View<Msg>
     v.row("home", ui.Box { style: base, ..ui.Box.fixed(w, tall) }) { mut v =>
         v.col("rail", ui.Box { style: rail, pad: ui.Insets { left: 12.0, top: 44.0, right: 12.0, bottom: 16.0 }, gap: 2.0, ..ui.Box.fixed(RAIL_W, tall) }) { mut v =>
             let name = ink(mut v, p.text, strong(22.0))
-            v.row("name", ui.Box { pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 18.0 } }) { mut v => v.text("t", "bide", name) }
+            v.row("name", ui.Box { pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 18.0 } }) { mut v => v.text("t", "Marrow", name) }
             rail_item(p, "projects", "folder", "Projects", h.page is .Projects, "project.recent", mut v)
             rail_item(p, "new", "plus", "New project", h.page is .New, "project.new", mut v)
             rail_item(p, "settings", "sliders", "Settings", h.page is .Settings, "settings.show", mut v)
@@ -139,7 +139,7 @@ fn project_row(a: App, h: Home, p: Palette, i: u64, mut v: ui.View<Msg>) {
             v.text("p", a.short_path(folder_of(r.path)), soft)
         }
         if gone { v.text("g", "Not found", bad) } else { v.text("t", ago(r.opened, h.now), soft) }
-        draw_button(p, bide.plugin.Button { label: "Remove", run: "project.forget", arg: r.path.clone() }, .None, 0, mut v)
+        draw_button(p, marrow.plugin.Button { label: "Remove", run: "project.forget", arg: r.path.clone() }, .None, 0, mut v)
     }
 }
 

@@ -1,4 +1,4 @@
-namespace bide
+namespace marrow
 
 priv fn with_doc(text: str) -> App {
     let a = App { root: "/p", name: "p", tree: [], panels: own_panels() }
