@@ -123,7 +123,7 @@ fn Home.rank(mut h: Home) {
 /// Show a page of the start screen.
 pub fn App.go_home(mut a: App, page: Page) needs { std.sys.Fs } {
     a.finder = .None
-    a.typing = ""
+    a.panels.typing = ""
     a.note = ""
     if a.home is .None {
         let h = Home { recents: load_recents(a.config), now: a.now }
@@ -273,7 +273,7 @@ fn App.save_settings(mut a: App) needs { std.sys.Fs } {
 /// isn't running.
 pub fn App.placeable(a: App) -> Vec<(str, str, settings.Slot)> {
     let out: Vec<(str, str, settings.Slot)> = []
-    for p in a.panels {
+    for p in a.panels.list {
         let slot = match a.settings.layout.place(p.id) { .Some((s, _)) => s, .None => p.slot }
         out.push((p.id.clone(), if p.id == "files" { "Files" } else { p.title.clone() }, slot))
     }

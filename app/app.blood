@@ -6,9 +6,6 @@
 namespace marrow
 
 @derive(Copy, Eq)
-pub enum Split { Side, Low, Right, Panel }
-
-@derive(Copy, Eq)
 pub enum Stage { Idle, Checking, Testing }
 
 /// How much of each part the window shows. The view measures it and sends it along with keys.
@@ -37,7 +34,7 @@ pub enum Msg {
     Text { text: str, ext: Extent }
     Edit(editor.Msg)
     Scroll(look.ScrollMsg)
-    Resize { split: Split, to: f32 }
+    Panels(panels.Msg)
     CloseAt(u64)
     Menu(commands.MenuMsg)
     Find(commands.FinderMsg)
@@ -69,18 +66,7 @@ pub struct App {
     theme: str = "system"
     themes: Vec<settings.ThemeDef> = []
 
-    side_open: bool = true
-    panel_open: bool = true
-    side_w: f32 = 260.0
-    right_w: f32 = 280.0
-    low_h: f32 = 320.0
-    panel_h: f32 = 200.0
-    panels: Vec<Panel> = []
-    /// The panel in front in each slot that has several. The latest one named wins.
-    front: Vec<str> = []
-    folded: Set<str> = Set.new()
-    /// The panel whose field takes the typing, if one does.
-    typing: str = ""
+    panels: panels.Panels = panels.Panels {}
 
     commands: Vec<commands.Command> = []
     binds: Vec<commands.Binding> = []
@@ -125,18 +111,18 @@ pub fn App.open(root: str, name: str) -> App needs { std.sys.Fs } { App.with(roo
 
 /// Open a folder with the settings and plugins in `config`.
 pub fn App.with(root: str, name: str, config: str) -> App needs { std.sys.Fs } {
-    let a = App { root: root.clone(), name: name.clone(), config: config.clone(), tree: if root.is_empty() { [] } else { open_tree(root) }, panels: own_panels() }
+    let a = App { root: root.clone(), name: name.clone(), config: config.clone(), tree: if root.is_empty() { [] } else { open_tree(root) }, panels: panels.Panels { list: own_panels() } }
     a.load_config()
     a
 }
 
-fn own_panels() -> Vec<Panel> {
+fn own_panels() -> Vec<panels.Panel> {
     [
-        Panel { id: "files", title: "Files", slot: .Left }
-        Panel { id: "definitions", title: "Definitions", slot: .LeftBottom }
-        Panel { id: "problems", title: "Problems", slot: .Bottom }
-        Panel { id: "tests", title: "Tests", slot: .Bottom }
-        Panel { id: "plugins", title: "Plugins", slot: .Hidden }
+        panels.Panel { id: "files", title: "Files", slot: .Left }
+        panels.Panel { id: "definitions", title: "Definitions", slot: .LeftBottom }
+        panels.Panel { id: "problems", title: "Problems", slot: .Bottom }
+        panels.Panel { id: "tests", title: "Tests", slot: .Bottom }
+        panels.Panel { id: "plugins", title: "Plugins", slot: .Hidden }
     ]
 }
 
@@ -242,7 +228,7 @@ fn built() -> Vec<Built> {
 pub fn App.wire(mut a: App) {
     let out: Vec<commands.Command> = []
     for b in built() { out.push(commands.Command { id: b.id.clone(), label: b.label.clone(), keys: b.keys.clone() }) }
-    for p in a.panels {
+    for p in a.panels.list {
         let keys: str = match p.id { "problems" => "Ctrl+Shift+M", "tests" => "Ctrl+Shift+Y", _ => "" }
         out.push(commands.Command { id: "show.${p.id}", label: "Show ${p.title}", keys: move keys })
     }
@@ -262,16 +248,13 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
     }
     if a.home_act(run, arg, mut asks) { return }
     if run.starts_with("show.") {
-        show_panel(mut a, run[5..run.len()].clone())
+        a.panels.show(mut a.settings.layout, run[5..run.len()].clone())
         return
     }
     match run {
-        "panel.fold" => if a.folded.contains(arg) { let _ = a.folded.remove(arg) } else { let _ = a.folded.insert(arg.clone()) }
+        "panel.fold" => a.panels.fold(arg)
         "panel.type" => {
-            // Typing into a panel nobody can see would be a surprise.
-            for i in 0..a.panels.len() { if a.panels[i].id == arg && !a.is_front(i) { show_panel(mut a, arg) } }
-            a.panel_open = true
-            a.typing = arg.clone()
+            a.panels.type_in(mut a.settings.layout, arg)
             a.editor.search = .None
         }
         "files.toggle" => {
@@ -400,12 +383,12 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
         a.rebuild()
         return
     }
+    if a.panels.take(i, act) is .Some(changed) {
+        if changed { a.wire() }
+        a.rebuild()
+        return
+    }
     match act.verb {
-        "panel" => a.put_panel(i, act)
-        "remove" => {
-            a.panels.retain { p => !(p.owner == .Some(i) && p.id == act.id) }
-            a.wire()
-        }
         "command" => {
             let c = commands.Command { id: act.id.clone(), label: act.title.clone(), keys: act.keys.clone(), menu: act.menu.clone(), owner: .Some(i) }
             let at: Option<u64> = .None
@@ -422,7 +405,6 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
             for m in act.marks { a.paths.push(editor.Tag { owner: .Some(i), mark: m.clone() }) }
         }
         "open" => go_to(mut a, words.slashes(act.path), words.less_one(act.line), words.less_one(act.col))
-        "clear" => for k in 0..a.panels.len() { if a.panels[k].owner == .Some(i) && a.panels[k].id == act.id { a.panels[k].typed = "" } }
         "reload" => a.reload_files()
         "note" => a.note = act.text.clone()
         "run" => a.act(act.run, act.arg, .Some(i), mut asks, Extent {})
@@ -437,30 +419,6 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
     a.rebuild()
 }
 
-fn App.put_panel(mut a: App, i: u64, act: marrow_plugin.Act) {
-    let at: Option<u64> = .None
-    for k in 0..a.panels.len() { if a.panels[k].id == act.id { at = .Some(k) } }
-    if at is .Some(k) && a.panels[k].owner != .Some(i) { return }
-    let k = at ?? a.panels.len()
-    if at is .None { a.panels.push(Panel { id: act.id.clone(), title: "", owner: .Some(i), slot: settings.Slot.named(act.slot) ?? .Bottom }) }
-    let renamed = a.panels[k].title != act.title
-    a.panels[k].title = act.title.clone()
-    a.panels[k].rows = act.rows.clone()
-    a.panels[k].page = act.blocks.clone()
-    // A page needs more room than a list does.
-    if at is .None && !act.blocks.is_empty() && a.right_w < PAGE_W { a.right_w = PAGE_W }
-    a.panels[k].buttons = act.buttons.clone()
-    a.panels[k].field = act.field.clone()
-    // Another file's page starts at its top.
-    if !act.blocks.is_empty() && a.panels[k].badge != act.badge { a.panels[k].top = 0.0 }
-    a.panels[k].badge = act.badge.clone()
-    a.panels[k].tone = act.tone.clone()
-    a.panels[k].empty = act.text.clone()
-    if renamed { a.wire() }
-}
-
-const PAGE_W: f32 = 460.0
-
 /// Take away everything plugin `i` added, because it stopped.
 pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
     a.plugins[i].live = false
@@ -471,13 +429,12 @@ pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
         a.plugins[i].on = false
         a.note = "The ${a.plugins[i].name} plugin stopped: $why"
     }
-    a.panels.retain { p => p.owner != .Some(i) }
+    a.panels.drop_owner(i)
     a.plugin_commands.retain { c => c.owner != .Some(i) }
     a.status.retain { s => s.owner != i }
     a.editor.drop_owner(i)
     a.paths.retain { t => t.owner != .Some(i) }
     a.outbox.retain { m => m.0 != i }
-    a.typing = ""
     a.wire()
     a.rebuild()
 }
@@ -488,98 +445,50 @@ pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
 pub fn App.rebuild(mut a: App) {
     let failed: u64 = 0
     for t in a.tests { if !(t.verdict is .Pass) { failed += 1 } }
-    for k in 0..a.panels.len() {
-        if a.panels[k].owner is .None {
-            match a.panels[k].id {
+    for k in 0..a.panels.list.len() {
+        if a.panels.list[k].owner is .None {
+            match a.panels.list[k].id {
                 "files" => {
-                    a.panels[k].title = a.name.clone()
-                    a.panels[k].rows = project.tree_rows(a.tree, a.paths.map { t => t.mark.clone() }, a.problems)
-                    a.panels[k].at = if a.editor.has_doc() { a.editor.docs[a.editor.active].path.clone() } else { "" }
+                    a.panels.list[k].title = a.name.clone()
+                    a.panels.list[k].rows = project.tree_rows(a.tree, a.paths.map { t => t.mark.clone() }, a.problems)
+                    a.panels.list[k].at = if a.editor.has_doc() { a.editor.docs[a.editor.active].path.clone() } else { "" }
                 }
                 "definitions" => {
-                    a.panels[k].at = ""
+                    a.panels.list[k].at = ""
                     if a.editor.has_doc() {
-                        a.panels[k].rows = project.defs_rows(a.editor.docs[a.editor.active].defs, a.tests)
-                        if outline.def_at(a.editor.docs[a.editor.active].defs, a.editor.docs[a.editor.active].buf.main().head.line) is .Some(d) { a.panels[k].at = project.def_id(a.editor.docs[a.editor.active].defs[d]) }
-                        a.panels[k].empty = "Nothing defined in this file"
+                        a.panels.list[k].rows = project.defs_rows(a.editor.docs[a.editor.active].defs, a.tests)
+                        if outline.def_at(a.editor.docs[a.editor.active].defs, a.editor.docs[a.editor.active].buf.main().head.line) is .Some(d) { a.panels.list[k].at = project.def_id(a.editor.docs[a.editor.active].defs[d]) }
+                        a.panels.list[k].empty = "Nothing defined in this file"
                     } else {
-                        a.panels[k].rows = []
-                        a.panels[k].empty = "Open a file to see its definitions"
+                        a.panels.list[k].rows = []
+                        a.panels.list[k].empty = "Open a file to see its definitions"
                     }
                 }
                 "problems" => {
-                    a.panels[k].rows = project.problem_rows(a.problems)
-                    a.panels[k].badge = count_of(a.problems.len())
-                    a.panels[k].tone = if a.problems.is_empty() { "" } else { "bad" }
-                    a.panels[k].empty = if a.plain { "There's no Blood package here, so there's nothing to check" } else if a.checked { "No problems" } else { "Save a file or press F5 to check the project" }
+                    a.panels.list[k].rows = project.problem_rows(a.problems)
+                    a.panels.list[k].badge = count_of(a.problems.len())
+                    a.panels.list[k].tone = if a.problems.is_empty() { "" } else { "bad" }
+                    a.panels.list[k].empty = if a.plain { "There's no Blood package here, so there's nothing to check" } else if a.checked { "No problems" } else { "Save a file or press F5 to check the project" }
                 }
                 "tests" => {
-                    a.panels[k].rows = project.test_rows(a.tests)
-                    a.panels[k].badge = if failed > 0 { "$failed failed" } else { count_of(a.tests.len()) }
-                    a.panels[k].tone = if failed > 0 { "bad" } else { "" }
-                    a.panels[k].empty = if !a.checked { "Save a file or press F5 to check the project" } else if a.problems.len() > 0 { "Tests run once the problems are fixed" } else if a.is_copy() { "Tests don't run in an agent's copy yet, since the agent may have written them" } else if a.plain { "There's no Blood package here, so there are no tests" } else { "This project has no tests" }
+                    a.panels.list[k].rows = project.test_rows(a.tests)
+                    a.panels.list[k].badge = if failed > 0 { "$failed failed" } else { count_of(a.tests.len()) }
+                    a.panels.list[k].tone = if failed > 0 { "bad" } else { "" }
+                    a.panels.list[k].empty = if !a.checked { "Save a file or press F5 to check the project" } else if a.problems.len() > 0 { "Tests run once the problems are fixed" } else if a.is_copy() { "Tests don't run in an agent's copy yet, since the agent may have written them" } else if a.plain { "There's no Blood package here, so there are no tests" } else { "This project has no tests" }
                 }
                 "plugins" => {
-                    a.panels[k].rows = plugin_rows(a.plugins)
-                    a.panels[k].buttons = [marrow_plugin.Button { label: "Reload all", run: "plugins.reload" }]
-                    a.panels[k].empty = "No plugins. Put one in a folder under ${a.config}/plugins"
+                    a.panels.list[k].rows = plugin_rows(a.plugins)
+                    a.panels.list[k].buttons = [marrow_plugin.Button { label: "Reload all", run: "plugins.reload" }]
+                    a.panels.list[k].empty = "No plugins. Put one in a folder under ${a.config}/plugins"
                 }
                 _ => {}
             }
         }
-        a.panels[k].lay(a.folded)
     }
+    a.panels.lay()
 }
 
 fn count_of(n: u64) -> str { if n > 0 { "$n" } else { "" } }
-
-/// The panels in a slot, in the order the settings give, then the order they arrived.
-pub fn App.in_slot(a: App, slot: settings.Slot) -> Vec<u64> {
-    let ranked: Vec<(u64, u64)> = []
-    for i in 0..a.panels.len() {
-        match a.settings.layout.place(a.panels[i].id) {
-            .Some((s, at)) => if s == slot { ranked.push((at, i)) }
-            .None => if a.panels[i].slot == slot { ranked.push((1000 + i, i)) }
-        }
-    }
-    ranked.sort_by { x, y => x.0.cmp(y.0) }
-    let out: Vec<u64> = []
-    for r in ranked { out.push(r.1) }
-    out
-}
-
-/// The one in front, of the panels in a slot.
-pub fn App.front_of(a: App, panels: Vec<u64>) -> u64 {
-    let i = a.front.len()
-    while i > 0 {
-        i -= 1
-        for p in panels { if a.panels[p].id == a.front[i] { return p } }
-    }
-    panels[0]
-}
-
-fn App.is_front(a: App, i: u64) -> bool {
-    let slot = match a.settings.layout.place(a.panels[i].id) { .Some((s, _)) => s, .None => a.panels[i].slot }
-    !(slot is .Hidden) && a.front_of(a.in_slot(slot)) == i
-}
-
-/// Bring a panel to the front of its slot. Asking again for one in the bottom panel hides that.
-fn show_panel(mut a: App, id: str) {
-    let found: Option<u64> = .None
-    for i in 0..a.panels.len() { if a.panels[i].id == id { found = .Some(i) } }
-    let .Some(k) = found else { return }
-    let slot = match a.settings.layout.place(id) { .Some((s, _)) => s, .None => a.panels[k].slot }
-    if slot is .Hidden {
-        a.panels[k].slot = .Bottom
-        a.settings.layout.hidden.retain { h => h != id }
-        slot = .Bottom
-    }
-    let was_front = a.front_of(a.in_slot(slot)) == k
-    a.front.retain { f => f != id }
-    a.front.push(id.clone())
-    if slot is .Bottom { a.panel_open = !(a.panel_open && was_front) }
-    if slot is .Left | .LeftBottom { a.side_open = true }
-}
 
 // ---- themes and settings ----
 
@@ -633,7 +542,7 @@ fn open_settings(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
 // ---- documents ----
 
 pub fn App.open_file(mut a: App, path: str) -> bool needs { std.sys.Fs } {
-    a.typing = ""
+    a.panels.typing = ""
     if a.editor.front(path) { return true }
     let text = try { std.sys.Fs.read_text(path)? } catch {
         std.Malformed { .. } => {
@@ -722,7 +631,7 @@ pub fn App.listed(a: App) -> Vec<commands.Command> {
 }
 
 fn open_finder(mut a: App, kind: commands.FinderKind) needs { std.sys.Fs } {
-    a.typing = ""
+    a.panels.typing = ""
     let items: Vec<str> = []
     let more: Vec<commands.Extra> = []
     match kind {
@@ -867,8 +776,8 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
         .FindCommand => open_finder(mut a, .Commands)
         .FindSymbol => open_finder(mut a, .Symbols)
         .FindTheme => open_finder(mut a, .Themes)
-        .ToggleSide => a.side_open = !a.side_open
-        .TogglePanel => a.panel_open = !a.panel_open
+        .ToggleSide => a.panels.side_open = !a.panels.side_open
+        .TogglePanel => a.panels.panel_open = !a.panels.panel_open
         .RunChecks => asks.push(.Check)
         .Reload => a.reload_files()
         .OpenSettings => open_settings(mut a, mut asks)
@@ -905,7 +814,7 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
         .NextTab => a.editor.step(true)
         .PrevTab => a.editor.step(false)
         .Search => if a.editor.on_page() { a.note = "Find works in code, not in a preview" } else if a.editor.has_doc() {
-            a.typing = ""
+            a.panels.typing = ""
             a.editor.find()
         }
         .NextHit => a.editor.step_hit(true)
@@ -913,13 +822,6 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
         .Paste => asks.push(.ReadClip)
         .Edit(what) => if a.editor.run(what, ext.edit) is .Some(text) { asks.push(.WriteClip(text)) }
     }
-}
-
-/// The panel whose field takes the typing.
-fn App.typing_at(a: App) -> Option<u64> {
-    if a.typing.is_empty() { return .None }
-    for i in 0..a.panels.len() { if a.panels[i].id == a.typing && (a.panels[i].field is .Some(_)) { return .Some(i) } }
-    .None
 }
 
 fn type_into(mut a: App, text: str, ext: Extent) {
@@ -933,9 +835,9 @@ fn type_into(mut a: App, text: str, ext: Extent) {
         home_type(mut a, text)
         return
     }
-    if a.typing_at() is .Some(i) {
+    if a.panels.typing_at() is .Some(i) {
         a.note = ""
-        a.panels[i].typed.push(text)
+        a.panels.list[i].typed.push(text)
         return
     }
     a.editor.type_in(text, ext.edit)
@@ -943,24 +845,9 @@ fn type_into(mut a: App, text: str, ext: Extent) {
 
 /// Text from the clipboard, wherever typing currently goes.
 pub fn App.paste(mut a: App, text: str) {
-    if (a.finder is .Some(_)) || (a.home is .Some(_)) || (a.typing_at() is .Some(_)) {
+    if (a.finder is .Some(_)) || (a.home is .Some(_)) || (a.panels.typing_at() is .Some(_)) {
         type_into(mut a, textbuf.split_lines(text)[0], Extent {})
     } else if a.editor.paste(text) { a.armed = "" }
-}
-
-fn field_key(mut a: App, i: u64, key: ui.KeyIn, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
-    match key {
-        .Escape => a.typing = ""
-        .Backspace => a.panels[i].typed = words.drop_last(a.panels[i].typed)
-        .Space => a.panels[i].typed.push(" ")
-        .Enter => {
-            let run: str = match a.panels[i].field { .Some(f) => f.run.clone(), .None => "" }
-            let arg = a.panels[i].typed.clone()
-            let owner = a.panels[i].owner
-            a.act(run, arg, owner, mut asks, ext)
-        }
-        _ => {}
-    }
 }
 
 fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Vec<Ask>) needs { std.sys.Fs } {
@@ -990,8 +877,8 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
         if !run.is_empty() { a.act(run, "", .None, mut asks, ext) }
         return
     }
-    if a.typing_at() is .Some(i) {
-        field_key(mut a, i, key, mut asks, ext)
+    if a.panels.typing_at() is .Some(i) {
+        if a.panels.field_key(i, key) is .Some(.Act { run, arg, confirm: _, owner }) { a.act(run, arg, owner, mut asks, ext) }
         return
     }
     a.editor.key(key, mods, ext.edit)
@@ -999,8 +886,7 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
 
 /// Scroll whatever a shift is about: the front tab when it has no name, or a panel.
 fn App.shift(mut a: App, to: look.Shift) {
-    if to.what.is_empty() { a.editor.shift(to) }
-    for i in 0..a.panels.len() { if a.panels[i].id == to.what { a.panels[i].top = to.from(a.panels[i].top) } }
+    if to.what.is_empty() { a.editor.shift(to) } else { a.panels.shift(to) }
 }
 
 pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs } {
@@ -1013,18 +899,13 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
         }
         .Text { text, ext } => type_into(mut a, text, ext)
         .Edit(m) => {
-            if m is .Press { .. } | .Tab(_) { a.typing = "" }
+            if m is .Press { .. } | .Tab(_) { a.panels.typing = "" }
             a.editor.update(move m)
         }
         .Menu(m) => a.on_menu(move m, mut asks, Extent {})
         .Find(m) => a.on_finder(move m, mut asks, Extent {})
         .Scroll(m) => if a.scroller.update(move m) is .Some(to) { a.shift(to) }
-        .Resize { split, to } => match split {
-            .Side => a.side_w = look.clamp_f(to, 160.0, 560.0)
-            .Right => a.right_w = look.clamp_f(to, 160.0, 640.0)
-            .Low => a.low_h = look.clamp_f(to, 72.0, 900.0)
-            .Panel => a.panel_h = look.clamp_f(to, 90.0, 700.0)
-        }
+        .Panels(m) => a.panels.update(move m)
         .CloseAt(i) => {
             let _ = a.save_all()
             close_tab(mut a, i)
@@ -1044,7 +925,7 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
         a.note = ""
     }
     a.rebuild()
-    if follow is .Some(rows) { for i in 0..a.panels.len() { if a.panels[i].id == "definitions" { a.panels[i].follow(rows) } } }
+    if follow is .Some(rows) { for i in 0..a.panels.list.len() { if a.panels.list[i].id == "definitions" { a.panels.list[i].follow(rows) } } }
 }
 
 /// A press on a row, a button or a field. One that asks for confirmation needs a second press.

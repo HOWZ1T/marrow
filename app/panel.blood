@@ -1,61 +1,6 @@
 /// Panels as data. The IDE's own panels and a plugin's are the same thing: rows in a slot.
 namespace marrow
 
-pub struct Panel {
-    id: str
-    title: str
-    /// The plugin it belongs to. The IDE's own have none.
-    owner: Option<u64> = .None
-    slot: settings.Slot
-    rows: Vec<marrow_plugin.Row> = []
-    /// Formatted text, in place of rows. Then `top` is in points.
-    page: Vec<page.Block> = []
-    buttons: Vec<marrow_plugin.Button> = []
-    field: Option<marrow_plugin.Field> = .None
-    /// Said when there are no rows.
-    empty: str = ""
-    badge: str = ""
-    tone: str = ""
-    /// What's in the field.
-    typed: str = ""
-    /// The highlighted row.
-    at: str = ""
-    top: f32 = 0.0
-    /// Indexes of the rows that no fold hides.
-    shown: Vec<u64> = []
-}
-
-/// The key a fold is remembered by.
-fn fold_key(panel: str, row: str) -> str { "$panel/$row" }
-
-/// Work out which rows show. A folded heading hides everything up to the next heading.
-pub fn Panel.lay(mut p: Panel, folded: Set<str>) {
-    if !p.page.is_empty() { return }
-    p.shown.clear()
-    let hidden = false
-    for i in 0..p.rows.len() {
-        if p.rows[i].heading {
-            hidden = !p.rows[i].id.is_empty() && folded.contains(fold_key(p.id, p.rows[i].id))
-            p.rows[i].open = if p.rows[i].id.is_empty() { .None } else { .Some(!hidden) }
-            p.shown.push(i)
-        } else if !hidden { p.shown.push(i) }
-    }
-    let last = if p.shown.is_empty() { 0 } else { p.shown.len() - 1 }
-    if p.top > last.to_f32() { p.top = last.to_f32() }
-}
-
-/// Scroll just enough to show the highlighted row in a list of `rows`.
-pub fn Panel.follow(mut p: Panel, rows: u64) {
-    if p.at.is_empty() || rows == 0 { return }
-    for i in 0..p.shown.len() {
-        if p.rows[p.shown[i]].id != p.at { continue }
-        let first = p.top.to_u64()
-        if i < first { p.top = i.to_f32() }
-        if i + 1 > first + rows { p.top = (i + 1 - rows).to_f32() }
-        return
-    }
-}
-
 fn plugin_rows(plugins: Vec<Plugin>) -> Vec<marrow_plugin.Row> {
     let out: Vec<marrow_plugin.Row> = []
     for p in plugins {

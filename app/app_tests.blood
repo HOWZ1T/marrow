@@ -1,7 +1,7 @@
 namespace marrow
 
 priv fn with_doc(text: str) -> App {
-    let a = App { root: "/p", name: "p", tree: [], panels: own_panels() }
+    let a = App { root: "/p", name: "p", tree: [], panels: panels.Panels { list: own_panels() } }
     a.wire()
     a.editor.docs.push(editor.Doc.open("/p/main.blood", text))
     a
@@ -96,9 +96,9 @@ test "settings move panels, change keys and colors, and survive mistakes" {
         std.sys.write_text("/c/settings.json", r##"{"theme":"light","layout":{"left":["definitions"],"left-bottom":[],"right":["files"]},"keys":{"ctrl+g":"find.file","ctrl+p":""},"colors":{"accent":"#ff0000","nope":"#000000","bad":"red"}}"##)?
         let a = App.with("/p", "p", "/c")
         assert a.light
-        assert a.panels[a.in_slot(.Left)[0]].id == "definitions"
-        assert a.in_slot(.LeftBottom).is_empty()
-        assert a.panels[a.in_slot(.Right)[0]].id == "files"
+        assert a.panels.list[a.panels.in_slot(a.settings.layout, .Left)[0]].id == "definitions"
+        assert a.panels.in_slot(a.settings.layout, .LeftBottom).is_empty()
+        assert a.panels.list[a.panels.in_slot(a.settings.layout, .Right)[0]].id == "files"
         assert runs(a, "Ctrl+G") == "find.file"
         assert runs(a, "Ctrl+P") == ""
         for c in a.commands { if c.id == "find.file" { assert commands.key_for(c, a.settings.chosen()) == "ctrl+g" } }
@@ -115,13 +115,13 @@ test "settings move panels, change keys and colors, and survive mistakes" {
 test "the first settings file is valid and changes nothing" {
     provide { std.sys.MemFs } {
         let a = App.with("/p", "p", "/c")
-        let before = a.in_slot(.Bottom).len()
+        let before = a.panels.in_slot(a.settings.layout, .Bottom).len()
         let asks: Vec<Ask> = []
         a.act("settings.open", "", .None, mut asks, Extent {})
         assert a.editor.docs[0].name == "settings.json"
         a.load_config()
         assert a.note.is_empty()
-        assert a.in_slot(.Bottom).len() == before
+        assert a.panels.in_slot(a.settings.layout, .Bottom).len() == before
         assert a.theme == "system"
     }
 }

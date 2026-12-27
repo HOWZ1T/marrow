@@ -40,7 +40,7 @@ test "a plugin can't take one of the IDE's keys or panels" {
         let _ = ask(mut a, marrow_plugin.Act { verb: "command", id: "x.s", title: "Mine", keys: "Ctrl+S" })
         assert commands.find_binding(a.binds, .Char { ch: 's' }, ui.Mods { cmd: true }) == .Some("file.save")
         let _ = ask(mut a, marrow_plugin.Act { verb: "panel", id: "files", title: "Mine" })
-        assert a.panels[0].owner is .None && a.panels[0].title == "p"
+        assert a.panels.list[0].owner is .None && a.panels.list[0].title == "p"
     }
 }
 
@@ -91,14 +91,14 @@ test "a plugin that stops takes its things with it and leaves the others alone" 
         for v in ["panel", "command", "status"] { let _ = ask(mut a, marrow_plugin.Act { verb: v.clone(), id: "x.$v", title: "X", text: "x" }) }
         let _ = ask(mut a, marrow_plugin.Act { verb: "marks", path: "/p/main.blood", marks: [marrow_plugin.Mark { line: 1, tone: "good" }] })
         let _ = ask(mut a, marrow_plugin.Act { verb: "paths", marks: [marrow_plugin.Mark { path: "/p/main.blood", tone: "warn" }] })
-        assert a.panels[0].rows[0].tone == "warn"
+        assert a.panels.list[0].rows[0].tone == "warn"
         let asks: Vec<Ask> = []
         a.take(1, marrow_plugin.Act { verb: "status", id: "y", text: "y" }, mut asks)
         a.drop_plugin(0, "it exited")
-        assert a.panels.len() == own_panels().len()
+        assert a.panels.list.len() == own_panels().len()
         assert a.plugin_commands.is_empty() && a.editor.marks.is_empty() && a.paths.is_empty()
         assert a.status.len() == 1 && a.status[0].owner == 1
-        assert a.panels[0].rows[0].tone == ""
+        assert a.panels.list[0].rows[0].tone == ""
         assert a.note.contains("x plugin stopped")
     }
 }

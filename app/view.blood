@@ -7,10 +7,6 @@
 namespace marrow
 
 const STATUS_H: f32 = 26.0
-const HEAD_H: f32 = 30.0
-const FIELD_H: f32 = 38.0
-const ROW_H: f32 = 24.0
-const GRIP: f32 = 5.0
 
 pub fn code_id() -> ui.Id { ui.key("root").child("body").child("main").child("editor").child("code") }
 
@@ -27,20 +23,20 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let w = v.width()
     let h = v.height()
     let body_h = h - STATUS_H - commands.MENU_H
-    let left = a.in_slot(.Left)
-    let low = a.in_slot(.LeftBottom)
-    let right = a.in_slot(.Right)
-    let bottom = a.in_slot(.Bottom)
-    let has_side = a.side_open && (!left.is_empty() || !low.is_empty())
+    let left = a.panels.in_slot(a.settings.layout, .Left)
+    let low = a.panels.in_slot(a.settings.layout, .LeftBottom)
+    let right = a.panels.in_slot(a.settings.layout, .Right)
+    let bottom = a.panels.in_slot(a.settings.layout, .Bottom)
+    let has_side = a.panels.side_open && (!left.is_empty() || !low.is_empty())
     let has_right = !right.is_empty()
-    let has_bottom = a.panel_open && !bottom.is_empty()
-    let side_w = if has_side { look.at_most(a.side_w, w - 240.0) } else { 0.0 }
-    let right_w = if has_right { look.at_most(a.right_w, w - side_w - 240.0) } else { 0.0 }
-    let main_w = w - side_w - right_w - (if has_side { GRIP } else { 0.0 }) - (if has_right { GRIP } else { 0.0 })
-    let panel_h = if has_bottom { look.at_most(a.panel_h, body_h - 160.0) } else { 0.0 }
-    let code_h = body_h - editor.TAB_H - panel_h - (if has_bottom { GRIP } else { 0.0 })
-    let low_h = if low.is_empty() { 0.0 } else if left.is_empty() { body_h } else { look.at_most(a.low_h, body_h - 140.0) }
-    let left_h = if low.is_empty() { body_h } else { body_h - low_h - GRIP }
+    let has_bottom = a.panels.panel_open && !bottom.is_empty()
+    let side_w = if has_side { look.at_most(a.panels.side_w, w - 240.0) } else { 0.0 }
+    let right_w = if has_right { look.at_most(a.panels.right_w, w - side_w - 240.0) } else { 0.0 }
+    let main_w = w - side_w - right_w - (if has_side { panels.GRIP } else { 0.0 }) - (if has_right { panels.GRIP } else { 0.0 })
+    let panel_h = if has_bottom { look.at_most(a.panels.panel_h, body_h - 160.0) } else { 0.0 }
+    let code_h = body_h - editor.TAB_H - panel_h - (if has_bottom { panels.GRIP } else { 0.0 })
+    let low_h = if low.is_empty() { 0.0 } else if left.is_empty() { body_h } else { look.at_most(a.panels.low_h, body_h - 140.0) }
+    let left_h = if low.is_empty() { body_h } else { body_h - low_h - panels.GRIP }
     let root = v.style(ui.Style { bg: .Some(p.side_bg), color: .Some(p.text), font: look.face(13.0) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         if a.home is .Some(home) {
@@ -51,27 +47,33 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         }
         v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: body_h + commands.MENU_H }, pad: ui.Insets { left: 0.0, top: commands.MENU_H, right: 0.0, bottom: 0.0 } }) { mut v =>
             if has_side {
-                v.col("side", ui.Box.fixed(side_w, body_h)) { mut v =>
-                    if !left.is_empty() { draw_slot(a, p, "left", left, side_w, left_h, mut v) }
-                    if !left.is_empty() && !low.is_empty() { draw_grip(p, .Low, side_w, mut v) }
-                    if !low.is_empty() { draw_slot(a, p, "low", low, side_w, low_h, mut v) }
-                }
-                draw_grip(p, .Side, body_h, mut v)
+                v.scope("panels", from_panels, { mut v =>
+                    v.col("side", ui.Box.fixed(side_w, body_h)) { mut v =>
+                        if !left.is_empty() { a.panels.draw_slot(a.scroller, p, "left", left, side_w, left_h, mut v) }
+                        if !left.is_empty() && !low.is_empty() { panels.draw_grip(p, .Low, side_w, STATUS_H, mut v) }
+                        if !low.is_empty() { a.panels.draw_slot(a.scroller, p, "low", low, side_w, low_h, mut v) }
+                    }
+                    panels.draw_grip(p, .Side, body_h, STATUS_H, mut v)
+                })
             }
             v.col("main", ui.Box { w: .Fixed { pt: main_w }, h: .Fill }) { mut v =>
-                let defs = ((low_h - HEAD_H) / ROW_H).to_u64()
+                let defs = ((low_h - panels.HEAD_H) / panels.ROW_H).to_u64()
                 v.scope("editor", |move m: editor.Msg| -> Msg { from_editor(move m, defs) }, { mut v =>
                     a.editor.draw_tabs(p, main_w, mut v)
                     a.editor.draw_code(a.scroller, a.near(), editor.Type.of(a.settings.font_size), p, main_w, code_h, mut v)
                 })
                 if has_bottom {
-                    draw_grip(p, .Panel, main_w, mut v)
-                    draw_slot(a, p, "bottom", bottom, main_w, panel_h, mut v)
+                    v.scope("panels", from_panels, { mut v =>
+                        panels.draw_grip(p, .Panel, main_w, STATUS_H, mut v)
+                        a.panels.draw_slot(a.scroller, p, "bottom", bottom, main_w, panel_h, mut v)
+                    })
                 }
             }
             if has_right {
-                draw_grip(p, .Right, body_h, mut v)
-                draw_slot(a, p, "right", right, right_w, body_h, mut v)
+                v.scope("beside", from_panels, { mut v =>
+                    panels.draw_grip(p, .Right, body_h, STATUS_H, mut v)
+                    a.panels.draw_slot(a.scroller, p, "right", right, right_w, body_h, mut v)
+                })
             }
         }
         v.col("foot", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => draw_status(a, p, w, mut v) }
@@ -89,6 +91,15 @@ fn from_editor(move m: editor.Msg, defs: u64) -> Msg {
         .CloseAt(i) => .CloseAt(i)
         .Act { run, arg, confirm, owner } => .Act { run, arg, confirm, owner }
         other => .Edit(move other)
+    }
+}
+
+/// A message from the panels.
+fn from_panels(move m: panels.Msg) -> Msg {
+    match move m {
+        .Scroll(s) => .Scroll(move s)
+        .Act { run, arg, confirm, owner } => .Act { run, arg, confirm, owner }
+        other => .Panels(move other)
     }
 }
 
@@ -123,196 +134,7 @@ fn draw_over(a: App, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
     }
 }
 
-/// The thin strip between two parts. Dragging it resizes them.
-fn draw_grip(p: look.Palette, split: Split, long: f32, mut v: ui.View<Msg>) {
-    let upright = split is .Side | .Right
-    let key: str = match split { .Side => "grip-side", .Right => "grip-right", .Low => "grip-low", .Panel => "grip-panel" }
-    let size = if upright { ui.Box.fixed(GRIP, long) } else { ui.Box.fixed(long, GRIP) }
-    let hot = v.style(ui.Style { hover_bg: .Some(p.hover) })
-    v.stack(key, ui.Box { style: hot, ..size }) { mut v =>
-        if upright { look.fill(mut v, 2.0, 0.0, 1.0, long, p.line) } else { look.fill(mut v, 0.0, 2.0, long, 1.0, p.line) }
-    }
-    let window = v.vp()
-    v.on_drag({ e =>
-        match e.kind {
-            .Start | .Move => .Some(Msg.Resize { split, to: match split {
-                .Side => e.x
-                .Right => window.w - e.x
-                .Low | .Panel => window.h - STATUS_H - e.y
-            } })
-            _ => .None
-        }
-    })
-}
-
 // ---- panels ----
-
-/// The rows a list shows: the first one, and one past the last.
-fn window_of(count: u64, top: f32, height: f32) -> (u64, u64) {
-    let first = if top > 0.0 { top.to_u64() } else { 0 }
-    if first > count { first = count }
-    let last = first + (height / ROW_H).to_u64() + 1
-    (first, if last > count { count } else { last })
-}
-
-/// The panels in one slot: the front one, under a title or under tabs when there are several.
-fn draw_slot(a: App, p: look.Palette, key: str, panels: Vec<u64>, width: f32, height: f32, mut v: ui.View<Msg>) {
-    let base = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
-    let k = a.front_of(panels)
-    v.col(key, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
-        v.row("head", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: HEAD_H }, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            if panels.len() > 1 || key == "bottom" {
-                for i in panels { slot_tab(p, a.panels[i], i == k, mut v) }
-            } else {
-                let title = look.ink(mut v, p.muted, look.strong(12.0))
-                v.row("t", ui.Box { w: .Hug, gap: 7.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                    v.text("t", a.panels[k].title, title)
-                    draw_badge(p, a.panels[k], mut v)
-                }
-            }
-            v.space()
-            for i in 0..a.panels[k].buttons.len() { plugin_button(p, a.panels[k].buttons[i], a.panels[k].owner, i, mut v) }
-        }
-        let list_h = height - HEAD_H
-        if a.panels[k].field is .Some(f) {
-            draw_field(p, a.panels[k], f, a.typing == a.panels[k].id, width, mut v)
-            list_h -= FIELD_H
-        }
-        if a.panels[k].page.is_empty() { draw_rows(a, p, k, width, list_h, mut v) } else { draw_page_panel(a, a.panels[k], p, width, list_h, mut v) }
-    }
-}
-
-fn draw_badge(p: look.Palette, panel: Panel, mut v: ui.View<Msg>) {
-    if panel.badge.is_empty() { return }
-    let num = look.ink(mut v, if panel.tone.is_empty() { p.faint } else { p.named(panel.tone) }, look.face(12.5))
-    v.text("c", panel.badge, num)
-}
-
-fn slot_tab(p: look.Palette, panel: Panel, on: bool, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { bg: if on { .Some(p.raised) } else { .None }, hover_bg: .Some(if on { p.raised } else { p.hover }), radius: 5.0 })
-    let name = look.ink(mut v, if on { p.text } else { p.muted }, look.strong(12.5))
-    v.row(panel.id, ui.Box { w: .Hug, h: .Fixed { pt: 23.0 }, align: .Center, gap: 6.0, pad: ui.Insets.xy(9.0, 0.0), style }) { mut v =>
-        if !on { v.on_click(.Act { run: "show.${panel.id}", arg: "", confirm: "", owner: .None }) }
-        v.text("l", panel.title, name)
-        draw_badge(p, panel, mut v)
-    }
-}
-
-fn plugin_button(p: look.Palette, b: marrow_plugin.Button, owner: Option<u64>, i: u64, mut v: ui.View<Msg>) {
-    look.bar_button(p, i, b.icon, b.label, b.on, Msg.Act { run: b.run.clone(), arg: b.arg.clone(), confirm: b.confirm.clone(), owner }, mut v)
-}
-
-fn draw_field(p: look.Palette, panel: Panel, f: marrow_plugin.Field, on: bool, width: f32, mut v: ui.View<Msg>) {
-    let box = v.style(ui.Style { bg: .Some(p.code_bg), border: .Some(if on { p.accent } else { p.line }), border_w: 1.0, radius: 5.0, clip_children: true })
-    let typed = look.ink(mut v, p.text, look.face(13.0))
-    let hint = look.ink(mut v, p.faint, look.face(13.0))
-    let bar = v.style(ui.Style { bg: .Some(p.accent) })
-    v.row("field", ui.Box { pad: ui.Insets { left: 10.0, top: 3.0, right: 10.0, bottom: 7.0 }, ..ui.Box.fixed(width, FIELD_H) }) { mut v =>
-        v.row("box", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 1.0, pad: ui.Insets.xy(9.0, 0.0), style: box }) { mut v =>
-            v.on_click(.Act { run: "panel.type", arg: panel.id.clone(), confirm: "", owner: .None })
-            if !panel.typed.is_empty() { v.text("q", panel.typed, typed) }
-            if on { v.rect("caret", ui.Box { style: bar, ..ui.Box.fixed(1.5, 16.0) }) }
-            if panel.typed.is_empty() { v.text("h", f.hint, hint) }
-        }
-    }
-}
-
-fn draw_rows(a: App, p: look.Palette, k: u64, width: f32, height: f32, mut v: ui.View<Msg>) {
-    let clip = v.style(ui.Style { clip_children: true })
-    let id = a.panels[k].id.clone()
-    let count = a.panels[k].shown.len()
-    let end = std.num.max(count.to_f32() * ROW_H - height + 4.0, 0.0)
-    let bar = look.Bar.of(width, height, end)
-    let top = look.clamp_f(a.panels[k].top, 0.0, end / ROW_H)
-    // Rows leave the bar alone, so a press there is never a press on a row.
-    let pad = ui.Insets { left: 6.0, top: 0.0, right: if end > 0.0 { look.BAR_W } else { 6.0 }, bottom: 0.0 }
-    v.col(id, ui.Box { style: clip, pad, ..ui.Box.fixed(width, height) }) { mut v =>
-        if count == 0 {
-            let hint = look.ink(mut v, p.faint, look.face(13.0))
-            v.row("none", ui.Box { pad: ui.Insets.xy(8.0, 5.0) }) { mut v => v.text("t", a.panels[k].empty, hint) }
-        }
-        // Where some rows have an arrow, the others leave room for one, so their text lines up.
-        let arrows = false
-        for r in a.panels[k].rows { if r.open is .Some(_) { arrows = true } }
-        let (first, last) = window_of(count, std.f32.ceil(top), height)
-        for i in first..last { draw_row(a.panels[k], p, a.panels[k].shown[i], arrows, mut v) }
-        bar.paint(top * ROW_H, a.scroller.holds(id), p, mut v)
-    }
-    v.on_input({ move e =>
-        if a.scroller.hear(e, look.Scroll { what: id.clone(), bar, top: top * ROW_H, unit: ROW_H }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
-            match e.kind {
-                .Wheel { dx: _, dy, precise: _ } => if end > 0.0 { .Send(Msg.Scroll(.To { what: id.clone(), top: look.clamp_f(top + dy / ROW_H, 0.0, end / ROW_H) })) } else { .Pass }
-                _ => .Pass
-            }
-        }
-    })
-}
-
-fn draw_row(panel: Panel, p: look.Palette, i: u64, arrows: bool, mut v: ui.View<Msg>) {
-    let r: view marrow_plugin.Row = panel.rows[i]
-    let on = !r.id.is_empty() && r.id == panel.at
-    let style = v.style(ui.Style { bg: if on { .Some(p.raised) } else { .None }, hover_bg: .Some(if on { p.raised } else { p.hover }), radius: 5.0, clip_children: true })
-    let clip = v.style(ui.Style { clip_children: true })
-    let tone = p.named(r.tone)
-    let name = look.ink(mut v, if r.heading { p.muted } else if r.mark.is_empty() && r.icon.is_empty() { tone } else { p.text }, if r.heading { look.strong(12.0) } else { look.face(13.0) })
-    let soft = look.ink(mut v, p.faint, look.face(12.5))
-    let mark = look.ink(mut v, tone, look.mono(12.0))
-    let pad = ui.Insets { left: 6.0 + r.indent.to_f32() * 12.0, top: 0.0, right: 4.0, bottom: 0.0 }
-    v.row_ix(i, ui.Box { h: .Fixed { pt: ROW_H }, align: .Center, gap: 6.0, pad, style }) { mut v =>
-        if r.heading && !r.id.is_empty() {
-            v.on_click(.Act { run: "panel.fold", arg: fold_key(panel.id, r.id), confirm: "", owner: .None })
-        } else if !r.run.is_empty() {
-            v.on_click(.Act { run: r.run.clone(), arg: r.arg.clone(), confirm: "", owner: panel.owner })
-        }
-        if r.open is .Some(open) { look.chevron(mut v, p.faint, open) }
-        else if arrows { v.spacer("s", .Fixed { pt: 12.0 }, .Fixed { pt: 12.0 }) }
-        if !r.icon.is_empty() { look.draw_icon(mut v, "icon", r.icon, tone) }
-        if !r.dot.is_empty() {
-            let dot = v.style(ui.Style { bg: .Some(p.named(r.dot)), radius: 3.5 })
-            v.rect("d", ui.Box { style: dot, ..ui.Box.fixed(7.0, 7.0) })
-        }
-        // A row of nothing but buttons gives them all the room.
-        if !(r.text.is_empty() && r.mark.is_empty()) { v.row("w", ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: 8.0, style: clip }) { mut v =>
-            if !r.mark.is_empty() { v.text("m", r.mark, mark) }
-            v.text("n", r.text, name)
-            if !r.detail.is_empty() { v.text("i", r.detail, soft) }
-        } }
-        for b in 0..r.buttons.len() { plugin_button(p, r.buttons[b], panel.owner, b, mut v) }
-    }
-}
-
-
-
-/// What a press on a page means here. `what` names the page to scroll.
-fn press_on(move m: pageview.Press, what: str, owner: Option<u64>) -> Msg {
-    match move m {
-        .To(top) => .Scroll(.To { what: what.clone(), top })
-        .Run { run, arg } => .Act { run, arg, confirm: "", owner }
-    }
-}
-
-/// A page in a panel.
-fn draw_page_panel(a: App, panel: Panel, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
-    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
-    let l = pageview.lay_page(panel.page, panel.top, p, width, height, mut v)
-    let bar = look.Bar.of(width, height, l.end)
-    v.stack(panel.id, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
-        pageview.paint_page(panel.page, l, p, mut v)
-        bar.paint(l.top, a.scroller.holds(panel.id), p, mut v)
-        a.scroller.paint(panel.id, p, mut v)
-    }
-    let id = panel.id.clone()
-    let owner = panel.owner
-    v.on_input({ move e =>
-        if a.scroller.hear(e, look.Scroll { what: id.clone(), bar, top: l.top, unit: 1.0 }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
-            match e.kind {
-                .Down { button, clicks: _ } => if button is .Left && pageview.hit_at(l.hits, e.x, e.y) is .Some(m) { .Send(press_on(move m, id, owner)) } else { .Pass }
-                .Wheel { dx: _, dy, precise: _ } => .Send(Msg.Scroll(.To { what: id.clone(), top: look.clamp_f(l.top + dy, 0.0, l.end) }))
-                _ => .Pass
-            }
-        }
-    })
-}
 
 // ---- status bar ----
 

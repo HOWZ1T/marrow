@@ -117,10 +117,10 @@ fn switch_to(mut a: App, mut c: Crew, path: str, file: str) needs { std.sys.Fs, 
     let next = App.with(path, words.leaf(path), a.config)
     // What belongs to the window stays: its colors, its sizes and the clipboard.
     next.light = a.light
-    next.side_w = a.side_w
-    next.right_w = a.right_w
-    next.low_h = a.low_h
-    next.panel_h = a.panel_h
+    next.panels.side_w = a.panels.side_w
+    next.panels.right_w = a.panels.right_w
+    next.panels.low_h = a.panels.low_h
+    next.panels.panel_h = a.panels.panel_h
     next.clip = a.clip.clone()
     next.user = a.user.clone()
     next.now = seconds()

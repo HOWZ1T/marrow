@@ -35,7 +35,7 @@ pub fn App.menus(a: App) -> Vec<commands.Menu> {
                 continue
             }
             if i.0 == "panels" {
-                for p in a.panels {
+                for p in a.panels.list {
                     items.push(commands.MenuItem { run: "show.${p.id}", label: p.title.clone(), keys: a.keys_of("show.${p.id}"), off: !a.can("show"), gap })
                     gap = false
                 }
