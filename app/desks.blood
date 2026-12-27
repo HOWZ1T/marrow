@@ -1,0 +1,273 @@
+/// Several projects at work in one window.
+///
+/// Everything that belongs to one project is in its `Desk`: its files, panels, checks, terminals and plugins. `App.desk` is
+/// the one at hand, and `App.others` holds the rest, whose programs go on. What belongs to the window or the person, such as
+/// settings, menus and the clipboard, is in `App`.
+///
+/// To do something for another project, `enter` it, call what you'd call for any project, and `enter` the old one again.
+/// `App.front` stays on the one the user is looking at.
+namespace marrow
+
+pub struct Desk {
+    id: u64 = 0
+    project: project.Project = project.Project {}
+    editor: editor.Editor = editor.Editor {}
+    terms: terminal.Terms = terminal.Terms {}
+    panels: panels.Panels = panels.Panels {}
+    /// The file plugins last heard was in front.
+    front_path: str = ""
+
+    /// These name the plugins that run for this project, by their place in `plugins`.
+    commands: Vec<commands.Command> = []
+    binds: Vec<commands.Binding> = []
+    plugins: Vec<Plugin> = []
+    plugin_commands: Vec<commands.Command> = []
+    status: Vec<StatusItem> = []
+    work: Vec<Work> = []
+    /// Lines waiting to go to plugins, with who gets them.
+    outbox: Vec<(u64, str)> = []
+
+    /// The first check has been asked for.
+    started: bool = false
+    /// The check at work was asked for by the user, not by saving.
+    asked: bool = false
+    /// One line for the status bar, such as why a save failed.
+    note: str = ""
+    /// What a second press would go ahead with: discarding a tab, overwriting a file, and so on.
+    armed: str = ""
+}
+
+/// What a plugin says is going on, such as an agent's proposal, and how much of it waits for the user.
+pub struct Work { owner: u64, id: str, rows: Vec<marrow_plugin.Row>, waiting: u64 }
+
+pub fn Desk.open(id: u64, root: str, name: str) -> Desk needs { std.sys.Fs } {
+    Desk { id, project: project.Project { root: root.clone(), name: name.clone(), tree: if root.is_empty() { [] } else { open_tree(root) } }, panels: panels.Panels { list: own_panels() } }
+}
+
+/// What to call a project. An agent's copy has the project's own name, so it says which it is.
+fn App.name_of(a: App, root: str) -> str { if a.holds_copy(root) { "${words.leaf(root)} copy" } else { words.leaf(root) } }
+
+/// Take up the project with this id, and return the id of the one that was at hand.
+pub fn App.enter(mut a: App, id: u64) -> u64 {
+    let was = a.desk.id
+    for i in 0..a.others.len() {
+        if a.others[i].id != id { continue }
+        std.mem.swap(mut a.desk, mut a.others[i])
+        break
+    }
+    was
+}
+
+/// Whether the project at hand is the one the user is looking at.
+pub fn App.in_front(a: App) -> bool { a.desk.id == a.front }
+
+/// The project open at a folder, if one is.
+pub fn App.desk_at(a: App, root: str) -> Option<u64> {
+    if a.desk.project.root == root { return .Some(a.desk.id) }
+    for d in a.others { if d.project.root == root { return .Some(d.id) } }
+    .None
+}
+
+/// Show a project, and put away what was open over the last one.
+pub fn App.bring(mut a: App, id: u64) needs { std.sys.Fs } {
+    a.home = .None
+    a.menu = .None
+    a.finder = .None
+    if id == a.front { return }
+    a.desk.panels.typing = ""
+    a.desk.armed = ""
+    // The sizes are the window's, whichever project shows.
+    let (side, right, low, panel) = (a.desk.panels.side_w, a.desk.panels.right_w, a.desk.panels.low_h, a.desk.panels.panel_h)
+    let _ = a.enter(id)
+    a.front = a.desk.id
+    a.desk.panels.side_w = side
+    a.desk.panels.right_w = right
+    a.desk.panels.low_h = low
+    a.desk.panels.panel_h = panel
+    a.scroller = look.Scroller {}
+    a.lost = true
+    // Settings may have changed, and so may the files.
+    a.wire()
+    a.reload_files()
+    a.tell_all("focus", "")
+    a.rebuild()
+}
+
+/// Add a project and show it. An empty desk, which only the start screen uses, gives up its place. Returns its id.
+pub fn App.add_desk(mut a: App, root: str) -> u64 needs { std.sys.Fs } {
+    let empty = a.desk.project.root.is_empty()
+    let id = if empty { a.desk.id } else { a.next }
+    let d = Desk.open(id, root, a.name_of(root))
+    if empty { a.desk = move d } else {
+        a.next += 1
+        a.others.push(move d)
+        a.order.push(id)
+    }
+    a.bring(id)
+    a.home = .None
+    a.wire()
+    a.rebuild()
+    id
+}
+
+/// Take a project out, once its programs have ended. The one beside it comes to the front. After the last there's the
+/// start screen.
+pub fn App.drop_desk(mut a: App, id: u64) needs { std.sys.Fs } {
+    if a.others.is_empty() {
+        a.desk = Desk.open(a.desk.id, "", "")
+        a.wire()
+        a.go_home(.Projects)
+        return
+    }
+    let at: u64 = 0
+    for i in 0..a.order.len() { if a.order[i] == id { at = i } }
+    a.order.retain { k => k != id }
+    if a.front == id { a.bring(a.order[if at < a.order.len() { at } else { a.order.len() - 1 }]) }
+    a.others.retain { d => d.id != id }
+}
+
+/// Ask to close the project in front. Unsaved work and running terminals need a second press.
+fn App.ask_close(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    if a.desk.project.root.is_empty() { return }
+    let _ = a.save_all()
+    let why: str = ""
+    let running: u64 = 0
+    for t in a.desk.terms.list { if !t.ended { running += 1 } }
+    if running > 0 { why = if running == 1 { "A terminal is still running here. Close the project again to end it." } else { "$running terminals are still running here. Close the project again to end them." } }
+    for d in a.desk.editor.docs { if d.buf.is_dirty() { why = "${d.name} has unsaved changes. Close the project again to discard them." } }
+    if !why.is_empty() && a.desk.armed != "shut" {
+        a.desk.armed = "shut"
+        a.desk.note = move why
+        return
+    }
+    asks.push(.Shut(a.desk.id))
+}
+
+/// The first file with unsaved work, in any project.
+fn App.unsaved(mut a: App) -> str needs { std.sys.Fs } {
+    let front = a.desk.id
+    let out: str = ""
+    for id in a.order.clone() {
+        let _ = a.enter(id)
+        let _ = a.save_all()
+        for d in a.desk.editor.docs { if d.buf.is_dirty() && out.is_empty() { out = if id == front { d.name.clone() } else { "${d.name} in ${a.desk.project.name}" } } }
+    }
+    let _ = a.enter(front)
+    out
+}
+
+/// Commands about which project shows. Returns false for one that isn't.
+fn App.desk_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool needs { std.sys.Fs } {
+    if run == "project.close" {
+        a.ask_close(mut asks)
+        return true
+    }
+    if run == "work.open" {
+        a.open_work(arg, mut asks)
+        return true
+    }
+    let at: u64 = 0
+    for i in 0..a.order.len() { if a.order[i] == a.desk.id { at = i } }
+    let to: Option<u64> = match run {
+        "project.go" => words.number(arg)
+        "project.next" => .Some(a.order[(at + 1) % a.order.len()])
+        "project.previous" => .Some(a.order[(at + a.order.len() - 1) % a.order.len()])
+        _ => {
+            if run.len() != 9 || !run.starts_with("project.") { return false }
+            let k = words.number(run[8..9]) ?? return false
+            if k == 0 || k > a.order.len() { return true }
+            .Some(a.order[k - 1])
+        }
+    }
+    if to is .Some(id) { asks.push(.Go(id)) }
+    true
+}
+
+// ---- the strip and the list of work ----
+
+/// A project in the strip.
+@derive(Eq)
+pub struct Tile {
+    id: u64
+    name: str
+    front: bool
+    /// How its checks stand, as a tone.
+    tone: str
+    /// How much waits for the user there.
+    waiting: u64
+}
+
+fn tile_of(d: Desk, front: u64, copy: bool) -> Tile {
+    let (_, tone) = d.project.health(copy)
+    let n: u64 = 0
+    for w in d.work { n += w.waiting }
+    Tile { id: d.id, name: d.project.name.clone(), front: d.id == front, tone: tone.clone(), waiting: n }
+}
+
+/// Every open project, in the order they were opened.
+pub fn App.tiles(a: App) -> Vec<Tile> {
+    let out: Vec<Tile> = []
+    for id in a.order {
+        if a.desk.id == id { out.push(tile_of(a.desk, a.front, a.holds_copy(a.desk.project.root))) }
+        for d in a.others { if d.id == id { out.push(tile_of(d, a.front, a.holds_copy(d.project.root))) } }
+    }
+    out
+}
+
+/// Two letters that stand for a project: of its first two words, or of the only one.
+pub fn letters(name: str) -> str {
+    let out: str = ""
+    let first = true
+    let short: str = ""
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_alnum(c) {
+            first = true
+            continue
+        }
+        if first && out.len() < 2 { out.push(name[i..(i + 1)]) }
+        if short.len() < 2 { short.push(name[i..(i + 1)]) }
+        first = false
+    }
+    std.text.upper(if out.len() == 2 { out } else if short.is_empty() { "?" } else { short })
+}
+
+fn work_rows(d: Desk, front: u64, mut out: Vec<marrow_plugin.Row>) {
+    let any = false
+    for w in d.work { if !w.rows.is_empty() { any = true } }
+    if !any { return }
+    out.push(marrow_plugin.Row { id: "p${d.id}", text: d.project.name.clone(), detail: if d.id == front { "" } else { "in another project" }, heading: true })
+    for k in 0..d.work.len() {
+        for i in 0..d.work[k].rows.len() {
+            let r = d.work[k].rows[i].clone()
+            r.run = "work.open"
+            r.arg = "${d.id}:$k:$i"
+            r.buttons = []
+            out.push(move r)
+        }
+    }
+}
+
+/// The work going on in every project, and how much of it waits.
+fn App.all_work(a: App) -> (Vec<marrow_plugin.Row>, u64) {
+    let out: Vec<marrow_plugin.Row> = []
+    let n: u64 = 0
+    for id in a.order {
+        if a.desk.id == id { work_rows(a.desk, a.front, mut out) }
+        for d in a.others { if d.id == id { work_rows(d, a.front, mut out) } }
+    }
+    for t in a.tiles() { n += t.waiting }
+    (move out, n)
+}
+
+/// Go to a piece of work, in the project it's in.
+fn App.open_work(mut a: App, arg: str, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    let parts = arg.split(":")
+    if parts.len() != 3 { return }
+    a.bring(words.number(parts[0]) ?? return)
+    let k = words.number(parts[1]) ?? return
+    let i = words.number(parts[2]) ?? return
+    if k >= a.desk.work.len() || i >= a.desk.work[k].rows.len() { return }
+    let (run, what, owner) = (a.desk.work[k].rows[i].run.clone(), a.desk.work[k].rows[i].arg.clone(), a.desk.work[k].owner)
+    if !run.is_empty() { a.act(run, what, .Some(owner), mut asks, Extent {}) }
+}

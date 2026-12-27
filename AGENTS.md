@@ -17,6 +17,9 @@ Then:
 
 - Everything a user can press runs a command by name through `App.act` (`app/run.blood`). Add features there, not in a view.
 - Menus and the palette (`app/offers.blood`) only list commands by name. Everything that scrolls uses `look.Scroller`.
+- Several projects can be open (`app/desks.blood`). What belongs to one is in its `Desk`, and `App.desk` is the one at hand.
+  Code for one project uses `a.desk` and never asks which one it is. To act on another, `enter` it and `enter` back. Opening,
+  showing and closing projects waits in `App.later` until no project is in the middle of something.
 - Panels are rows of data (`parts/panels`). There's one renderer for all of them.
 - A new message or field for plugins goes in `libs/marrow_plugin/wire.blood` and `PLUGINS.md` together.
 - `plugins/review` never runs or trusts anything in a proposal's copy: not its Git repository, hooks or settings. It reads

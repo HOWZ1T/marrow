@@ -49,3 +49,6 @@ pub fn short_path(user: str, path: str) -> str {
     if !user.is_empty() && path == user { return "~" }
     if !user.is_empty() && path.starts_with("${user}/") { "~${path[user.len()..path.len()]}" } else { path.clone() }
 }
+
+/// Text that takes up at most so many letters.
+pub fn shorten(s: str, most: u64) -> str { if s.len() <= most { s.clone() } else { "${s[0..s.floor_char_boundary(most - 1)]}\u{2026}" } }

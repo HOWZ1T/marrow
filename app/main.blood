@@ -1,11 +1,13 @@
 /// The program: reads the command line, opens the window and keeps `blood` and the plugins going.
 namespace marrow
 
-const USAGE: str = "marrow [FOLDER] [--open FILE]... [--light | --dark] [--shot FILE.png]\n\nOpens FOLDER, or the start screen without one. --shot draws one frame to a PNG instead of opening a window.\nSettings and plugins live in the folder that --config prints.\n"
+const USAGE: str = "marrow [FOLDER]... [--open FILE]... [--light | --dark] [--shot FILE.png]\n\nOpens each FOLDER as a project in one window, or the start screen without any. --shot draws one frame to a PNG instead of opening a window.\nSettings and plugins live in the folder that --config prints.\n"
 
 pub struct Options {
     /// Empty for the start screen.
     folder: str = ""
+    /// The other folders to open.
+    more: Vec<str> = []
     theme: Option<bool> = .None
     /// Render one frame to this file and stop, without opening a window.
     shot: str = ""
@@ -32,7 +34,7 @@ pub fn Options.read(args: [str]) -> Options {
                 i += 1
                 if i < args.len() { o.files.push(args[i].clone()) }
             }
-            _ => if args[i].starts_with("--") { o.help = true } else { o.folder = words.slashes(args[i]) }
+            _ => if args[i].starts_with("--") { o.help = true } else if o.folder.is_empty() { o.folder = words.slashes(args[i]) } else { o.more.push(words.slashes(args[i])) }
         }
         i += 1
     }
@@ -68,55 +70,90 @@ fn plan_plugins(mut a: App) needs { std.sys.Fs, std.sys.Process } {
     let (found, themes) = find_plugins(a.config)
     list.append_move(move found)
     for i in 0..list.len() { if a.settings.off.contains(list[i].name) { list[i].on = false } }
-    a.plugins = move list
+    a.desk.plugins = move list
     a.themes = move themes
     a.apply_theme()
 }
 
 fn begin(mut a: App, mut c: Crew, stage: project.Stage) needs { std.sys.Process } {
-    if c.start_job(a.project.root, if stage is .Testing { "test" } else { "check" }) {
-        a.project.stage = stage
+    if c.start_job(a.desk.project.root, if stage is .Testing { "test" } else { "check" }) {
+        a.desk.project.stage = stage
     } else {
-        a.project.conclude([project.Problem { message: "Can't run blood. Install it, or add it to your PATH, then press F5." }])
+        a.desk.project.conclude([project.Problem { message: "Can't run blood. Install it, or add it to your PATH, then press F5." }])
     }
 }
 
 /// Take in a finished report and start what comes next.
 fn advance(mut a: App, mut c: Crew, report: str) needs { std.sys.Process, std.sys.Fs } {
-    let next = a.project.take_report(report, !a.is_copy())
+    let next = a.desk.project.take_report(report, !a.is_copy())
     a.find_problems()
     match next {
         .Check => begin(mut a, mut c, .Checking)
         .Test => begin(mut a, mut c, .Testing)
         .Nothing => {
-            refresh_tree(mut a.project.tree, a.project.root)
-            if !a.project.tests.is_empty() { a.tell_tested() }
+            refresh_tree(mut a.desk.project.tree, a.desk.project.root)
+            if !a.desk.project.tests.is_empty() { a.tell_tested() }
         }
     }
 }
 
-/// Close this project and open another in the same window.
-fn switch_to(mut a: App, mut c: Crew, path: str, file: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    c.stop_all(a)
-    let next = App.with(path, words.leaf(path), a.config)
-    // What belongs to the window stays: its colors, its sizes and the clipboard.
-    next.light = a.light
-    next.panels.side_w = a.panels.side_w
-    next.panels.right_w = a.panels.right_w
-    next.panels.low_h = a.panels.low_h
-    next.panels.panel_h = a.panels.panel_h
-    next.clip = a.clip.clone()
-    next.user = a.user.clone()
-    // Terminals go on, in the folders they started in.
-    next.shell = a.shell.clone()
-    next.terms = std.mem.replace(mut a.terms, terminal.Terms {})
-    next.now = seconds()
-    a = move next
-    plan_plugins(mut a)
-    if a.theme == "system" { a.light = system_is_light() }
-    if path != a.config { remember(a.config, path, a.now) }
+/// Open a project beside the others, or show it when it's open already.
+fn open_project(mut a: App, mut cs: Crews, path: str, file: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    if a.desk_at(path) is .Some(id) { a.bring(id) } else {
+        let id = a.add_desk(path)
+        // The start screen's desk had nothing running that belongs here.
+        cs.drop(id)
+        cs.list.push_linear(Crew.new(id))
+        a.now = seconds()
+        plan_plugins(mut a)
+        if a.theme == "system" { a.light = system_is_light() }
+        if path != a.config && !a.is_copy() { remember(a.config, path, a.now) }
+        if cs.find(id) is .Some(k) { cs.list[k].sync(mut a) }
+    }
     if !file.is_empty() { let _ = a.open_file(std.path.join(path, file)) }
+}
+
+/// Match the running plugins of the project at hand to the list.
+fn match_plugins(mut a: App, mut c: Crew, fresh: bool) needs { std.sys.Fs, std.sys.Process } {
+    if fresh {
+        for i in 0..a.desk.plugins.len() {
+            c.dismiss(i)
+            a.drop_plugin(i, "")
+        }
+        plan_plugins(mut a)
+    } else { for i in 0..a.desk.plugins.len() { if a.settings.off.contains(a.desk.plugins[i].name) { a.desk.plugins[i].on = false } } }
     c.sync(mut a)
+}
+
+/// Do what had to wait: opening, showing and closing projects, and what concerns all of them.
+fn settle_later(mut a: App, mut cs: Crews) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let list = std.mem.take(mut a.later)
+    if list.is_empty() { return false }
+    for ask in list {
+        match ask {
+            .Project { path, file } => open_project(mut a, mut cs, path, file)
+            .Create { place, name, kind, git } => {
+                let why = create(place, name, kind, git)
+                if why.is_empty() { open_project(mut a, mut cs, std.path.join(place, name), if kind is .Library { "lib.blood" } else if kind is .Workspace { "workspace.blood" } else { "main.blood" }) }
+                else { a.complain(why) }
+            }
+            .Go(id) => a.bring(id)
+            .Shut(id) => {
+                cs.drop(id)
+                a.drop_desk(id)
+                if cs.list.len() == 0 { cs.list.push_linear(Crew.new(a.desk.id)) }
+            }
+            .OtherPlugins { fresh, but } => for id in a.order.clone() {
+                if id == but { continue }
+                let back = a.enter(id)
+                if cs.find(id) is .Some(k) { match_plugins(mut a, mut cs.list[k], fresh) }
+                let _ = a.enter(back)
+            }
+            _ => {}
+        }
+    }
+    a.rebuild()
+    true
 }
 
 /// Make a project with `blood new`. Returns what went wrong, or nothing.
@@ -160,23 +197,17 @@ fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { st
                 a.paste(text)
             }
             .Check => {
-                a.started = true
-                a.project.plain = !has_package(a.project.root)
-                if a.project.plain {
-                    a.project.conclude([])
-                    a.project.tests = []
-                } else if a.project.stage is .Idle { begin(mut a, mut c, .Checking) } else { a.project.again = true }
+                a.desk.started = true
+                a.desk.project.plain = !has_package(a.desk.project.root)
+                if a.desk.project.plain {
+                    a.desk.project.conclude([])
+                    a.desk.project.tests = []
+                } else if a.desk.project.stage is .Idle { begin(mut a, mut c, .Checking) } else { a.desk.project.again = true }
             }
             .Theme => if a.theme == "system" { a.light = system_is_light() }
             .Plugins { fresh } => {
-                if fresh {
-                    for i in 0..a.plugins.len() {
-                        c.dismiss(i)
-                        a.drop_plugin(i, "")
-                    }
-                    plan_plugins(mut a)
-                }
-                c.sync(mut a)
+                match_plugins(mut a, mut c, fresh)
+                a.later.push(.OtherPlugins { fresh, but: a.desk.id })
             }
             .Browse { place } => {
                 let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions {
@@ -199,17 +230,12 @@ fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { st
                     if settle(mut a, mut c, more, host) { quit = true }
                 }
             }
-            .Project { path, file } => switch_to(mut a, mut c, path, file)
-            .Create { place, name, kind, git } => {
-                let why = create(place, name, kind, git)
-                if why.is_empty() { switch_to(mut a, mut c, std.path.join(place, name), if kind is .Library { "lib.blood" } else if kind is .Workspace { "workspace.blood" } else { "main.blood" }) }
-                else { a.complain(why) }
-            }
-            .Url(url) => ui.desktop.open_url(url) catch { _ => a.note = "Can't open $url" }
-            .Window(path) => if !open_window(path) { a.note = "Can't open another window" }
+            .Project { .. } | .Create { .. } | .Go(_) | .Shut(_) | .OtherPlugins { .. } => a.later.push(ask.clone())
+            .Url(url) => ui.desktop.open_url(url) catch { _ => a.desk.note = "Can't open $url" }
+            .Window(path) => if !open_window(path) { a.desk.note = "Can't open another window" }
             .Shell(id) => {
                 let why = c.open_shell(mut a, id)
-                if !why.is_empty() { a.note = why }
+                if !why.is_empty() { a.desk.note = why }
             }
             .Quit => quit = true
         }
@@ -238,25 +264,47 @@ fn open_window(path: str) -> bool needs { std.sys.Process } {
 
 const TICK: i64 = 2_000_000_000
 
-/// Between frames: finished reports, plugin messages, and edits to tell plugins about.
-/// Returns whether the window needs drawing again.
-fn turn(mut a: App, mut c: Crew, host: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
+/// One round for every open project. Returns whether the window needs drawing again. Another project only shows in the
+/// strip and the list of work, so its own comings and goings don't count.
+fn round(mut a: App, mut cs: Crews, host: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let now = std.time.wall_ns()
+    let tick = now - a.ticked >= TICK
+    if tick { a.ticked = now }
+    let front = a.desk.id
     let changed = false
-    if !(a.project.stage is .Idle) && c.poll_job() is .Some(report) {
+    let before = a.tiles()
+    let news = false
+    for i in 0..cs.list.len() {
+        let _ = a.enter(cs.list[i].desk)
+        let moved = turn(mut a, mut cs.list[i], now, tick, host)
+        if moved { if a.desk.id == front { changed = true } else { news = true } }
+        let _ = a.enter(front)
+    }
+    if news && (a.tiles() != before || a.desk.panels.sees(a.settings.layout, "agents")) {
+        a.rebuild()
+        changed = true
+    }
+    if settle_later(mut a, mut cs) { changed = true }
+    changed
+}
+
+/// Between frames: finished reports, plugin messages, and edits to tell plugins about.
+/// Returns whether anything changed.
+fn turn(mut a: App, mut c: Crew, now: i64, tick: bool, host: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let changed = false
+    if !(a.desk.project.stage is .Idle) && c.poll_job() is .Some(report) {
         advance(mut a, mut c, report)
         changed = true
     }
     let _ = a.tell_front()
     let _ = a.tell_edits()
-    let now = std.time.wall_ns()
     if a.autosave(now) { let _ = settle(mut a, mut c, [.Check], host) }
-    if now - a.ticked >= TICK {
-        a.ticked = now
-        a.tell_time()
-    }
+    if tick { a.tell_time() }
+    // The first check of a project that isn't in front.
+    if !a.desk.started && !a.in_front() { let _ = settle(mut a, mut c, [.Check], host) }
     let asks: Vec<Ask> = []
     if c.pump(mut a, mut asks) { changed = true }
-    a.terms.paint(a.light)
+    a.desk.terms.paint(a.light)
     if c.serve(mut a) { changed = true }
     if asks.len() > 0 { let _ = settle(mut a, mut c, asks, host) }
     if changed { a.rebuild() }
@@ -265,7 +313,7 @@ fn turn(mut a: App, mut c: Crew, host: u64) -> bool needs { std.sys.Fs, std.sys.
 
 const THEME_POLL: i64 = 5000
 
-fn title_of(a: App) -> str { if a.project.root.is_empty() { "Marrow" } else { "${a.project.name} - Marrow" } }
+fn title_of(a: App) -> str { if a.desk.project.root.is_empty() { "Marrow" } else { "${a.desk.project.name} - Marrow" } }
 
 /// What the window needs besides its drawing: a title, a theme and a few timers.
 fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
@@ -273,17 +321,24 @@ fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window_with(ui.app.MAIN, title_of(a), ui.app.WindowSpec { kind, theme: if a.light { .Light } else { .Dark }, capacity: 512 })
     sh.on_close(.Run(.Quit))
     // The first message also puts the keyboard where it belongs, so typing works before any click.
-    if !a.started { sh.every("start", std.time.millis(20), if a.project.root.is_empty() { .Focus } else { .Run(.RunChecks) }) }
+    if !a.desk.started { sh.every("start", std.time.millis(20), if a.desk.project.root.is_empty() { .Focus } else { .Run(.RunChecks) }) }
     if a.lost { sh.every("refocus", std.time.millis(10), .Refocus) }
     if a.scroller.pan is .Some(_) { sh.every("pan", std.time.millis(16), .Scroll(.PanTick)) }
     if a.theme == "system" { sh.every("theme", std.time.millis(THEME_POLL), .Run(.FollowTheme)) }
 }
 
-fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>, crew: Mutex<Crew>, host: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
+fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>, crew: Mutex<Crews>, host: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
     let quiet = msg is .Run(.FollowTheme) | .Scroll(.PanTick)
     let asks: Vec<Ask> = []
     update(mut a, move msg, mut asks)
-    if asks.len() > 0 && crew.with({ mut c => settle(mut a, mut c, asks, host) }) { cmds.quit() }
+    if asks.len() > 0 {
+        let quit = crew.with { mut cs =>
+            let over = if cs.find(a.desk.id) is .Some(k) { settle(mut a, mut cs.list[k], asks, host) } else { false }
+            let _ = settle_later(mut a, mut cs)
+            over
+        }
+        if quit { cmds.quit() }
+    }
     if !quiet { cmds.focus(focus_id(a)) }
 }
 
@@ -318,22 +373,27 @@ fn open_app(o: Options, config: str) -> App needs { std.sys.Fs, std.sys.FsSys, s
         remember(config, full, a.now)
         for f in first { let _ = a.open_file(f) }
         for f in o.files { let _ = a.open_file(std.path.join(full, f)) }
-        a.editor.active = 0
+        a.desk.editor.active = 0
+        for f in o.more {
+            let path = full_path(f)
+            if (try std.sys.Fs.list(path)).is_ok() { a.later.push(.Project { path: move path, file: "" }) } else { a.desk.note = "There's no folder at ${words.short_path(a.user, path)}" }
+        }
+        if !o.more.is_empty() { a.later.push(.Go(0)) }
     }
     a.rebuild()
     a
 }
 
 /// Run the window until it closes.
-fn live(mut a: App, crew: Mutex<Crew>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
+fn live(mut a: App, crew: Mutex<Crews>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     let opened = true
     let focused = true
-    crew.with { mut c => c.sync(mut a) }
-    let room = Mutex.new(a.terms.room)
+    crew.with { mut cs => cs.list[0].sync(mut a) }
+    let room = Mutex.new(a.desk.terms.room)
     loop {
         let host = r.window_handle(ui.app.MAIN)
-        r.set_idle_wait_ms(crew.with({ mut c => if c.shells.len() > 0 { 12 } else if c.busy() { 40 } else { 500 } }))
+        r.set_idle_wait_ms(crew.with({ mut c => if c.has_shells() { 12 } else if c.busy() { 40 } else { 500 } }))
         let more = r.next(mut a, shell, { _, s, mut v =>
             if terminal_room(s, mut v) is .Some(now) { room.with { mut g => g = now } }
             draw(s, mut v)
@@ -350,8 +410,8 @@ fn live(mut a: App, crew: Mutex<Crew>) -> bool needs { std.sys.Fs, std.sys.Proce
             focused = info.focused
             a.focused = focused
         }
-        if a.terms.fit(room.with({ mut g => g })) { r.invalidate(ui.app.MAIN) }
-        if crew.with({ mut c => turn(mut a, mut c, host) }) { r.invalidate(ui.app.MAIN) }
+        if a.desk.terms.fit(room.with({ mut g => g })) { r.invalidate(ui.app.MAIN) }
+        if crew.with({ mut cs => round(mut a, mut cs, host) }) { r.invalidate(ui.app.MAIN) }
     }
     let _ = Mutex.into_inner(move room)
     r.close()
@@ -360,14 +420,14 @@ fn live(mut a: App, crew: Mutex<Crew>) -> bool needs { std.sys.Fs, std.sys.Proce
 
 /// Draw one frame to a PNG, after a whole check and test run and once plugins have settled, so
 /// that it shows real results.
-fn capture(mut a: App, crew: Mutex<Crew>, path: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
-    crew.with { mut c =>
-        c.sync(mut a)
-        if !a.project.root.is_empty() { let _ = settle(mut a, mut c, [.Check], 0) }
+fn capture(mut a: App, crew: Mutex<Crews>, path: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
+    crew.with { mut cs =>
+        cs.list[0].sync(mut a)
+        if !a.desk.project.root.is_empty() { let _ = settle(mut a, mut cs.list[0], [.Check], 0) }
     }
     let calm: u64 = 0
     while calm < 60 {
-        let busy = crew.with({ mut c => turn(mut a, mut c, 0) }) || !(a.project.stage is .Idle)
+        let busy = crew.with({ mut cs => round(mut a, mut cs, 0) }) || !(a.desk.project.stage is .Idle)
         calm = if busy { 0 } else { calm + 1 }
         std.sys.Clock.sleep(std.time.millis(10))
     }
@@ -386,9 +446,9 @@ fn start(o: Options, config: str) -> bool needs { std.sys.Fs, std.sys.FsSys, std
     let a = open_app(o, config)
     // The runner lends its callbacks nothing of ours to change, so the processes sit behind a
     // lock. Only this thread ever takes it.
-    let crew = Mutex.new(Crew.new())
+    let crew = Mutex.new(Crews.new(a.desk.id))
     let ok = if o.shot.is_empty() { live(mut a, crew) } else { capture(mut a, crew, o.shot) }
-    Crew.close(Mutex.into_inner(move crew))
+    Crews.close(Mutex.into_inner(move crew))
     ok
 }
 

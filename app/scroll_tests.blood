@@ -14,34 +14,34 @@ test "dragging the bar scrolls and selects nothing" {
         let at = r.scene.rect_of(code_id()) ?? ui.Rect.zero()
         r.send(.Down { x: at.x + at.w - 5.0, y: at.y + 6.0 })
         r.send(.Move { x: at.x + at.w - 5.0, y: at.y + 6.0 + (at.h - 28.0) / 2.0 })
-        let top = r.held.app.editor.docs[0].top
+        let top = r.held.app.desk.editor.docs[0].top
         assert top > 100.0 && top < 200.0
         // The pointer may leave the bar while it's held.
         r.send(.Move { x: at.x + 50.0, y: at.y + at.h + 500.0 })
-        assert r.held.app.editor.docs[0].top == 300.0
+        assert r.held.app.desk.editor.docs[0].top == 300.0
         r.send(.Up { x: at.x + 50.0, y: at.y + 100.0 })
         assert r.held.app.scroller.grab is .None
-        assert r.held.app.editor.docs[0].buf.main().is_empty()
-        assert r.held.app.editor.docs[0].buf.main().head == textbuf.Pos { line: 0, col: 0 }
+        assert r.held.app.desk.editor.docs[0].buf.main().is_empty()
+        assert r.held.app.desk.editor.docs[0].buf.main().head == textbuf.Pos { line: 0, col: 0 }
     }
 }
 
 test "sideways goes as far as the longest line, and a file that fits doesn't move" {
     provide { std.sys.MemFs } {
         let a = App.open("/p", "p")
-        a.editor.docs.push(editor.Doc.open("/p/a.blood", long_file()))
+        a.desk.editor.docs.push(editor.Doc.open("/p/a.blood", long_file()))
         let asks: Vec<Ask> = []
-        update(mut a, .Edit(.Wheel { dx: 999.0, dy: 0.0, end: 299.0, wide: editor.longest(a.editor.docs[0].buf.lines) }), mut asks)
-        assert a.editor.docs[0].left == 215.0
+        update(mut a, .Edit(.Wheel { dx: 999.0, dy: 0.0, end: 299.0, wide: editor.longest(a.desk.editor.docs[0].buf.lines) }), mut asks)
+        assert a.desk.editor.docs[0].left == 215.0
         update(mut a, .Edit(.Wheel { dx: 0.0, dy: 5.0, end: 0.0, wide: 0.0 }), mut asks)
-        assert a.editor.docs[0].top == 0.0 && a.editor.docs[0].left == 0.0
+        assert a.desk.editor.docs[0].top == 0.0 && a.desk.editor.docs[0].left == 0.0
     }
 }
 
 test "the middle button scrolls while it's held and moved, or until the next press after a click" {
     provide { std.sys.MemFs } {
         let a = App.open("/p", "p")
-        a.editor.docs.push(editor.Doc.open("/p/a.blood", long_file()))
+        a.desk.editor.docs.push(editor.Doc.open("/p/a.blood", long_file()))
         let asks: Vec<Ask> = []
         let start = look.Pan { what: "", x0: 300.0, y0: 100.0, x: 300.0, y: 100.0, unit: 20.0, end: 5980.0, wide: 0.0 }
         // A click, then moving away.
@@ -50,11 +50,11 @@ test "the middle button scrolls while it's held and moved, or until the next pre
         assert a.scroller.pan is .Some(_)
         update(mut a, .Scroll(.PanMove { x: 300.0, y: 250.0 }), mut asks)
         for _ in 0..10u64 { update(mut a, .Scroll(.PanTick), mut asks) }
-        let far = a.editor.docs[0].top
+        let far = a.desk.editor.docs[0].top
         assert far > 3.0
         update(mut a, .Scroll(.PanMove { x: 300.0, y: 20.0 }), mut asks)
         for _ in 0..500u64 { update(mut a, .Scroll(.PanTick), mut asks) }
-        assert a.editor.docs[0].top == 0.0
+        assert a.desk.editor.docs[0].top == 0.0
         update(mut a, .Scroll(.PanStop), mut asks)
         assert a.scroller.pan is .None
         // Held and moved, it ends with the button.

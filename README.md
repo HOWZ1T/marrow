@@ -35,9 +35,14 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Review an agent's changes.** Say what should change in the **Review** panel, and Marrow makes a copy of the project
   for an agent to work in. Your files don't change. Start any agent in the copy: **Terminal there** opens one in the right folder.
   **Review** shows what the agent did, by definition, side by side or inline, and who uses what it changed. Mark what
-  you've seen, and next time look at only what's new. **Open the copy** shows it in another window, without running its
+  you've seen, and next time look at only what's new. **Open the copy** opens it as a project of its own, without running its
   tests or Git, since the agent may have changed those. Accepting changes comes next: see
   [docs/agent-review.md](docs/agent-review.md).
+- **Several projects at once.** Opening a project adds it to the ones that are open. With two or more, a strip on the left
+  shows them all: a dot for how each one's checks stand, and a number for how much waits for you there. Press one, or
+  `Alt+1` to `Alt+9`, to go to it. The others keep their files, terminals, checks and plugins going. The **Agents** panel
+  lists the work of agents in every open project, and a press takes you to it. `Ctrl+Shift+W` closes a project.
+  `marrow A B` opens several folders together.
 - **Test coverage.** `Shift+F5` runs the tests and shows how much of each file and folder they run, in the **Coverage**
   panel. `F5` measures too, after its own test run. Open a file there to see the code no test runs, or press `Shift+F8` to go from one piece to the
   next. In the code, a green line runs down every block that ran, an amber one down what didn't, and the exact part that
@@ -65,6 +70,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 | Shift and the wheel | Scroll sideways |
 | Middle button | Scroll the way the pointer moves: hold and move, or click, move and click again |
 | Ctrl+Shift+V | Show or hide the Markdown preview |
+| Alt+1 to Alt+9 | Go to an open project |
+| Ctrl+Shift+W | Close this project |
 | Shift+F5 | Run the tests and measure coverage |
 | Shift+F8 | Go to the next code no test runs |
 | Ctrl+Shift+K, Ctrl+Shift+D | Commit, show changes to this file |

@@ -110,6 +110,7 @@ pub struct Mark {
 /// | `panel` | adds or replaces a panel | `id`, `title`, `slot`, `rows`, `buttons`, `field`, `badge`, `tone`, `text` when it's empty |
 /// | `remove` | takes one of this plugin's panels away | `id` |
 /// | `command` | adds a command to the palette | `id`, `title`, `keys`, `menu` |
+/// | `work` | lists what's going on, such as agents at work, for every project's **Agents** panel | `id`, `rows`, and in `badge` how many wait for the user |
 /// | `status` | sets an item in the status bar | `id`, `text`, `tone`, `run` |
 /// | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
 /// | `paths` | replaces this plugin's marks on file names | `marks` |

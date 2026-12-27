@@ -5,10 +5,10 @@ namespace marrow
 /// The IDE's own menus: a command and what to call it there. `-` draws a line, and `panels` lists them.
 fn own_menus() -> Vec<(str, Vec<(str, str)>)> {
     [
-        ("File", [("project.new", "New project"), ("project.browse", "Open a folder"), ("project.recent", "Open recent"), ("-", ""), ("file.save", "Save"), ("file.reload", "Reload from disk"), ("file.close", "Close tab"), ("-", ""), ("settings.show", "Settings"), ("settings.keys", "Shortcuts"), ("settings.open", "Edit settings.json"), ("-", ""), ("app.quit", "Quit")])
+        ("File", [("project.new", "New project"), ("project.browse", "Open a folder"), ("project.recent", "Open recent"), ("-", ""), ("file.save", "Save"), ("file.reload", "Reload from disk"), ("file.close", "Close tab"), ("project.close", "Close project"), ("-", ""), ("settings.show", "Settings"), ("settings.keys", "Shortcuts"), ("settings.open", "Edit settings.json"), ("-", ""), ("app.quit", "Quit")])
         ("Edit", [("edit.undo", "Undo"), ("edit.redo", "Redo"), ("-", ""), ("edit.cut", "Cut"), ("edit.copy", "Copy"), ("edit.paste", "Paste"), ("-", ""), ("find.text", "Find"), ("find.next", "Find next"), ("find.previous", "Find previous"), ("-", ""), ("edit.select-all", "Select all"), ("edit.select-line", "Select line"), ("edit.next-match", "Add next match"), ("edit.cursor-above", "Add cursor above"), ("edit.cursor-below", "Add cursor below"), ("-", ""), ("edit.comment", "Comment lines"), ("edit.line-up", "Move line up"), ("edit.line-down", "Move line down")])
         ("View", [("view.side", "Sidebar"), ("view.bottom", "Bottom panel"), ("-", ""), ("panels", ""), ("-", ""), ("view.theme", "Choose a theme"), ("view.light", "Switch light or dark"), ("view.system", "Follow the system"), ("-", ""), ("view.next-tab", "Next tab"), ("view.previous-tab", "Previous tab")])
-        ("Go", [("find.file", "Go to file"), ("find.definition", "Go to definition"), ("go.problem", "Next problem"), ("-", ""), ("find.command", "Run any command")])
+        ("Go", [("find.file", "Go to file"), ("find.definition", "Go to definition"), ("go.problem", "Next problem"), ("-", ""), ("project.next", "Next project"), ("project.previous", "Previous project"), ("-", ""), ("find.command", "Run any command")])
         ("Run", [("check.run", "Checks and tests"), ("-", ""), ("plugins.reload", "Reload settings and plugins")])
         ("Terminal", [("terminal.new", "New terminal"), ("terminal.show", "Show or hide"), ("terminal.next", "Next terminal"), ("terminal.close", "Close terminal")])
         ("Help", [("app.browse https://github.com/anomalyco/blood", "Blood on GitHub"), ("app.about", "About Marrow")])
@@ -17,12 +17,14 @@ fn own_menus() -> Vec<(str, Vec<(str, str)>)> {
 
 /// Whether a command can do anything now.
 fn App.can(a: App, run: str) -> bool {
+    if run == "project.next" || run == "project.previous" { return a.order.len() > 1 }
+    if run == "project.close" { return !a.desk.project.root.is_empty() }
     if run.starts_with("project.") || run.starts_with("settings.") || run.starts_with("app.") || run.starts_with("view.theme") || run == "view.light" || run == "view.system" { return true }
-    if a.project.root.is_empty() || (a.home is .Some(_)) { return false }
-    if run == "file.save" || run.starts_with("edit.") || run.starts_with("find.text") || run == "find.next" || run == "find.previous" || run == "find.definition" { return a.editor.has_doc() && !a.editor.on_page() }
-    if run == "file.close" || run == "view.next-tab" || run == "view.previous-tab" { return a.editor.has_doc() }
-    if run == "terminal.close" || run == "terminal.next" { return !a.terms.list.is_empty() }
-    if run == "go.problem" { return !a.project.problems.is_empty() }
+    if a.desk.project.root.is_empty() || (a.home is .Some(_)) { return false }
+    if run == "file.save" || run.starts_with("edit.") || run.starts_with("find.text") || run == "find.next" || run == "find.previous" || run == "find.definition" { return a.desk.editor.has_doc() && !a.desk.editor.on_page() }
+    if run == "file.close" || run == "view.next-tab" || run == "view.previous-tab" { return a.desk.editor.has_doc() }
+    if run == "terminal.close" || run == "terminal.next" { return !a.desk.terms.list.is_empty() }
+    if run == "go.problem" { return !a.desk.project.problems.is_empty() }
     true
 }
 
@@ -37,7 +39,7 @@ pub fn App.menus(a: App) -> Vec<commands.Menu> {
                 continue
             }
             if i.0 == "panels" {
-                for p in a.panels.list {
+                for p in a.desk.panels.list {
                     items.push(commands.MenuItem { run: "show.${p.id}", label: p.title.clone(), keys: a.keys_of("show.${p.id}"), off: !a.can("show"), gap })
                     gap = false
                 }
@@ -51,7 +53,7 @@ pub fn App.menus(a: App) -> Vec<commands.Menu> {
         out.push(commands.Menu { title: m.0.clone(), items: move items })
     }
     // What plugins add goes at the end of a menu, and their own menus come before Help.
-    for c in a.plugin_commands {
+    for c in a.desk.plugin_commands {
         if c.menu.is_empty() { continue }
         let at: Option<u64> = .None
         for i in 0..out.len() { if out[i].title == c.menu { at = .Some(i) } }
@@ -70,7 +72,7 @@ pub fn App.menus(a: App) -> Vec<commands.Menu> {
 }
 
 fn App.keys_of(a: App, run: str) -> str {
-    for c in a.commands { if c.id == run { return commands.key_for(c, a.settings.chosen()) } }
+    for c in a.desk.commands { if c.id == run { return commands.key_for(c, a.settings.chosen()) } }
     ""
 }
 
@@ -80,7 +82,7 @@ fn App.on_menu(mut a: App, move m: commands.MenuMsg, mut asks: Vec<Ask>, ext: Ex
     let list = a.menus()
     let .Some((menu, item)) = commands.update_menu(mut a.menu, list, move m) else { return }
     let i: view commands.MenuItem = list[menu].items[item]
-    a.note = ""
+    a.desk.note = ""
     a.act(i.run, i.arg, i.owner, mut asks, ext)
 }
 
@@ -89,16 +91,16 @@ fn App.on_menu(mut a: App, move m: commands.MenuMsg, mut asks: Vec<Ask>, ext: Ex
 /// The commands the palette lists: the ones with a label.
 pub fn App.listed(a: App) -> Vec<commands.Command> {
     let out: Vec<commands.Command> = []
-    for c in a.commands { if !c.label.is_empty() { out.push(c.clone()) } }
+    for c in a.desk.commands { if !c.label.is_empty() { out.push(c.clone()) } }
     out
 }
 
 fn open_finder(mut a: App, kind: commands.FinderKind) needs { std.sys.Fs } {
-    a.panels.typing = ""
+    a.desk.panels.typing = ""
     let items: Vec<str> = []
     let more: Vec<commands.Extra> = []
     match kind {
-        .Files => items = all_files(a.project.root)
+        .Files => items = all_files(a.desk.project.root)
         .Commands => {
             let keys = a.settings.chosen()
             for c in a.listed() {
@@ -106,9 +108,9 @@ fn open_finder(mut a: App, kind: commands.FinderKind) needs { std.sys.Fs } {
                 more.push(commands.Extra { keys: commands.key_for(c, keys) })
             }
         }
-        .Symbols => if a.editor.has_doc() {
-            for d in a.editor.docs[a.editor.active].defs {
-                let (icon, tone) = project.icon_of(d.kind, project.verdict_of(a.project.tests, d))
+        .Symbols => if a.desk.editor.has_doc() {
+            for d in a.desk.editor.docs[a.desk.editor.active].defs {
+                let (icon, tone) = project.icon_of(d.kind, project.verdict_of(a.desk.project.tests, d))
                 items.push(d.name.clone())
                 more.push(commands.Extra { icon, tone })
             }
@@ -128,14 +130,14 @@ fn App.on_finder(mut a: App, move m: commands.FinderMsg, mut asks: Vec<Ask>, ext
         .None => a.finder = .Some(move f)
         .Some(.Closed) => {}
         .Some(.Picked(pick)) => match f.kind {
-            .Files => { let _ = a.open_file(std.path.join(a.project.root, f.items[pick])) }
+            .Files => { let _ = a.open_file(std.path.join(a.desk.project.root, f.items[pick])) }
             .Commands => {
                 let c = a.listed()[pick].clone()
                 a.act(c.id, "", c.owner, mut asks, ext)
             }
-            .Symbols => if a.editor.has_doc() && pick < a.editor.docs[a.editor.active].defs.len() {
-                let line = a.editor.docs[a.editor.active].defs[pick].line
-                a.editor.go(line, 0)
+            .Symbols => if a.desk.editor.has_doc() && pick < a.desk.editor.docs[a.desk.editor.active].defs.len() {
+                let line = a.desk.editor.docs[a.desk.editor.active].defs[pick].line
+                a.desk.editor.go(line, 0)
             }
             .Themes => a.set_setting("theme=${f.items[pick]}", mut asks)
         }

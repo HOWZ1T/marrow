@@ -6,7 +6,7 @@ test "every menu item is a command that exists" {
         for m in a.menus() {
             for i in m.items {
                 let known = i.run == "app.browse" || i.run == "app.about"
-                for c in a.commands { if c.id == i.run { known = true } }
+                for c in a.desk.commands { if c.id == i.run { known = true } }
                 assert known
             }
         }
@@ -16,7 +16,7 @@ test "every menu item is a command that exists" {
 test "a plugin's command joins a menu, or brings its own before Help" {
     provide { std.sys.MemFs } {
         let a = App.open("/p", "p")
-        a.plugins.push(Plugin { name: "x", run: [] })
+        a.desk.plugins.push(Plugin { name: "x", run: [] })
         let asks: Vec<Ask> = []
         a.take(0, marrow_plugin.Act { verb: "command", id: "x.a", title: "X: Do a", menu: "X" }, mut asks)
         a.take(0, marrow_plugin.Act { verb: "command", id: "x.b", title: "Do b", menu: "View" }, mut asks)
@@ -41,12 +41,12 @@ test "menus open by press and by key, and run what's picked" {
         r.click(ui.key("root").child("menus").child("menu-veil"), 600.0, 500.0)
         assert r.held.app.menu is .None
         r.send(.Commit { text: "x" })
-        assert r.held.app.editor.docs[0].buf.is_dirty()
+        assert r.held.app.desk.editor.docs[0].buf.is_dirty()
         r.send(.Key { key: .Char { ch: 'e' }, mods: ui.Mods { opt: true } })
         assert r.held.app.menu is .Some(_)
         r.send(.Key { key: .Down })
         r.send(.Key { key: .Enter })
-        assert !r.held.app.editor.docs[0].buf.is_dirty()
+        assert !r.held.app.desk.editor.docs[0].buf.is_dirty()
         assert r.held.app.menu is .None
     }
 }

@@ -14,6 +14,9 @@ pub struct State {
     screen: Screen = Screen {}
     /// Whether the list of what was left out shows.
     left: bool = false
+    /// How every proposal stands, for the list of agents.
+    stands: Vec<Stand> = []
+    told: str = ""
 }
 
 pub fn serve() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
@@ -37,11 +40,22 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
             let out = commands()
             out.push(marrow_plugin.Act { verb: "tick" })
             out.push(s.panel())
+            let _ = s.survey()
+            out.push(s.work())
             out
         }
         // The page goes on to `refresh`, which leaves a closed one closed.
-        "tick" | "focus" => if s.look() { s.both("refresh", "") } else { [] }
-        "run" => s.obey(e)
+        "tick" | "focus" => {
+            let out = if s.look() { s.both("refresh", "") } else { [] }
+            if s.survey() { out.push(s.work()) }
+            out
+        }
+        "run" => {
+            let out = s.obey(e)
+            // Something may be seen now that wasn't, or gone.
+            if s.survey() { out.push(s.work()) }
+            out
+        }
         _ => []
     }
 }
@@ -105,6 +119,10 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
         "review.open" => {
             s.choose(if s.at == e.arg { "" } else { e.arg.clone() })
             [s.panel()]
+        }
+        "review.go" => {
+            if s.at != e.arg { s.choose(e.arg) }
+            s.both("show", "")
         }
         "review.show" => {
             if s.open() is .None { return [note("Open a proposal in the Review panel first")] }
@@ -198,7 +216,7 @@ fn State.panel(s: State) -> marrow_plugin.Act {
         ] })
         rows.push(marrow_plugin.Row { indent: 1, buttons: [
             marrow_plugin.Button { label: "Terminal there", run: "terminal.open", arg: p.copy.clone() }
-            marrow_plugin.Button { label: "Open the copy", run: "window.open", arg: p.copy.clone() }
+            marrow_plugin.Button { label: "Open the copy", run: "project.open", arg: p.copy.clone() }
         ] })
         rows.push(marrow_plugin.Row { text: if s.pieces.is_empty() { "Nothing changed yet" } else { summary_line(s.pieces, s.looks) }, tone: "muted", indent: 1 })
         if !p.left.is_empty() {
@@ -229,4 +247,71 @@ fn piece_row(q: Piece, seen: bool) -> marrow_plugin.Row {
         mark: if seen { "\u{2713}" } else { mark.clone() }, tone: if seen { "faint" } else { tone.clone() }, indent: 1
         run: "review.show", arg: q.id.clone()
     }
+}
+
+// ---- the list of agents ----
+
+/// How one proposal stands, as far as anyone can tell from its files.
+struct Stand {
+    id: str
+    seen: Seen
+    /// Pieces that differ from the start, and how many of those you haven't seen.
+    all: u64 = 0
+    new: u64 = 0
+    /// How many looks ago a file last changed.
+    calm: u64 = CALM
+}
+
+/// After this many looks without a change, whoever works on it has stopped. A look is about two seconds.
+const CALM: u64 = 5
+
+/// Look at every proposal. Returns whether what the list of agents says is out of date.
+fn State.survey(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
+    s.stands.retain { t => s.list.any { p => p.id == t.id } }
+    for p in s.list {
+        let k: Option<u64> = .None
+        for i in 0..s.stands.len() { if s.stands[i].id == p.id { k = .Some(i) } }
+        let first = k is .None
+        let i = k ?? {
+            s.stands.push(Stand { id: p.id.clone(), seen: Seen.new() })
+            s.stands.len() - 1
+        }
+        let now = changes(s.home, p, mut s.stands[i].seen)
+        let looks = if p.id == s.at { s.looks.clone() } else { load_looks(s.home, p.id) }
+        let news = s.stands[i].seen.moved || now.len() != s.stands[i].all
+        if news {
+            if !first { s.stands[i].calm = 0 }
+        } else if s.stands[i].calm < CALM { s.stands[i].calm += 1 }
+        let pieces = if p.id == s.at { s.pieces.clone() } else if news || first { read_pieces(s.home, p, now) } else { continue }
+        s.stands[i].all = now.len()
+        s.stands[i].new = 0
+        for q in pieces { if !is_seen(looks, q) { s.stands[i].new += 1 } }
+    }
+    let line: str = ""
+    for t in s.stands { line.push("${t.id} ${state_of(t).0};") }
+    if line == s.told { return false }
+    s.told = move line
+    true
+}
+
+/// What to say about a proposal, and with which dot.
+fn state_of(t: Stand) -> (str, str) {
+    if t.calm < CALM { ("Working", "call") }
+    else if t.all == 0 { ("Nothing changed yet", "faint") }
+    else if t.new > 0 { ("${count(t.new, "change")} to review", "warn") }
+    else { ("All seen", "good") }
+}
+
+fn State.work(s: State) -> marrow_plugin.Act {
+    let rows: Vec<marrow_plugin.Row> = []
+    let waiting: u64 = 0
+    for p in s.list {
+        for t in s.stands {
+            if t.id != p.id { continue }
+            let (word, dot) = state_of(t)
+            if dot == "warn" { waiting += 1 }
+            rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), detail: move word, dot: move dot, run: "review.go", arg: p.id.clone() })
+        }
+    }
+    marrow_plugin.Act { verb: "work", id: "review", rows: move rows, badge: "$waiting" }
 }

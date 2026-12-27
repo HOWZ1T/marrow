@@ -8,12 +8,19 @@ namespace marrow
 
 const STATUS_H: f32 = 26.0
 
+/// How wide the strip of projects is. With one project there's nothing to choose from, so there's none.
+const STRIP_W: f32 = 66.0
+
+const TILE_H: f32 = 62.0
+
+fn App.strip_w(a: App) -> f32 { if a.order.len() > 1 { STRIP_W } else { 0.0 } }
+
 pub fn code_id() -> ui.Id { ui.key("root").child("body").child("main").child("editor").child("code") }
 
 /// The terminal's node, in whichever slot it is.
 fn App.terminal_id(a: App) -> ui.Id {
     let slot: settings.Slot = .Bottom
-    for p in a.panels.list { if p.id == "terminal" { slot = match a.settings.layout.place(p.id) { .Some((s, _)) => s, .None => p.slot } } }
+    for p in a.desk.panels.list { if p.id == "terminal" { slot = match a.settings.layout.place(p.id) { .Some((s, _)) => s, .None => p.slot } } }
     let body = ui.key("root").child("body")
     let at = match slot { .Left => body.child("side").child("left"), .LeftBottom => body.child("side").child("low"), .Right => body.child("right"), _ => body.child("main").child("bottom") }
     at.child("terminal").child("screen")
@@ -32,16 +39,17 @@ struct Shape { w: f32, body_h: f32, side_w: f32, right_w: f32, main_w: f32, pane
 
 fn Shape.of(a: App, w: f32, h: f32) -> Shape {
     let body_h = h - STATUS_H - commands.MENU_H
-    let left = a.panels.in_slot(a.settings.layout, .Left)
-    let low = a.panels.in_slot(a.settings.layout, .LeftBottom)
-    let right = a.panels.in_slot(a.settings.layout, .Right)
-    let bottom = if a.panels.panel_open { a.panels.in_slot(a.settings.layout, .Bottom) } else { [] }
-    let side_w = if a.panels.side_open && (!left.is_empty() || !low.is_empty()) { look.at_most(a.panels.side_w, w - 240.0) } else { 0.0 }
-    let right_w = if right.is_empty() { 0.0 } else { look.at_most(a.panels.right_w, w - side_w - 240.0) }
-    let main_w = w - side_w - right_w - (if side_w > 0.0 { panels.GRIP } else { 0.0 }) - (if right_w > 0.0 { panels.GRIP } else { 0.0 })
-    let panel_h = if bottom.is_empty() { 0.0 } else { look.at_most(a.panels.panel_h, body_h - 160.0) }
+    let strip = a.strip_w()
+    let left = a.desk.panels.in_slot(a.settings.layout, .Left)
+    let low = a.desk.panels.in_slot(a.settings.layout, .LeftBottom)
+    let right = a.desk.panels.in_slot(a.settings.layout, .Right)
+    let bottom = if a.desk.panels.panel_open { a.desk.panels.in_slot(a.settings.layout, .Bottom) } else { [] }
+    let side_w = if a.desk.panels.side_open && (!left.is_empty() || !low.is_empty()) { look.at_most(a.desk.panels.side_w, w - strip - 240.0) } else { 0.0 }
+    let right_w = if right.is_empty() { 0.0 } else { look.at_most(a.desk.panels.right_w, w - strip - side_w - 240.0) }
+    let main_w = w - strip - side_w - right_w - (if side_w > 0.0 { panels.GRIP } else { 0.0 }) - (if right_w > 0.0 { panels.GRIP } else { 0.0 })
+    let panel_h = if bottom.is_empty() { 0.0 } else { look.at_most(a.desk.panels.panel_h, body_h - 160.0) }
     let code_h = body_h - editor.TAB_H - panel_h - (if panel_h > 0.0 { panels.GRIP } else { 0.0 })
-    let low_h = if low.is_empty() { 0.0 } else if left.is_empty() { body_h } else { look.at_most(a.panels.low_h, body_h - 140.0) }
+    let low_h = if low.is_empty() { 0.0 } else if left.is_empty() { body_h } else { look.at_most(a.desk.panels.low_h, body_h - 140.0) }
     let left_h = if low.is_empty() { body_h } else { body_h - low_h - panels.GRIP }
     Shape { w, body_h, side_w, right_w, main_w, panel_h, code_h, low_h, left_h, left: move left, low: move low, right: move right, bottom: move bottom }
 }
@@ -55,11 +63,11 @@ fn Shape.room(s: Shape, k: u64) -> (f32, f32) {
 /// The rows and columns a terminal has room for, or nothing while none is in sight. Only drawing can measure text, so
 /// the window loop asks here and tells the programs.
 pub fn terminal_room(a: App, mut v: ui.View<Msg>) -> Option<vt.GridSize> {
-    if a.home is .Some(_) || !a.panels.sees(a.settings.layout, "terminal") { return .None }
-    for k in 0..a.panels.list.len() {
-        if a.panels.list[k].id != "terminal" { continue }
+    if a.home is .Some(_) || !a.desk.panels.sees(a.settings.layout, "terminal") { return .None }
+    for k in 0..a.desk.panels.list.len() {
+        if a.desk.panels.list[k].id != "terminal" { continue }
         let (w, h) = Shape.of(a, v.width(), v.height()).room(k)
-        return .Some(a.terms.grid(terminal.Cell.of(a.settings.font_size, mut v), w, h))
+        return .Some(a.desk.terms.grid(terminal.Cell.of(a.settings.font_size, mut v), w, h))
     }
     .None
 }
@@ -78,6 +86,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             return
         }
         v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: s.body_h + commands.MENU_H }, pad: ui.Insets { left: 0.0, top: commands.MENU_H, right: 0.0, bottom: 0.0 } }) { mut v =>
+            if a.order.len() > 1 { draw_strip(a, p, s.body_h, mut v) }
             if s.side_w > 0.0 {
                 v.col("side", ui.Box.fixed(s.side_w, s.body_h)) { mut v =>
                     if !s.left.is_empty() { draw_slot(a, p, "left", s.left, s.side_w, s.left_h, mut v) }
@@ -89,8 +98,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             v.col("main", ui.Box { w: .Fixed { pt: s.main_w }, h: .Fill }) { mut v =>
                 let defs = ((s.low_h - panels.HEAD_H) / panels.ROW_H).to_u64()
                 v.scope("editor", |move m: editor.Msg| -> Msg { from_editor(move m, defs) }, { mut v =>
-                    a.editor.draw_tabs(p, s.main_w, mut v)
-                    a.editor.draw_code(a.scroller, a.near(), editor.Type.of(a.settings.font_size), p, s.main_w, s.code_h, mut v)
+                    a.desk.editor.draw_tabs(p, s.main_w, mut v)
+                    a.desk.editor.draw_code(a.scroller, a.near(), editor.Type.of(a.settings.font_size), p, s.main_w, s.code_h, mut v)
                 })
                 if s.panel_h > 0.0 {
                     draw_grip(p, .Panel, s.main_w, mut v)
@@ -108,6 +117,51 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// The open projects, down the left side.
+fn draw_strip(a: App, p: look.Palette, height: f32, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("strip", ui.Box { style: clip, ..ui.Box.fixed(STRIP_W, height) }) { mut v =>
+        look.fill(mut v, STRIP_W - 1.0, 0.0, 1.0, height, p.line)
+        v.col("tiles", ui.Box { w: .Fixed { pt: STRIP_W }, h: .Fill, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+            for t in a.tiles() { draw_tile(p, t, mut v) }
+            let round = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 9.0 })
+            let plus = look.ink(mut v, p.muted, look.face(20.0))
+            v.row("more", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, align: .Center, justify: .Center }) { mut v =>
+                v.row("add", ui.Box { align: .Center, justify: .Center, style: round, ..ui.Box.fixed(36.0, 36.0) }) { mut v =>
+                    v.on_click(.Run(.ShowProjects))
+                    v.text("t", "+", plus)
+                }
+            }
+        }
+    }
+}
+
+/// One project: its letters and name, a dot for its checks, and how much waits for you there.
+fn draw_tile(p: look.Palette, t: Tile, mut v: ui.View<Msg>) {
+    let box = v.style(ui.Style { bg: .Some(if t.front { p.accent } else { p.raised }), radius: 9.0 })
+    let ring = v.style(ui.Style { bg: .Some(p.side_bg), radius: 5.5 })
+    let dot = v.style(ui.Style { bg: .Some(p.named(t.tone)), radius: 3.5 })
+    let pill = v.style(ui.Style { bg: .Some(p.warn), radius: 7.5 })
+    let word = look.ink(mut v, if t.front { p.side_bg } else { p.text }, look.strong(13.0))
+    let name = look.ink(mut v, if t.front { p.text } else { p.muted }, look.face(10.5))
+    let few = look.ink(mut v, p.side_bg, look.strong(10.0))
+    v.stack("tile-${t.id}", ui.Box.fixed(STRIP_W, TILE_H)) { mut v =>
+        v.on_click(.Act { run: "project.go", arg: "${t.id}", confirm: "", owner: .None })
+        v.col("in", ui.Box { align: .Center, gap: 4.0, pad: ui.Insets { left: 3.0, top: 6.0, right: 3.0, bottom: 0.0 }, ..ui.Box.fixed(STRIP_W, TILE_H) }) { mut v =>
+            v.row("box", ui.Box { align: .Center, justify: .Center, style: box, ..ui.Box.fixed(34.0, 34.0) }) { mut v => v.text("l", letters(t.name), word) }
+            v.text("n", words.shorten(t.name, 10), name)
+        }
+        v.row("dot", ui.Box { pad: ui.Insets { left: 43.0, top: 3.0, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(54.0, 14.0) }) { mut v =>
+            v.row("r", ui.Box { align: .Center, justify: .Center, style: ring, ..ui.Box.fixed(11.0, 11.0) }) { mut v => v.rect("d", ui.Box { style: dot, ..ui.Box.fixed(7.0, 7.0) }) }
+        }
+        if t.waiting > 0 {
+            v.row("few", ui.Box { pad: ui.Insets { left: 41.0, top: 27.0, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(60.0, 42.0) }) { mut v =>
+                v.row("p", ui.Box { align: .Center, justify: .Center, style: pill, ..ui.Box.fixed(18.0, 15.0) }) { mut v => v.text("n", if t.waiting > 9 { "9+" } else { "${t.waiting}" }, few) }
+            }
+        }
+    }
+}
+
 /// The strip between two parts.
 fn draw_grip(p: look.Palette, split: panels.Split, long: f32, mut v: ui.View<Msg>) {
     let key: str = match split { .Side => "between-side", .Right => "between-right", .Low => "between-low", .Panel => "between-panel" }
@@ -118,10 +172,10 @@ fn draw_grip(p: look.Palette, split: panels.Split, long: f32, mut v: ui.View<Msg
 fn draw_slot(a: App, p: look.Palette, key: str, ids: Vec<u64>, width: f32, height: f32, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
     v.col(key, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
-        v.scope("panels", from_panels, { mut v => a.panels.draw_slot(a.scroller, p, ids, width, height, key == "bottom", mut v) })
-        if a.panels.list[a.panels.front_of(ids)].id == "terminal" {
+        v.scope("panels", from_panels, { mut v => a.desk.panels.draw_slot(a.scroller, p, ids, width, height, key == "bottom", mut v) })
+        if a.desk.panels.list[a.desk.panels.front_of(ids)].id == "terminal" {
             let cell = terminal.Cell.of(a.settings.font_size, mut v)
-            v.scope("terminal", from_terminal, { mut v => a.terms.draw(a.scroller, cell, p, width, height - panels.HEAD_H, mut v) })
+            v.scope("terminal", from_terminal, { mut v => a.desk.terms.draw(a.scroller, cell, p, width, height - panels.HEAD_H, mut v) })
         }
     }
 }
@@ -169,16 +223,16 @@ fn from_panels(move m: panels.Msg) -> Msg {
 /// What the editor shows that comes from elsewhere: problems, test results, and keys to start with.
 fn App.near(a: App) -> editor.Near {
     let near = editor.Near {}
-    if !a.editor.has_doc() {
+    if !a.desk.editor.has_doc() {
         let keys = a.settings.chosen()
         for id in ["find.file", "find.command", "find.text", "check.run", "project.recent", "settings.show"] {
-            for c in a.commands { if c.id == id { near.hints.push((if c.label.is_empty() { "Run any command" } else { c.label.clone() }, commands.key_for(c, keys))) } }
+            for c in a.desk.commands { if c.id == id { near.hints.push((if c.label.is_empty() { "Run any command" } else { c.label.clone() }, commands.key_for(c, keys))) } }
         }
         return near
     }
-    let d: view editor.Doc = a.editor.docs[a.editor.active]
-    for q in a.project.problems { if q.is_in(d.path) { near.problems.push(marrow_plugin.Mark { line: q.line + 1, tone: "bad", text: q.message.clone() }) } }
-    for k in d.defs { if project.verdict_of(a.project.tests, k) is .Some(got) { near.verdicts.push((k.line, outline.last_line(d.buf.lines, k.line), got is .Pass)) } }
+    let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
+    for q in a.desk.project.problems { if q.is_in(d.path) { near.problems.push(marrow_plugin.Mark { line: q.line + 1, tone: "bad", text: q.message.clone() }) } }
+    for k in d.defs { if project.verdict_of(a.desk.project.tests, k) is .Some(got) { near.verdicts.push((k.line, outline.last_line(d.buf.lines, k.line), got is .Pass)) } }
     near
 }
 
@@ -207,29 +261,29 @@ fn draw_status(a: App, q: look.Palette, width: f32, mut v: ui.View<Msg>) {
     let soft = look.ink(mut v, p.muted, look.face(12.5))
     let alert = look.ink(mut v, p.warn, look.face(12.5))
     v.row("status", ui.Box { style: bar, align: .Center, gap: 16.0, pad: ui.Insets.xy(14.0, 0.0), ..ui.Box.fixed(width, STATUS_H) }) { mut v =>
-        let (word, tone) = a.project.health(a.is_copy())
+        let (word, tone) = a.desk.project.health(a.is_copy())
         let dot = v.style(ui.Style { bg: .Some(p.named(tone)), radius: 3.5 })
         v.row("health", ui.Box { w: .Hug, align: .Center, gap: 7.0 }) { mut v =>
-            v.on_click(.Act { run: if a.project.problems.len() > 0 { "show.problems" } else { "show.tests" }, arg: "", confirm: "", owner: .None })
+            v.on_click(.Act { run: if a.desk.project.problems.len() > 0 { "show.problems" } else { "show.tests" }, arg: "", confirm: "", owner: .None })
             v.rect("d", ui.Box { style: dot, ..ui.Box.fixed(7.0, 7.0) })
             v.text("t", word, soft)
         }
-        for i in 0..a.status.len() {
-            let tone = look.ink(mut v, if a.status[i].tone.is_empty() { p.muted } else { p.named(a.status[i].tone) }, look.face(12.5))
+        for i in 0..a.desk.status.len() {
+            let tone = look.ink(mut v, if a.desk.status[i].tone.is_empty() { p.muted } else { p.named(a.desk.status[i].tone) }, look.face(12.5))
             v.row_ix(i, ui.Box { w: .Hug, align: .Center }) { mut v =>
-                if !a.status[i].run.is_empty() { v.on_click(.Act { run: a.status[i].run.clone(), arg: "", confirm: "", owner: .Some(a.status[i].owner) }) }
-                v.text("t", a.status[i].text, tone)
+                if !a.desk.status[i].run.is_empty() { v.on_click(.Act { run: a.desk.status[i].run.clone(), arg: "", confirm: "", owner: .Some(a.desk.status[i].owner) }) }
+                v.text("t", a.desk.status[i].text, tone)
             }
         }
-        if !a.note.is_empty() { v.text("note", a.note, alert) }
+        if !a.desk.note.is_empty() { v.text("note", a.desk.note, alert) }
         v.space()
-        if a.editor.has_doc() && !a.editor.on_page() {
-            let c = a.editor.docs[a.editor.active].buf.main()
-            let n = a.editor.docs[a.editor.active].buf.carets.len()
+        if a.desk.editor.has_doc() && !a.desk.editor.on_page() {
+            let c = a.desk.editor.docs[a.desk.editor.active].buf.main()
+            let n = a.desk.editor.docs[a.desk.editor.active].buf.carets.len()
             if n > 1 { v.text("many", "$n cursors", soft) }
-            v.text("at", "Ln ${c.head.line + 1}, Col ${look.cell_of(a.editor.docs[a.editor.active].buf.lines[c.head.line], c.head.col) + 1}", soft)
-            if a.editor.docs[a.editor.active].read_only { v.text("ro", "Read-only", soft) }
-            v.text("eol", if a.editor.docs[a.editor.active].buf.crlf { "CRLF" } else { "LF" }, soft)
+            v.text("at", "Ln ${c.head.line + 1}, Col ${look.cell_of(a.desk.editor.docs[a.desk.editor.active].buf.lines[c.head.line], c.head.col) + 1}", soft)
+            if a.desk.editor.docs[a.desk.editor.active].read_only { v.text("ro", "Read-only", soft) }
+            v.text("eol", if a.desk.editor.docs[a.desk.editor.active].buf.crlf { "CRLF" } else { "LF" }, soft)
         }
     }
 }

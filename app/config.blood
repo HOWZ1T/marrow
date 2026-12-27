@@ -40,7 +40,7 @@ fn copy_folder(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError 
 pub fn App.load_config(mut a: App) needs { std.sys.Fs } {
     let (s, why) = load_settings(a.config)
     a.settings = move s
-    a.note = move why
+    a.desk.note = move why
     a.theme = a.settings.theme.clone()
     a.apply_theme()
     a.wire()
@@ -83,12 +83,12 @@ fn open_settings(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
             std.sys.write_text(path, FIRST_SETTINGS)?
         } catch {
             std.sys.IoError { .. } => {
-                a.note = "Can't create $path"
+                a.desk.note = "Can't create $path"
                 return
             }
         }
     }
-    if a.project.root.is_empty() {
+    if a.desk.project.root.is_empty() {
         // With no project open, the settings folder stands in for one.
         asks.push(.Project { path: a.config.clone(), file: "settings.json" })
         return
@@ -129,10 +129,10 @@ fn App.set_setting(mut a: App, text: str, mut asks: Vec<Ask>) needs { std.sys.Fs
         let who = name[7..name.len()].clone()
         a.settings.off.retain { p => p != who }
         if value == "off" { a.settings.off.push(who.clone()) }
-        for i in 0..a.plugins.len() {
-            if a.plugins[i].name != who { continue }
-            a.plugins[i].on = value != "off"
-            a.plugins[i].why = ""
+        for i in 0..a.desk.plugins.len() {
+            if a.desk.plugins[i].name != who { continue }
+            a.desk.plugins[i].on = value != "off"
+            a.desk.plugins[i].why = ""
         }
         asks.push(.Plugins { fresh: false })
     } else { return }

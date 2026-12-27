@@ -23,24 +23,24 @@ fn shells_of(chosen: str, usual: str) -> Vec<Vec<str>> {
 
 /// Start the program for terminal `id`. Returns what went wrong, or nothing.
 fn Crew.open_shell(mut c: Crew, mut a: App, id: u64) -> str needs { pty.PtySys, std.os.Libc } {
-    let i = a.terms.find(id) ?? return ""
-    let size = pty.WinSize.new(a.terms.room.rows.to_u16(), a.terms.room.cols.to_u16())
+    let i = a.desk.terms.find(id) ?? return ""
+    let size = pty.WinSize.new(a.desk.terms.room.rows.to_u16(), a.desk.terms.room.cols.to_u16())
     for line in shells_of(a.settings.shell, a.shell) {
-        let options = pty.SpawnOptions { cwd: a.terms.list[i].folder.clone(), env: .Overlay { set: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Marrow")], unset: [] }, size }
+        let options = pty.SpawnOptions { cwd: a.desk.terms.list[i].folder.clone(), env: .Overlay { set: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Marrow")], unset: [] }, size }
         let got = try pty.Pty.spawn(line[0], line[1..line.len()], options)
         match move got {
             .Ok(p) => {
                 // A program that doesn't read would otherwise hold up the window.
                 if p.wait_handle().as_raw_fd() is .Some(fd) { let _ = try std.os.fcntl_nonblocking(fd, true) }
                 c.shells.push_linear(Shell { id, pty: move p })
-                a.terms.list[i].name = words.leaf(words.slashes(line[0]))
-                a.terms.list[i].told = a.terms.room
+                a.desk.terms.list[i].name = words.leaf(words.slashes(line[0]))
+                a.desk.terms.list[i].told = a.desk.terms.room
                 return ""
             }
             .Err(_) => {}
         }
     }
-    a.terms.remove(i)
+    a.desk.terms.remove(i)
     "Can't start a shell. Set \"shell\" in settings.json to the one you use."
 }
 
@@ -61,24 +61,24 @@ fn Crew.serve(mut c: Crew, mut a: App) -> bool needs { pty.PtySys, std.os.Libc }
     let changed = false
     let k: u64 = 0
     while k < c.shells.len() {
-        let i = a.terms.find(c.shells[k].id) ?? {
+        let i = a.desk.terms.find(c.shells[k].id) ?? {
             c.end_shell(k)
             continue
         }
-        if a.terms.list[i].told != a.terms.room {
-            a.terms.list[i].told = a.terms.room
-            let _ = try c.shells[k].pty.resize(pty.WinSize.new(a.terms.room.rows.to_u16(), a.terms.room.cols.to_u16()))
+        if a.desk.terms.list[i].told != a.desk.terms.room {
+            a.desk.terms.list[i].told = a.desk.terms.room
+            let _ = try c.shells[k].pty.resize(pty.WinSize.new(a.desk.terms.room.rows.to_u16(), a.desk.terms.room.cols.to_u16()))
         }
-        let sent = send_shell(mut c.shells[k].pty, mut a.terms.list[i].out)
+        let sent = send_shell(mut c.shells[k].pty, mut a.desk.terms.list[i].out)
         let got = std.bytes.Bytes.new()
         let open = read_shell(mut c.shells[k].pty, mut got)
         if got.len() > 0 {
-            a.terms.list[i].feed(got.view_of())
+            a.desk.terms.list[i].feed(got.view_of())
             changed = true
-            if !a.terms.list[i].first.is_empty() {
+            if !a.desk.terms.list[i].first.is_empty() {
                 // Its first words are the prompt, so it's ready to be typed to.
-                a.terms.list[i].out.push_bytes(std.bytes.of_str("${a.terms.list[i].first}\r").view_of())
-                a.terms.list[i].first = ""
+                a.desk.terms.list[i].out.push_bytes(std.bytes.of_str("${a.desk.terms.list[i].first}\r").view_of())
+                a.desk.terms.list[i].first = ""
             }
         }
         if open && sent {
@@ -90,9 +90,9 @@ fn Crew.serve(mut c: Crew, mut a: App) -> bool needs { pty.PtySys, std.os.Libc }
         changed = true
         // `exit` closes a terminal, as people expect. One that failed stays, so its last words can be read.
         if code is .Some(0) {
-            a.terms.remove(i)
+            a.desk.terms.remove(i)
             a.lost = true
-        } else { a.terms.list[i].end(code) }
+        } else { a.desk.terms.list[i].end(code) }
     }
     changed
 }
@@ -125,14 +125,14 @@ fn send_shell(mut p: pty.Pty, mut out: std.bytes.Bytes) -> bool needs { pty.PtyS
 // ---- commands ----
 
 /// Whether typing goes to a terminal.
-pub fn App.in_terminal(a: App) -> bool { a.terms.on && !a.terms.list.is_empty() && a.home is .None && a.panels.sees(a.settings.layout, "terminal") }
+pub fn App.in_terminal(a: App) -> bool { a.desk.terms.on && !a.desk.terms.list.is_empty() && a.home is .None && a.desk.panels.sees(a.settings.layout, "terminal") }
 
 /// Open a terminal in a folder, and have it run something first.
 fn App.new_terminal(mut a: App, folder: str, first: str, mut asks: Vec<Ask>) {
-    let dir = if !folder.is_empty() { folder.clone() } else if !a.project.root.is_empty() { a.project.root.clone() } else { a.user.clone() }
-    let id = a.terms.add("shell", dir, first)
-    a.panels.reveal(mut a.settings.layout, "terminal")
-    a.panels.typing = ""
+    let dir = if !folder.is_empty() { folder.clone() } else if !a.desk.project.root.is_empty() { a.desk.project.root.clone() } else { a.user.clone() }
+    let id = a.desk.terms.add("shell", dir, first)
+    a.desk.panels.reveal(mut a.settings.layout, "terminal")
+    a.desk.panels.typing = ""
     asks.push(.Shell(id))
 }
 
@@ -141,26 +141,26 @@ fn App.terminal_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool 
     match run {
         "terminal.show" => {
             if a.in_terminal() {
-                a.terms.on = false
-                a.panels.panel_open = false
-            } else if a.terms.list.is_empty() { a.new_terminal("", "", mut asks) } else {
-                a.panels.reveal(mut a.settings.layout, "terminal")
-                a.panels.typing = ""
-                a.terms.on = true
+                a.desk.terms.on = false
+                a.desk.panels.panel_open = false
+            } else if a.desk.terms.list.is_empty() { a.new_terminal("", "", mut asks) } else {
+                a.desk.panels.reveal(mut a.settings.layout, "terminal")
+                a.desk.panels.typing = ""
+                a.desk.terms.on = true
             }
         }
         "terminal.new" => a.new_terminal("", "", mut asks)
         "terminal.open" => a.new_terminal(arg, "", mut asks)
         "terminal.run" => a.new_terminal("", arg, mut asks)
         "terminal.next" => {
-            a.terms.step()
-            a.panels.reveal(mut a.settings.layout, "terminal")
+            a.desk.terms.step()
+            a.desk.panels.reveal(mut a.settings.layout, "terminal")
         }
-        "terminal.close" => if a.terms.front() is .Some(i) { a.terms.remove(i) }
+        "terminal.close" => if a.desk.terms.front() is .Some(i) { a.desk.terms.remove(i) }
         "terminal.go" => {
             // A name a compiler printed is from the folder the terminal is in.
             let (file, line, col) = project.read_place(arg)
-            let here = if a.terms.front() is .Some(i) { std.path.join(a.terms.list[i].folder, file) } else { file.clone() }
+            let here = if a.desk.terms.front() is .Some(i) { std.path.join(a.desk.terms.list[i].folder, file) } else { file.clone() }
             go_to(mut a, if std.sys.Fs.exists(here) ?? false { here } else { file }, line, col)
         }
         _ => return false
@@ -173,27 +173,27 @@ fn App.grant(mut a: App, w: terminal.Wish, mut asks: Vec<Ask>) needs { std.sys.F
     match w {
         .Copy(text) => {
             asks.push(.WriteClip(text.clone()))
-            a.note = "Copied"
+            a.desk.note = "Copied"
         }
         .Paste => asks.push(.ReadClip)
-        .Close(i) => a.terms.remove(i)
+        .Close(i) => a.desk.terms.remove(i)
         .Go { run, arg } => a.act(run, arg, .None, mut asks, Extent {})
     }
 }
 
 fn App.on_terminal(mut a: App, move m: terminal.Msg, mut asks: Vec<Ask>) needs { std.sys.Fs } {
-    if m is .Close(i) { a.terms.remove(i) }
-    if m is .Press { .. } | .Tab(_) { a.panels.typing = "" }
-    if a.terms.update(move m) is .Some(w) { a.grant(w, mut asks) }
+    if m is .Close(i) { a.desk.terms.remove(i) }
+    if m is .Press { .. } | .Tab(_) { a.desk.panels.typing = "" }
+    if a.desk.terms.update(move m) is .Some(w) { a.grant(w, mut asks) }
 }
 
 /// Paste into the terminal. Several lines at once would each run, so those take a second press.
 fn App.paste_terminal(mut a: App, text: str) {
-    let sure = a.armed == "paste"
-    a.armed = ""
-    a.note = ""
-    if !a.terms.paste(text, sure) {
-        a.armed = "paste"
-        a.note = "That's several lines, and each one would run as it's pasted. Paste again to go ahead."
+    let sure = a.desk.armed == "paste"
+    a.desk.armed = ""
+    a.desk.note = ""
+    if !a.desk.terms.paste(text, sure) {
+        a.desk.armed = "paste"
+        a.desk.note = "That's several lines, and each one would run as it's pasted. Paste again to go ahead."
     }
 }

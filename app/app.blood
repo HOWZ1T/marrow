@@ -33,18 +33,23 @@ pub enum Msg {
 }
 
 pub struct App {
-    project: project.Project = project.Project {}
+    /// The project at hand, the others, and which one the user is looking at. `desks.blood` says how they work.
+    desk: Desk = Desk {}
+    others: Vec<Desk> = []
+    front: u64 = 0
+    /// Every open project's id, in the order the strip shows them, and the id for the next one.
+    order: Vec<u64> = [0]
+    next: u64 = 1
+    /// What has to wait until no project is in the middle of something.
+    later: Vec<Ask> = []
+
     /// The folder with the settings and plugins. Empty in tests.
     config: str = ""
     settings: settings.Settings = settings.Settings.new()
-    editor: editor.Editor = editor.Editor {}
-    terms: terminal.Terms = terminal.Terms {}
-    /// A terminal closed by itself, and took the keyboard with it.
+    /// A terminal closed by itself, or another project came to the front, and the keyboard has to go where it belongs.
     lost: bool = false
     /// The shell the system says this person uses.
     shell: str = ""
-    /// The file plugins last heard was in front.
-    front_path: str = ""
     /// When plugins last heard that time had passed, in nanoseconds.
     ticked: i64 = 0
 
@@ -52,21 +57,6 @@ pub struct App {
     /// `system`, `light`, `dark` or a theme's name.
     theme: str = "system"
     themes: Vec<settings.ThemeDef> = []
-
-    panels: panels.Panels = panels.Panels {}
-
-    commands: Vec<commands.Command> = []
-    binds: Vec<commands.Binding> = []
-    plugins: Vec<Plugin> = []
-    plugin_commands: Vec<commands.Command> = []
-    status: Vec<StatusItem> = []
-    /// Lines waiting to go to plugins, with who gets them.
-    outbox: Vec<(u64, str)> = []
-
-    /// The first check has been asked for.
-    started: bool = false
-    /// The check at work was asked for by the user, not by saving.
-    asked: bool = false
 
     /// The start screen, when it's up.
     home: Option<start.Home> = .None
@@ -76,22 +66,18 @@ pub struct App {
 
     menu: Option<commands.MenuAt> = .None
     finder: Option<commands.Finder> = .None
-    /// One line for the status bar, such as why a save failed.
-    note: str = ""
     /// The last cut or copy, for when there's no window to ask.
     clip: str = ""
     /// The window is the one in front.
     focused: bool = true
     scroller: look.Scroller = look.Scroller {}
-    /// What a second press would go ahead with: discarding a tab, overwriting a file, and so on.
-    armed: str = ""
 }
 
 pub fn App.open(root: str, name: str) -> App needs { std.sys.Fs } { App.with(root, name, "") }
 
 /// Open a folder with the settings and plugins in `config`.
 pub fn App.with(root: str, name: str, config: str) -> App needs { std.sys.Fs } {
-    let a = App { project: project.Project { root: root.clone(), name: name.clone(), tree: if root.is_empty() { [] } else { open_tree(root) } }, config: config.clone(), panels: panels.Panels { list: own_panels() } }
+    let a = App { desk: Desk.open(0, root, name), config: config.clone() }
     a.load_config()
     a
 }
@@ -103,6 +89,7 @@ fn own_panels() -> Vec<panels.Panel> {
         panels.Panel { id: "problems", title: "Problems", slot: .Bottom }
         panels.Panel { id: "tests", title: "Tests", slot: .Bottom }
         panels.Panel { id: "terminal", title: "Terminal", slot: .Bottom, own: true }
+        panels.Panel { id: "agents", title: "Agents", slot: .Bottom }
         panels.Panel { id: "plugins", title: "Plugins", slot: .Hidden }
     ]
 }
@@ -127,10 +114,15 @@ pub enum Ask {
     Theme
     /// Match the running plugins to the list. `fresh` looks for them again first.
     Plugins { fresh: bool }
+    /// The same, for every project but the one with this id.
+    OtherPlugins { fresh: bool, but: u64 }
     /// Show the system's folder dialog, to open what's picked or to put a new project in it.
     Browse { place: bool }
-    /// Open a project in this window, and then a file in it.
+    /// Open a project, and then a file in it.
     Project { path: str, file: str }
+    /// Show an open project, or close one.
+    Go(u64)
+    Shut(u64)
     /// Start the program for a terminal.
     Shell(u64)
     Create { place: str, name: str, kind: start.ProjectKind, git: bool }
@@ -140,57 +132,66 @@ pub const VERSION: str = "0.2.0"
 
 /// Whether the open project is an agent's copy. What's in one can't be trusted, so Marrow runs neither its
 /// tests nor Git there.
-pub fn App.is_copy(a: App) -> bool { !a.config.is_empty() && a.project.root.starts_with("${words.slashes(a.config)}/review/") }
+pub fn App.is_copy(a: App) -> bool { a.holds_copy(a.desk.project.root) }
+
+fn App.holds_copy(a: App, root: str) -> bool { !a.config.is_empty() && root.starts_with("${words.slashes(a.config)}/review/") }
 
 /// Bring the IDE's own panels up to date with what they show.
 pub fn App.rebuild(mut a: App) {
-    let failed = a.project.failed()
-    for k in 0..a.panels.list.len() {
-        if a.panels.list[k].owner is .None {
-            match a.panels.list[k].id {
+    let failed = a.desk.project.failed()
+    for k in 0..a.desk.panels.list.len() {
+        if a.desk.panels.list[k].owner is .None {
+            match a.desk.panels.list[k].id {
                 "files" => {
-                    a.panels.list[k].title = a.project.name.clone()
-                    a.panels.list[k].rows = project.tree_rows(a.project.tree, a.project.paths.map { t => t.1.clone() }, a.project.problems)
-                    a.panels.list[k].at = if a.editor.has_doc() { a.editor.docs[a.editor.active].path.clone() } else { "" }
+                    a.desk.panels.list[k].title = a.desk.project.name.clone()
+                    a.desk.panels.list[k].rows = project.tree_rows(a.desk.project.tree, a.desk.project.paths.map { t => t.1.clone() }, a.desk.project.problems)
+                    a.desk.panels.list[k].at = if a.desk.editor.has_doc() { a.desk.editor.docs[a.desk.editor.active].path.clone() } else { "" }
                 }
                 "definitions" => {
-                    a.panels.list[k].at = ""
-                    if a.editor.has_doc() {
-                        a.panels.list[k].rows = project.defs_rows(a.editor.docs[a.editor.active].defs, a.project.tests)
-                        if outline.def_at(a.editor.docs[a.editor.active].defs, a.editor.docs[a.editor.active].buf.main().head.line) is .Some(d) { a.panels.list[k].at = project.def_id(a.editor.docs[a.editor.active].defs[d]) }
-                        a.panels.list[k].empty = "Nothing defined in this file"
+                    a.desk.panels.list[k].at = ""
+                    if a.desk.editor.has_doc() {
+                        a.desk.panels.list[k].rows = project.defs_rows(a.desk.editor.docs[a.desk.editor.active].defs, a.desk.project.tests)
+                        if outline.def_at(a.desk.editor.docs[a.desk.editor.active].defs, a.desk.editor.docs[a.desk.editor.active].buf.main().head.line) is .Some(d) { a.desk.panels.list[k].at = project.def_id(a.desk.editor.docs[a.desk.editor.active].defs[d]) }
+                        a.desk.panels.list[k].empty = "Nothing defined in this file"
                     } else {
-                        a.panels.list[k].rows = []
-                        a.panels.list[k].empty = "Open a file to see its definitions"
+                        a.desk.panels.list[k].rows = []
+                        a.desk.panels.list[k].empty = "Open a file to see its definitions"
                     }
                 }
                 "problems" => {
-                    a.panels.list[k].rows = project.problem_rows(a.project.problems)
-                    a.panels.list[k].badge = count_of(a.project.problems.len())
-                    a.panels.list[k].tone = if a.project.problems.is_empty() { "" } else { "bad" }
-                    a.panels.list[k].empty = a.project.no_problems()
+                    a.desk.panels.list[k].rows = project.problem_rows(a.desk.project.problems)
+                    a.desk.panels.list[k].badge = count_of(a.desk.project.problems.len())
+                    a.desk.panels.list[k].tone = if a.desk.project.problems.is_empty() { "" } else { "bad" }
+                    a.desk.panels.list[k].empty = a.desk.project.no_problems()
                 }
                 "tests" => {
-                    a.panels.list[k].rows = project.test_rows(a.project.tests)
-                    a.panels.list[k].badge = if failed > 0 { "$failed failed" } else { count_of(a.project.tests.len()) }
-                    a.panels.list[k].tone = if failed > 0 { "bad" } else { "" }
-                    a.panels.list[k].empty = a.project.no_tests(a.is_copy())
+                    a.desk.panels.list[k].rows = project.test_rows(a.desk.project.tests)
+                    a.desk.panels.list[k].badge = if failed > 0 { "$failed failed" } else { count_of(a.desk.project.tests.len()) }
+                    a.desk.panels.list[k].tone = if failed > 0 { "bad" } else { "" }
+                    a.desk.panels.list[k].empty = a.desk.project.no_tests(a.is_copy())
                 }
                 "terminal" => {
-                    a.panels.list[k].badge = if a.terms.list.len() > 1 { "${a.terms.list.len()}" } else { "" }
-                    a.panels.list[k].buttons = [marrow_plugin.Button { label: "New", run: "terminal.new" }]
-                    if !a.terms.list.is_empty() { a.panels.list[k].buttons.push(marrow_plugin.Button { label: "Close", run: "terminal.close" }) }
+                    a.desk.panels.list[k].badge = if a.desk.terms.list.len() > 1 { "${a.desk.terms.list.len()}" } else { "" }
+                    a.desk.panels.list[k].buttons = [marrow_plugin.Button { label: "New", run: "terminal.new" }]
+                    if !a.desk.terms.list.is_empty() { a.desk.panels.list[k].buttons.push(marrow_plugin.Button { label: "Close", run: "terminal.close" }) }
+                }
+                "agents" => {
+                    let (rows, waiting) = a.all_work()
+                    a.desk.panels.list[k].rows = move rows
+                    a.desk.panels.list[k].badge = count_of(waiting)
+                    a.desk.panels.list[k].tone = if waiting > 0 { "accent" } else { "" }
+                    a.desk.panels.list[k].empty = "Work that agents do shows up here, from every open project. Start some in Review."
                 }
                 "plugins" => {
-                    a.panels.list[k].rows = plugin_rows(a.plugins)
-                    a.panels.list[k].buttons = [marrow_plugin.Button { label: "Reload all", run: "plugins.reload" }]
-                    a.panels.list[k].empty = "No plugins. Put one in a folder under ${a.config}/plugins"
+                    a.desk.panels.list[k].rows = plugin_rows(a.desk.plugins)
+                    a.desk.panels.list[k].buttons = [marrow_plugin.Button { label: "Reload all", run: "plugins.reload" }]
+                    a.desk.panels.list[k].empty = "No plugins. Put one in a folder under ${a.config}/plugins"
                 }
                 _ => {}
             }
         }
     }
-    a.panels.lay()
+    a.desk.panels.lay()
 }
 
 fn count_of(n: u64) -> str { if n > 0 { "$n" } else { "" } }
@@ -206,29 +207,29 @@ fn type_into(mut a: App, text: str, ext: Extent) {
         a.at_home { mut h => h.type_in(text) }
         return
     }
-    if a.panels.typing_at() is .Some(i) {
-        a.note = ""
-        a.panels.list[i].typed.push(text)
+    if a.desk.panels.typing_at() is .Some(i) {
+        a.desk.note = ""
+        a.desk.panels.list[i].typed.push(text)
         return
     }
     if a.in_terminal() {
-        a.terms.type_in(text)
+        a.desk.terms.type_in(text)
         return
     }
-    a.editor.type_in(text, ext.edit)
+    a.desk.editor.type_in(text, ext.edit)
 }
 
 /// Text from the clipboard, wherever typing currently goes.
 pub fn App.paste(mut a: App, text: str) {
-    if (a.finder is .Some(_)) || (a.home is .Some(_)) || (a.panels.typing_at() is .Some(_)) {
+    if (a.finder is .Some(_)) || (a.home is .Some(_)) || (a.desk.panels.typing_at() is .Some(_)) {
         type_into(mut a, textbuf.split_lines(text)[0], Extent {})
-    } else if a.in_terminal() { a.paste_terminal(text) } else if a.editor.paste(text) { a.armed = "" }
+    } else if a.in_terminal() { a.paste_terminal(text) } else if a.desk.editor.paste(text) { a.desk.armed = "" }
 }
 
 fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     if a.home is .Some(up) && up.records() {
         let .Some(h) = std.mem.take(mut a.home) else { return }
-        let got = h.record(key, mods, a.commands, a.binds)
+        let got = h.record(key, mods, a.desk.commands, a.desk.binds)
         a.home = .Some(move h)
         if got is .Some((c, chord)) { a.change_keys { mut keys => commands.rebind(mut keys, c, chord) } }
         return
@@ -241,13 +242,13 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
         a.on_finder(.Key { key, mods }, mut asks, ext)
         return
     }
-    let bound = commands.find_binding(a.binds, key, mods) ?? ""
+    let bound = commands.find_binding(a.desk.binds, key, mods) ?? ""
     if a.in_terminal() && terminal.takes(key, mods) && !bound.starts_with("terminal.") {
-        if a.terms.key(key, mods) is .Some(w) { a.grant(w, mut asks) }
+        if a.desk.terms.key(key, mods) is .Some(w) { a.grant(w, mut asks) }
         return
     }
     // A shortcut of the user's own comes before the letter of a menu.
-    if commands.menu_letter(a.menus(), key, mods) is .Some(i) && commands.find_binding(a.binds, key, mods) is .None {
+    if commands.menu_letter(a.menus(), key, mods) is .Some(i) && commands.find_binding(a.desk.binds, key, mods) is .None {
         a.menu = .Some(commands.MenuAt { menu: i })
         return
     }
@@ -255,25 +256,25 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
         home_key(mut a, key, mods, mut asks)
         return
     }
-    if commands.find_binding(a.binds, key, mods) is .Some(run) {
-        a.note = ""
+    if commands.find_binding(a.desk.binds, key, mods) is .Some(run) {
+        a.desk.note = ""
         if !run.is_empty() { a.act(run, "", .None, mut asks, ext) }
         return
     }
-    if a.panels.typing_at() is .Some(i) {
-        if a.panels.field_key(i, key) is .Some(.Act { run, arg, confirm: _, owner }) { a.act(run, arg, owner, mut asks, ext) }
+    if a.desk.panels.typing_at() is .Some(i) {
+        if a.desk.panels.field_key(i, key) is .Some(.Act { run, arg, confirm: _, owner }) { a.act(run, arg, owner, mut asks, ext) }
         return
     }
     if a.in_terminal() {
-        if a.terms.key(key, mods) is .Some(w) { a.grant(w, mut asks) }
+        if a.desk.terms.key(key, mods) is .Some(w) { a.grant(w, mut asks) }
         return
     }
-    a.editor.key(key, mods, ext.edit)
+    a.desk.editor.key(key, mods, ext.edit)
 }
 
 /// Scroll whatever a shift is about: the front tab when it has no name, the terminal, or a panel.
 fn App.shift(mut a: App, to: look.Shift) {
-    if to.what.is_empty() { a.editor.shift(to) } else if to.what == "terminal" { a.terms.shift(to) } else { a.panels.shift(to) }
+    if to.what.is_empty() { a.desk.editor.shift(to) } else if to.what == "terminal" { a.desk.terms.shift(to) } else { a.desk.panels.shift(to) }
 }
 
 pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs } {
@@ -287,15 +288,16 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
         .Text { text, ext } => type_into(mut a, text, ext)
         .Edit(m) => {
             if m is .Press { .. } | .Tab(_) {
-                a.panels.typing = ""
-                a.terms.on = false
+                a.desk.panels.typing = ""
+                a.desk.terms.on = false
             }
-            a.editor.update(move m)
+            a.desk.editor.update(move m)
         }
         .Menu(m) => a.on_menu(move m, mut asks, Extent {})
         .Find(m) => a.on_finder(move m, mut asks, Extent {})
         .Scroll(m) => if a.scroller.update(move m) is .Some(to) { a.shift(to) }
-        .Panels(m) => a.panels.update(move m)
+        .Panels(.Resize { split: .Side, to }) => a.desk.panels.update(.Resize { split: .Side, to: to - a.strip_w() })
+        .Panels(m) => a.desk.panels.update(move m)
         .Terminal(m) => a.on_terminal(move m, mut asks)
         .CloseAt(i) => {
             let _ = a.save_all()
@@ -305,18 +307,18 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
         .Run(cmd) => do_cmd(mut a, cmd, mut asks, Extent {})
         .Refocus => a.lost = false
         .Focus => {
-            if a.project.root.is_empty() { a.started = true }
+            if a.desk.project.root.is_empty() { a.desk.started = true }
             a.reload_files()
             a.tell_all("focus", "")
         }
     }
-    if a.editor.settle() is .Some(m) {
-        project.move_problems(mut a.project.problems, m.path, m.from, m.was, m.now)
+    if a.desk.editor.settle() is .Some(m) {
+        project.move_problems(mut a.desk.project.problems, m.path, m.from, m.was, m.now)
         // New work needs a new warning before anything can discard it.
-        a.armed = ""
-        a.note = ""
+        a.desk.armed = ""
+        a.desk.note = ""
     }
     a.rebuild()
-    if follow is .Some(rows) { for i in 0..a.panels.list.len() { if a.panels.list[i].id == "definitions" { a.panels.list[i].follow(rows) } } }
+    if follow is .Some(rows) { for i in 0..a.desk.panels.list.len() { if a.desk.panels.list[i].id == "definitions" { a.desk.panels.list[i].follow(rows) } } }
 }
 

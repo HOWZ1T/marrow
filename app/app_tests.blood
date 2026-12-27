@@ -1,9 +1,9 @@
 namespace marrow
 
 priv fn with_doc(text: str) -> App {
-    let a = App { project: project.Project { root: "/p", name: "p" }, panels: panels.Panels { list: own_panels() } }
+    let a = App { desk: Desk { project: project.Project { root: "/p", name: "p" }, panels: panels.Panels { list: own_panels() } } }
     a.wire()
-    a.editor.docs.push(editor.Doc.open("/p/main.blood", text))
+    a.desk.editor.docs.push(editor.Doc.open("/p/main.blood", text))
     a
 }
 
@@ -24,37 +24,37 @@ test "saving writes the file, clears the dirty mark and asks for a check" {
         assert a.open_file("/p/main.blood")
         let asks: Vec<Ask> = []
         update(mut a, .Text { text: "x", ext: Extent {} }, mut asks)
-        assert a.editor.docs[0].buf.is_dirty()
+        assert a.desk.editor.docs[0].buf.is_dirty()
         let asked = key(mut a, .Char { ch: 's' }, CTRL)
         assert asked.len() == 1 && (asked[0] is .Check)
         assert std.sys.Fs.read_text("/p/main.blood")? == "xab"
-        assert !a.editor.docs[0].buf.is_dirty()
+        assert !a.desk.editor.docs[0].buf.is_dirty()
     }
 }
 
 test "a file that can't be saved keeps its changes and says so" {
     provide { std.sys.MemFs } {
         let a = with_doc("ab")
-        a.editor.docs[0].path = "/no/such/dir/main.blood"
-        a.editor.docs[0].buf.insert("x", true)
-        a.editor.docs[0].refresh()
+        a.desk.editor.docs[0].path = "/no/such/dir/main.blood"
+        a.desk.editor.docs[0].buf.insert("x", true)
+        a.desk.editor.docs[0].refresh()
         let asked = key(mut a, .Char { ch: 's' }, CTRL)
         assert asked.is_empty()
-        assert a.editor.docs[0].buf.is_dirty()
-        assert a.note == "Can't save main.blood"
+        assert a.desk.editor.docs[0].buf.is_dirty()
+        assert a.desk.note == "Can't save main.blood"
     }
 }
 
 test "closing a changed file takes a second press" {
     provide { std.sys.MemFs } {
         let a = with_doc("ab")
-        a.editor.docs[0].buf.insert("x", true)
-        a.editor.docs[0].refresh()
+        a.desk.editor.docs[0].buf.insert("x", true)
+        a.desk.editor.docs[0].refresh()
         let _ = key(mut a, .Char { ch: 'w' }, CTRL)
-        assert a.editor.docs.len() == 1
-        assert a.note.contains("unsaved")
+        assert a.desk.editor.docs.len() == 1
+        assert a.desk.note.contains("unsaved")
         let _ = key(mut a, .Char { ch: 'w' }, CTRL)
-        assert a.editor.docs.is_empty()
+        assert a.desk.editor.docs.is_empty()
     }
 }
 
@@ -71,20 +71,20 @@ test "the file picker narrows as you type and opens the pick" {
         assert f.picks.len() == 1
         let _ = key(mut a, .Enter, NONE)
         assert a.finder is .None
-        assert a.editor.docs[0].name == "view.blood"
+        assert a.desk.editor.docs[0].name == "view.blood"
     }
 }
 
 priv fn runs(a: App, text: str) -> str {
-    if commands.parse_key(text) is .Some((k, m)) { commands.find_binding(a.binds, k, m) ?? "" } else { "unreadable" }
+    if commands.parse_key(text) is .Some((k, m)) { commands.find_binding(a.desk.binds, k, m) ?? "" } else { "unreadable" }
 }
 
 test "every built-in key can be read and runs its own command" {
     provide { std.sys.MemFs } {
         let a = App.open("/p", "p")
         for b in built() { for k in b.keys.split(" ") { if !k.is_empty() { assert runs(a, k) == b.id } } }
-        assert commands.find_binding(a.binds, .Char { ch: 'P' }, ui.Mods { cmd: true, shift: true }) == .Some("find.command")
-        assert commands.find_binding(a.binds, .Char { ch: 'k' }, NONE) is .None
+        assert commands.find_binding(a.desk.binds, .Char { ch: 'P' }, ui.Mods { cmd: true, shift: true }) == .Some("find.command")
+        assert commands.find_binding(a.desk.binds, .Char { ch: 'k' }, NONE) is .None
         assert commands.parse_key("ctrl+nonsense") is .None
         assert commands.parse_key("hyper+a") is .None
     }
@@ -96,18 +96,18 @@ test "settings move panels, change keys and colors, and survive mistakes" {
         std.sys.write_text("/c/settings.json", r##"{"theme":"light","layout":{"left":["definitions"],"left-bottom":[],"right":["files"]},"keys":{"ctrl+g":"find.file","ctrl+p":""},"colors":{"accent":"#ff0000","nope":"#000000","bad":"red"}}"##)?
         let a = App.with("/p", "p", "/c")
         assert a.light
-        assert a.panels.list[a.panels.in_slot(a.settings.layout, .Left)[0]].id == "definitions"
-        assert a.panels.in_slot(a.settings.layout, .LeftBottom).is_empty()
-        assert a.panels.list[a.panels.in_slot(a.settings.layout, .Right)[0]].id == "files"
+        assert a.desk.panels.list[a.desk.panels.in_slot(a.settings.layout, .Left)[0]].id == "definitions"
+        assert a.desk.panels.in_slot(a.settings.layout, .LeftBottom).is_empty()
+        assert a.desk.panels.list[a.desk.panels.in_slot(a.settings.layout, .Right)[0]].id == "files"
         assert runs(a, "Ctrl+G") == "find.file"
         assert runs(a, "Ctrl+P") == ""
-        for c in a.commands { if c.id == "find.file" { assert commands.key_for(c, a.settings.chosen()) == "ctrl+g" } }
+        for c in a.desk.commands { if c.id == "find.file" { assert commands.key_for(c, a.settings.chosen()) == "ctrl+g" } }
         assert a.palette().accent == look.rgb(0xff0000)
         assert a.palette().bad == look.Palette.light().bad
 
         std.sys.write_text("/c/settings.json", "{oops")?
         a.load_config()
-        assert a.note.contains("isn't valid")
+        assert a.desk.note.contains("isn't valid")
         assert runs(a, "Ctrl+P") == "find.file"
     }
 }
@@ -115,13 +115,13 @@ test "settings move panels, change keys and colors, and survive mistakes" {
 test "the first settings file is valid and changes nothing" {
     provide { std.sys.MemFs } {
         let a = App.with("/p", "p", "/c")
-        let before = a.panels.in_slot(a.settings.layout, .Bottom).len()
+        let before = a.desk.panels.in_slot(a.settings.layout, .Bottom).len()
         let asks: Vec<Ask> = []
         a.act("settings.open", "", .None, mut asks, Extent {})
-        assert a.editor.docs[0].name == "settings.json"
+        assert a.desk.editor.docs[0].name == "settings.json"
         a.load_config()
-        assert a.note.is_empty()
-        assert a.panels.in_slot(a.settings.layout, .Bottom).len() == before
+        assert a.desk.note.is_empty()
+        assert a.desk.panels.in_slot(a.settings.layout, .Bottom).len() == before
         assert a.theme == "system"
     }
 }
@@ -132,12 +132,12 @@ test "find selects matches in turn and escape leaves the caret there" {
         let _ = key(mut a, .Char { ch: 'f' }, CTRL)
         let asks: Vec<Ask> = []
         update(mut a, .Text { text: "cat", ext: Extent {} }, mut asks)
-        assert a.editor.docs[0].buf.main().start() == textbuf.Pos { line: 0, col: 0 }
+        assert a.desk.editor.docs[0].buf.main().start() == textbuf.Pos { line: 0, col: 0 }
         let _ = key(mut a, .Enter, NONE)
-        assert a.editor.docs[0].buf.main().start() == textbuf.Pos { line: 2, col: 0 }
+        assert a.desk.editor.docs[0].buf.main().start() == textbuf.Pos { line: 2, col: 0 }
         let _ = key(mut a, .Escape, NONE)
-        assert a.editor.search is .None
-        assert a.editor.docs[0].buf.copy_text() == "Cat"
+        assert a.desk.editor.search is .None
+        assert a.desk.editor.docs[0].buf.copy_text() == "Cat"
     }
 }
 
@@ -146,13 +146,13 @@ test "problems open their file even when it's named from a folder above" {
         std.sys.Fs.make_dir_all("/w/app")?
         std.sys.write_text("/w/app/main.blood", "a\nb\nc")?
         let a = App.open("/w/app", "app")
-        a.project.problems = [project.Problem { file: "app/main.blood", line: 2, col: 1, message: "no" }]
+        a.desk.project.problems = [project.Problem { file: "app/main.blood", line: 2, col: 1, message: "no" }]
         a.find_problems()
         let _ = key(mut a, .F { n: 8 }, NONE)
-        assert a.editor.docs[0].path == "/w/app/main.blood"
-        assert a.editor.docs[0].buf.main().head == textbuf.Pos { line: 2, col: 1 }
-        assert a.project.problems[0].is_in(a.editor.docs[0].path)
-        assert !a.project.problems[0].is_in("/w/app/other.blood")
+        assert a.desk.editor.docs[0].path == "/w/app/main.blood"
+        assert a.desk.editor.docs[0].buf.main().head == textbuf.Pos { line: 2, col: 1 }
+        assert a.desk.project.problems[0].is_in(a.desk.editor.docs[0].path)
+        assert !a.desk.project.problems[0].is_in("/w/app/other.blood")
     }
 }
 
@@ -160,13 +160,13 @@ test "the caret stays in sight" {
     let a = with_doc("x\n".replace("x", "line") )
     let many: str = ""
     for _ in 0..200u64 { many.push("line\n") }
-    a.editor.docs[0] = editor.Doc.open("/p/main.blood", many)
+    a.desk.editor.docs[0] = editor.Doc.open("/p/main.blood", many)
     provide { std.sys.MemFs } {
         let _ = key(mut a, .End, CTRL)
-        let first = a.editor.docs[0].top.to_u64()
+        let first = a.desk.editor.docs[0].top.to_u64()
         assert first <= 200 && 200 < first + 30
         let _ = key(mut a, .Home, CTRL)
-        assert a.editor.docs[0].top == 0.0
+        assert a.desk.editor.docs[0].top == 0.0
     }
 }
 
@@ -185,13 +185,13 @@ test "highlighter marks after an edit match a fresh file" {
 test "quitting warns once, and again after more work" {
     provide { std.sys.MemFs } {
         let a = with_doc("ab")
-        a.editor.docs[0].refresh()
+        a.desk.editor.docs[0].refresh()
         let asks: Vec<Ask> = []
         update(mut a, .Text { text: "x", ext: Extent {} }, mut asks)
         assert key(mut a, .Char { ch: 'q' }, CTRL).is_empty()
-        assert a.note.contains("unsaved")
+        assert a.desk.note.contains("unsaved")
         update(mut a, .Text { text: "y", ext: Extent {} }, mut asks)
-        assert a.note.is_empty()
+        assert a.desk.note.is_empty()
         assert key(mut a, .Char { ch: 'q' }, CTRL).is_empty()
         let asked = key(mut a, .Char { ch: 'q' }, CTRL)
         assert asked.len() == 1 && (asked[0] is .Quit)
@@ -221,13 +221,13 @@ test "coming back to the window takes in outside changes, but never over unsaved
         std.sys.write_text("/p/b.blood", "two")?
         let a = App.open("/p", "p")
         assert a.open_file("/p/a.blood") && a.open_file("/p/b.blood")
-        a.editor.docs[1].buf.insert("mine ", true)
+        a.desk.editor.docs[1].buf.insert("mine ", true)
         std.sys.write_text("/p/a.blood", "one!")?
         std.sys.write_text("/p/b.blood", "two!")?
         let asks: Vec<Ask> = []
         update(mut a, .Focus, mut asks)
-        assert a.editor.docs[0].buf.to_text() == "one!" && !a.editor.docs[0].buf.is_dirty()
-        assert a.editor.docs[1].buf.to_text() == "mine two"
+        assert a.desk.editor.docs[0].buf.to_text() == "one!" && !a.desk.editor.docs[0].buf.is_dirty()
+        assert a.desk.editor.docs[1].buf.to_text() == "mine two"
     }
 }
 

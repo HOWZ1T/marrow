@@ -12,16 +12,16 @@ test "the terminal opens, takes the keyboard and gives it back" {
         r.send(.Commit { text: "ls" })
         // Ctrl+S would save. Here it's the program's.
         r.send(.Key { key: .Char { ch: 's' }, mods: ui.Mods { cmd: true } })
-        assert std.text.from_utf8_lossy(r.held.app.terms.list[0].out.view_of()) == "ls\x13"
-        assert !r.held.app.editor.docs[0].buf.is_dirty()
+        assert std.text.from_utf8_lossy(r.held.app.desk.terms.list[0].out.view_of()) == "ls\x13"
+        assert !r.held.app.desk.editor.docs[0].buf.is_dirty()
         // A press in the code moves the keyboard there.
         r.click(code_id(), 200.0, 10.0)
         r.send(.Commit { text: "x" })
-        assert r.held.app.editor.docs[0].buf.is_dirty()
+        assert r.held.app.desk.editor.docs[0].buf.is_dirty()
         r.send(.Key { key: .Char { ch: '`' }, mods: ui.Mods { cmd: true } })
-        assert r.held.app.in_terminal() && r.held.app.terms.list.len() == 1
+        assert r.held.app.in_terminal() && r.held.app.desk.terms.list.len() == 1
         r.send(.Key { key: .Char { ch: '`' }, mods: ui.Mods { cmd: true } })
-        assert !r.held.app.in_terminal() && !r.held.app.panels.panel_open
+        assert !r.held.app.in_terminal() && !r.held.app.desk.panels.panel_open
     }
 }
 
@@ -33,28 +33,28 @@ test "a real shell answers, learns the size and ends" {
         a.settings.shell = "/bin/sh"
         let asks: Vec<Ask> = []
         a.act("terminal.run", "stty size; echo a\\bc | tr -d b", .None, mut asks, Extent {})
-        let c = Crew.new()
+        let c = Crew.new(0)
         for k in asks { if k is .Shell(id) { assert c.open_shell(mut a, id) == "" } }
-        let _ = a.terms.fit(vt.GridSize { rows: 9, cols: 61 })
+        let _ = a.desk.terms.fit(vt.GridSize { rows: 9, cols: 61 })
         let saw = false
         for _ in 0..300u64 {
             let _ = c.serve(mut a)
-            let text = a.terms.list[0].screen.format_plain(100)
+            let text = a.desk.terms.list[0].screen.format_plain(100)
             if text.contains("9 61") && text.contains("\na") {
                 saw = true
                 break
             }
             std.sys.Clock.sleep(std.time.millis(10))
         }
-        a.terms.type_in("exit\r")
+        a.desk.terms.type_in("exit\r")
         for _ in 0..300u64 {
             let _ = c.serve(mut a)
-            if a.terms.list.is_empty() { break }
+            if a.desk.terms.list.is_empty() { break }
             std.sys.Clock.sleep(std.time.millis(10))
         }
         let left = c.shells.len()
         Crew.close(move c)
         assert saw
-        assert a.terms.list.is_empty() && left == 0
+        assert a.desk.terms.list.is_empty() && left == 0
     }
 }

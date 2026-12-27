@@ -82,26 +82,6 @@ test "a list of projects that can't be read is an empty one" {
     }
 }
 
-test "leaving unsaved work for another project takes a second press" {
-    provide { std.sys.MemFs } {
-        let first = started()
-        let _ = try std.sys.write_text("/u/code/ledger/main.blood", "fn a() {}")
-        let a = App.with("/u/code/ledger", "ledger", "/cfg")
-        a.user = first.user.clone()
-        a.settings.autosave = false
-        let _ = a.open_file("/u/code/ledger/main.blood")
-        write(mut a, "x")
-        let _ = doing(mut a, "project.recent", "")
-        assert opens(doing(mut a, "project.open", "/u/code/parser")) == ""
-        assert trouble(a) == "main.blood has unsaved changes. Open it again to discard them."
-        assert opens(doing(mut a, "project.open", "/u/code/parser")) == "/u/code/parser"
-        // Its own project is only a step back, with the work as it was.
-        assert opens(doing(mut a, "project.open", "/u/code/ledger")) == ""
-        assert a.home is .None
-        assert a.editor.docs[0].buf.is_dirty()
-    }
-}
-
 test "the form says what's wrong before anything is made" {
     provide { std.sys.MemFs } {
         let a = started()
@@ -177,7 +157,7 @@ test "code keys do nothing while the start screen is up" {
         let _ = doing(mut a, "project.recent", "")
         write(mut a, "zzz")
         let _ = tap(mut a, .Enter)
-        assert !a.editor.docs[0].buf.is_dirty()
+        assert !a.desk.editor.docs[0].buf.is_dirty()
         let _ = tap(mut a, .Escape)
         let _ = tap(mut a, .Escape)
         assert a.home is .None

@@ -6,8 +6,7 @@ in the same commit that finishes it. That commit gets a tag, so any feature is a
 
 ## In progress
 
-- [ ] **Several projects at once.** Several projects open in one window, each with its own files, checks, terminals and Git,
-  and one list of the work waiting in all of them.
+Nothing right now.
 
 ## Todo
 
@@ -33,6 +32,21 @@ How each one works is in [docs/agent-review.md](docs/agent-review.md).
 - [ ] **Contract first.** The agent proposes signatures, access and test names. You approve those before it writes code.
 - [ ] **Finish.** A summary, a commit of the accepted pieces, and going back to before any round.
 
+### Everyday editing
+
+- [ ] **Run, build and debug buttons** at the top right, for the program or test you're on. Debug joins them when there's a
+  debugger.
+- [ ] **Right-click menus** that fit what's under the pointer, and that plugins can add to.
+  - In code: go to definition, find usages, rename, and the actions that fit there.
+  - In the file tree: new, rename, cut, copy, paste, delete, and leave out of coverage or count again.
+  - On tabs, definitions, problems, tests, proposals and projects: what you can do with each.
+- [ ] **Go to definition and find usages**, across files. `blood show --callers` can answer the second.
+- [ ] **Rename across files**, checked by the compiler.
+- [ ] **New, rename, move and delete files**, from the file tree and the File menu.
+- [ ] **Docs where you need them.** A function's doc comment shown as formatted text: when you point at its name, and in place
+  of the raw comment lines above it if you like.
+- [ ] **Completion.** Names, fields and methods as you type, with their docs.
+
 ### Debugger
 
 On Windows, Blood doesn't write the line information that ordinary debuggers need. Before the first of these starts, a
@@ -53,16 +67,14 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ### Also planned
 
-- [ ] **Find references**, now that `blood show --callers` can answer it.
-- [ ] **Rename across files**, checked by the compiler.
-- [ ] **New, rename and delete files** in the file tree and the File menu.
-- [ ] **Completion.**
 - [ ] **Vim mode.**
 - [ ] **Pictures in the Markdown preview.**
 - [ ] **Git branches and staging part of a file.**
 
 ## Done
 
+- [x] **Several projects at once.** Several projects open in one window, each with its own files, checks, terminals and Git
+  that keep going, and one list of the agents' work in all of them. `done/several-projects`
 - [x] **Test coverage.** How much of each file and folder your tests run, a line down every block that ran or didn't, and a
   key that goes to the next code no test runs. `done/coverage`
 - [x] **Terminals.** As many as you like in the bottom panel, for shells, full-screen programs and agents. `done/terminal`

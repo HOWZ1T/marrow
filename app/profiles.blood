@@ -21,7 +21,7 @@ fn App.change_keys(mut a: App, f: |mut Map<str, str>|) needs { std.sys.Fs } {
 fn App.keys_act(mut a: App, run: str, arg: str) -> bool needs { std.sys.Fs } {
     match run {
         "keys.reset" => {
-            let c = commands.named(a.commands, arg) ?? return true
+            let c = commands.named(a.desk.commands, arg) ?? return true
             a.at_home { mut h =>
                 h.trouble = ""
                 h.short.recording = ""

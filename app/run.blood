@@ -72,18 +72,27 @@ const TERMINAL: [(str, str, str); 4] = [
     ("terminal.close", "Close terminal", "")
 ]
 
+/// Commands about the open projects, which `App.desk_act` runs. `project.1` to `project.9` go to one by its place.
+const DESKS: [(str, str, str); 3] = [
+    ("project.close", "Close this project", "Ctrl+Shift+W")
+    ("project.next", "Next project", "")
+    ("project.previous", "Previous project", "")
+]
+
 /// Gather every command and key: the IDE's, one to show each panel, then the plugins'.
 pub fn App.wire(mut a: App) {
     let out: Vec<commands.Command> = []
     for b in built() { out.push(commands.Command { id: b.id.clone(), label: b.label.clone(), keys: b.keys.clone() }) }
-    for p in a.panels.list {
+    for p in a.desk.panels.list {
         let keys: str = match p.id { "problems" => "Ctrl+Shift+M", "tests" => "Ctrl+Shift+Y", _ => "" }
         out.push(commands.Command { id: "show.${p.id}", label: "Show ${p.title}", keys: move keys })
     }
     for c in TERMINAL { out.push(commands.Command { id: c.0.clone(), label: c.1.clone(), keys: c.2.clone() }) }
-    for c in a.plugin_commands { out.push(c.clone()) }
-    a.binds = commands.bind_all(a.settings.chosen(), out)
-    a.commands = move out
+    for c in DESKS { out.push(commands.Command { id: c.0.clone(), label: c.1.clone(), keys: c.2.clone() }) }
+    for n in 1..10u64 { out.push(commands.Command { id: "project.$n", label: "Go to project $n", keys: "Alt+$n" }) }
+    for c in a.desk.plugin_commands { out.push(c.clone()) }
+    a.desk.binds = commands.bind_all(a.settings.chosen(), out)
+    a.desk.commands = move out
 }
 
 /// Run a command by name. The IDE's come first, then the plugin it came from, then whichever
@@ -95,23 +104,23 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             return
         }
     }
-    if a.home_act(run, arg, mut asks) || a.terminal_act(run, arg, mut asks) { return }
+    if a.desk_act(run, arg, mut asks) || a.home_act(run, arg, mut asks) || a.terminal_act(run, arg, mut asks) { return }
     if run.starts_with("show.") {
-        a.panels.show(mut a.settings.layout, run[5..run.len()].clone())
+        a.desk.panels.show(mut a.settings.layout, run[5..run.len()].clone())
         return
     }
     match run {
-        "panel.reveal" => a.panels.reveal(mut a.settings.layout, arg)
-        "panel.fold" => a.panels.fold(arg)
+        "panel.reveal" => a.desk.panels.reveal(mut a.settings.layout, arg)
+        "panel.fold" => a.desk.panels.fold(arg)
         "panel.type" => {
-            a.panels.type_in(mut a.settings.layout, arg)
-            a.terms.on = false
-            a.editor.search = .None
+            a.desk.panels.type_in(mut a.settings.layout, arg)
+            a.desk.terms.on = false
+            a.desk.editor.search = .None
         }
         "files.toggle" => {
-            for i in 0..a.project.tree.len() {
-                if a.project.tree[i].path == arg {
-                    toggle_dir(mut a.project.tree, i)
+            for i in 0..a.desk.project.tree.len() {
+                if a.desk.project.tree[i].path == arg {
+                    toggle_dir(mut a.desk.project.tree, i)
                     break
                 }
             }
@@ -119,14 +128,14 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
         "go.file" => { let _ = a.open_file(arg) }
         "clip.copy" => {
             asks.push(.WriteClip(arg.clone()))
-            a.note = "Copied"
+            a.desk.note = "Copied"
         }
         "app.browse" => asks.push(.Url(arg.clone()))
-        "app.about" => a.note = "Marrow $VERSION, an IDE for Blood written in Blood"
+        "app.about" => a.desk.note = "Marrow $VERSION, an IDE for Blood written in Blood"
         "window.open" => asks.push(.Window(arg.clone()))
-        "go.line" => if a.editor.has_doc() {
+        "go.line" => if a.desk.editor.has_doc() {
             let line = words.less_one(words.number(arg) ?? 1)
-            a.editor.go(line, 0)
+            a.desk.editor.go(line, 0)
         }
         "go.place" => {
             let (file, line, col) = project.read_place(arg)
@@ -135,36 +144,36 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
         "go.test" => go_to_test(mut a, arg)
         "theme.use" => use_theme(mut a, arg, mut asks)
         "plugins.start" => {
-            for i in 0..a.plugins.len() {
-                if a.plugins[i].name != arg { continue }
-                if a.plugins[i].live { a.plugins[i].live = false }
-                a.plugins[i].on = true
-                a.plugins[i].why = ""
+            for i in 0..a.desk.plugins.len() {
+                if a.desk.plugins[i].name != arg { continue }
+                if a.desk.plugins[i].live { a.desk.plugins[i].live = false }
+                a.desk.plugins[i].on = true
+                a.desk.plugins[i].why = ""
             }
             asks.push(.Plugins { fresh: false })
         }
         "plugins.stop" => {
-            for i in 0..a.plugins.len() { if a.plugins[i].name == arg { a.plugins[i].on = false } }
+            for i in 0..a.desk.plugins.len() { if a.desk.plugins[i].name == arg { a.desk.plugins[i].on = false } }
             asks.push(.Plugins { fresh: false })
         }
         _ => {
             let to = owner
-            if to is .None { for c in a.commands { if c.id == run { to = c.owner } } }
+            if to is .None { for c in a.desk.commands { if c.id == run { to = c.owner } } }
             let .Some(i) = to else {
-                a.note = "No command is called $run"
+                a.desk.note = "No command is called $run"
                 return
             }
             let e = a.event("run")
             e.run = run.clone()
             e.arg = arg.clone()
-            if a.editor.has_doc() {
-                let c = a.editor.docs[a.editor.active].buf.main()
-                e.path = a.editor.docs[a.editor.active].path.clone()
+            if a.desk.editor.has_doc() {
+                let c = a.desk.editor.docs[a.desk.editor.active].buf.main()
+                e.path = a.desk.editor.docs[a.desk.editor.active].path.clone()
                 e.line = c.head.line + 1
                 e.col = c.head.col + 1
-                if !c.is_empty() { e.text = a.editor.docs[a.editor.active].buf.text_in(c.start(), c.end()) }
+                if !c.is_empty() { e.text = a.desk.editor.docs[a.desk.editor.active].buf.text_in(c.start(), c.end()) }
             }
-            a.outbox.push((i, e.encode()))
+            a.desk.outbox.push((i, e.encode()))
         }
     }
 }
@@ -172,13 +181,11 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
 fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
     match cmd {
         .Quit => {
-            let _ = a.save_all()
-            for d in a.editor.docs {
-                if d.buf.is_dirty() && a.armed != "quit" {
-                    a.armed = "quit"
-                    a.note = "${d.name} has unsaved changes. Quit again to discard them."
-                    return
-                }
+            let file = a.unsaved()
+            if !file.is_empty() && a.desk.armed != "quit" {
+                a.desk.armed = "quit"
+                a.desk.note = "$file has unsaved changes. Quit again to discard them."
+                return
             }
             asks.push(.Quit)
         }
@@ -186,11 +193,11 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
         .FindCommand => open_finder(mut a, .Commands)
         .FindSymbol => open_finder(mut a, .Symbols)
         .FindTheme => open_finder(mut a, .Themes)
-        .ToggleSide => a.panels.side_open = !a.panels.side_open
-        .TogglePanel => a.panels.panel_open = !a.panels.panel_open
+        .ToggleSide => a.desk.panels.side_open = !a.desk.panels.side_open
+        .TogglePanel => a.desk.panels.panel_open = !a.desk.panels.panel_open
         .RunChecks => {
             // The one at the start isn't the user's doing.
-            a.asked = a.started
+            a.desk.asked = a.desk.started
             asks.push(.Check)
         }
         .Reload => a.reload_files()
@@ -213,28 +220,28 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
         .NextProblem => next_problem(mut a)
         .Save => if a.save() {
             asks.push(.Check)
-            if a.editor.docs[a.editor.active].path == settings_path(a.config) {
+            if a.desk.editor.docs[a.desk.editor.active].path == settings_path(a.config) {
                 a.load_config()
-                for i in 0..a.plugins.len() { a.plugins[i].on = !a.settings.off.contains(a.plugins[i].name) && a.plugins[i].why.is_empty() }
+                for i in 0..a.desk.plugins.len() { a.desk.plugins[i].on = !a.settings.off.contains(a.desk.plugins[i].name) && a.desk.plugins[i].why.is_empty() }
                 asks.push(.Plugins { fresh: false })
                 asks.push(.Theme)
             }
         }
         .CloseTab => {
-            let i = a.editor.active
+            let i = a.desk.editor.active
             let _ = a.save_all()
             close_tab(mut a, i)
         }
-        .NextTab => a.editor.step(true)
-        .PrevTab => a.editor.step(false)
-        .Search => if a.editor.on_page() { a.note = "Find works in code, not in a preview" } else if a.editor.has_doc() {
-            a.panels.typing = ""
-            a.editor.find()
+        .NextTab => a.desk.editor.step(true)
+        .PrevTab => a.desk.editor.step(false)
+        .Search => if a.desk.editor.on_page() { a.desk.note = "Find works in code, not in a preview" } else if a.desk.editor.has_doc() {
+            a.desk.panels.typing = ""
+            a.desk.editor.find()
         }
-        .NextHit => a.editor.step_hit(true)
-        .PrevHit => a.editor.step_hit(false)
+        .NextHit => a.desk.editor.step_hit(true)
+        .PrevHit => a.desk.editor.step_hit(false)
         .Paste => asks.push(.ReadClip)
-        .Edit(what) => if a.editor.run(what, ext.edit) is .Some(text) { asks.push(.WriteClip(text)) }
+        .Edit(what) => if a.desk.editor.run(what, ext.edit) is .Some(text) { asks.push(.WriteClip(text)) }
     }
 }
 
@@ -242,14 +249,14 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
 fn press_act(mut a: App, run: str, arg: str, confirm: str, owner: Option<u64>, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     if !confirm.is_empty() {
         let key = "act:$run:$arg"
-        if a.armed != key {
-            a.armed = move key
-            a.note = confirm.clone()
+        if a.desk.armed != key {
+            a.desk.armed = move key
+            a.desk.note = confirm.clone()
             return
         }
     }
-    a.note = ""
-    a.armed = ""
+    a.desk.note = ""
+    a.desk.armed = ""
     a.act(run, arg, owner, mut asks, Extent {})
 }
 

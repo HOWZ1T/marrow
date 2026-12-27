@@ -16,26 +16,26 @@ test "a file saves itself once typing pauses" {
     provide { std.sys.MemFs } {
         let a = two_files()
         assert !a.autosave(SECOND)
-        a.editor.docs[1].buf.type_text("x")
+        a.desk.editor.docs[1].buf.type_text("x")
         assert !a.autosave(2 * SECOND)
-        a.editor.docs[1].buf.type_text("y")
+        a.desk.editor.docs[1].buf.type_text("y")
         assert !a.autosave(2 * SECOND + SECOND / 2)
         assert !a.autosave(3 * SECOND)
         assert a.autosave(4 * SECOND)
         assert std.sys.Fs.read_text("/p/a.blood")? == "xya"
-        assert !a.editor.docs[1].buf.is_dirty() && !a.autosave(9 * SECOND)
+        assert !a.desk.editor.docs[1].buf.is_dirty() && !a.autosave(9 * SECOND)
         // Undo still goes back past a save.
-        assert a.editor.docs[1].buf.undo_step()
+        assert a.desk.editor.docs[1].buf.undo_step()
     }
 }
 
 test "leaving a tab or the window saves at once" {
     provide { std.sys.MemFs } {
         let a = two_files()
-        a.editor.docs[1].buf.type_text("x")
-        a.editor.active = 0
+        a.desk.editor.docs[1].buf.type_text("x")
+        a.desk.editor.active = 0
         assert a.autosave(SECOND)
-        a.editor.docs[0].buf.type_text("x")
+        a.desk.editor.docs[0].buf.type_text("x")
         assert !a.autosave(SECOND)
         a.focused = false
         assert a.autosave(SECOND)
@@ -46,14 +46,14 @@ test "leaving a tab or the window saves at once" {
 test "it never writes over what something else changed, and says so once" {
     provide { std.sys.MemFs } {
         let a = two_files()
-        a.editor.docs[1].buf.type_text("x")
+        a.desk.editor.docs[1].buf.type_text("x")
         std.sys.write_text("/p/a.blood", "theirs")?
         a.focused = false
         assert !a.autosave(SECOND)
         assert std.sys.Fs.read_text("/p/a.blood")? == "theirs"
-        assert a.note.contains("changed on disk") && a.editor.docs[1].buf.is_dirty()
-        a.note = ""
-        assert !a.autosave(5 * SECOND) && a.note == ""
+        assert a.desk.note.contains("changed on disk") && a.desk.editor.docs[1].buf.is_dirty()
+        a.desk.note = ""
+        assert !a.autosave(5 * SECOND) && a.desk.note == ""
     }
 }
 
@@ -61,7 +61,7 @@ test "off means off, and settings.json is never saved by itself" {
     provide { std.sys.MemFs } {
         let a = two_files()
         a.settings.autosave = false
-        a.editor.docs[1].buf.type_text("x")
+        a.desk.editor.docs[1].buf.type_text("x")
         a.focused = false
         assert !a.autosave(SECOND) && !a.save_all()
         a.settings.autosave = true
@@ -69,7 +69,7 @@ test "off means off, and settings.json is never saved by itself" {
         std.sys.write_text("/cfg/settings.json", "{}")?
         let _ = a.save_all()
         let _ = a.open_file("/cfg/settings.json")
-        a.editor.docs[a.editor.active].buf.type_text("x")
+        a.desk.editor.docs[a.desk.editor.active].buf.type_text("x")
         assert !a.save_all()
         assert std.sys.Fs.read_text("/cfg/settings.json")? == "{}"
     }
@@ -78,10 +78,10 @@ test "off means off, and settings.json is never saved by itself" {
 test "closing a tab saves instead of asking" {
     provide { std.sys.MemFs } {
         let a = two_files()
-        a.editor.docs[1].buf.type_text("x")
+        a.desk.editor.docs[1].buf.type_text("x")
         let asks: Vec<Ask> = []
         update(mut a, .Run(.CloseTab), mut asks)
-        assert a.editor.docs.len() == 1
+        assert a.desk.editor.docs.len() == 1
         assert std.sys.Fs.read_text("/p/a.blood")? == "xa"
     }
 }

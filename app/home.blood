@@ -43,8 +43,8 @@ pub fn forget(config: str, path: str) needs { std.sys.Fs } {
 /// Show a page of the start screen.
 pub fn App.go_home(mut a: App, page: start.Page) needs { std.sys.Fs } {
     a.finder = .None
-    a.panels.typing = ""
-    a.note = ""
+    a.desk.panels.typing = ""
+    a.desk.note = ""
     if a.home is .None {
         let h = start.Home { recents: load_recents(a.config), now: a.now }
         for r in h.recents { if !(std.sys.Fs.exists(r.path) ?? false) { h.missing.push(r.path.clone()) } }
@@ -65,32 +65,23 @@ fn App.at_home(mut a: App, f: |mut start.Home|) {
 
 /// Back to the project, or to the list of projects when none is open.
 fn App.leave_home(mut a: App) needs { std.sys.Fs } {
-    if a.project.root.is_empty() { a.go_home(.Projects) } else { a.home = .None }
+    if a.desk.project.root.is_empty() { a.go_home(.Projects) } else { a.home = .None }
 }
 
 fn App.complain(mut a: App, why: str) {
-    if a.home is .Some(_) { a.at_home { mut h => h.trouble = why.clone() } } else { a.note = why.clone() }
+    if a.home is .Some(_) { a.at_home { mut h => h.trouble = why.clone() } } else { a.desk.note = why.clone() }
 }
 
-/// Ask to open a project. Unsaved work in this one needs a second press.
+/// Ask to open a project, or to show it when it's open already.
 fn App.ask_open(mut a: App, path: str, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     let full = words.tidy_path(a.user, path)
     if (try std.sys.Fs.list(full)).is_err() {
         a.complain("There's no folder at ${words.short_path(a.user, full)}")
         return
     }
-    if full == a.project.root {
-        a.home = .None
+    if a.desk_at(full) is .Some(id) {
+        asks.push(.Go(id))
         return
-    }
-    let _ = a.save_all()
-    let key = "leave:$full"
-    for i in 0..a.editor.docs.len() {
-        if a.editor.docs[i].buf.is_dirty() && a.armed != key {
-            a.armed = move key
-            a.complain("${a.editor.docs[i].name} has unsaved changes. Open it again to discard them.")
-            return
-        }
     }
     asks.push(.Project { path: move full, file: "" })
 }
@@ -107,11 +98,6 @@ fn App.ask_create(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     if why.is_empty() && (place.is_empty() || (try std.sys.Fs.list(place)).is_err()) { why = "There's no folder at ${words.short_path(a.user, place)}" }
     if why.is_empty() && (std.sys.Fs.exists(path) ?? false) { why = "There's already something at ${words.short_path(a.user, path)}" }
     a.home = .Some(move h)
-    let key = "leave:$path"
-    if why.is_empty() && a.armed != key {
-        for d in a.editor.docs { if d.buf.is_dirty() { why = "${d.name} has unsaved changes. Create it again to discard them." } }
-        if !why.is_empty() { a.armed = move key }
-    }
     if !why.is_empty() {
         a.complain(why)
         return
@@ -125,7 +111,7 @@ fn works_at_home(run: str) -> bool {
 }
 
 fn home_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut asks: Vec<Ask>) needs { std.sys.Fs } {
-    if commands.find_binding(a.binds, key, mods) is .Some(run) {
+    if commands.find_binding(a.desk.binds, key, mods) is .Some(run) {
         if works_at_home(run) { a.act(run, "", .None, mut asks, Extent {}) }
         else if run == "edit.paste" { asks.push(.ReadClip) }
         return
@@ -191,18 +177,18 @@ pub fn has_package(root: str) -> bool needs { std.sys.Fs } {
 /// What the start screen shows that comes from elsewhere.
 fn App.around(a: App) -> start.Around {
     let have: Vec<(str, str, settings.Slot)> = []
-    for p in a.panels.list {
+    for p in a.desk.panels.list {
         let slot = match a.settings.layout.place(p.id) { .Some((s, _)) => s, .None => p.slot }
         have.push((p.id.clone(), if p.id == "files" { "Files" } else { p.title.clone() }, slot))
     }
     let addons: Vec<start.Addon> = []
-    for g in a.plugins {
+    for g in a.desk.plugins {
         let state: str = if g.run.is_empty() { "Theme" } else if !g.why.is_empty() { "Stopped: ${g.why}" } else if g.live { "Running" } else if a.settings.off.contains(g.name) { "Off" } else { "Runs when a project is open" }
         addons.push(start.Addon { name: g.name.clone(), state, runs: !g.run.is_empty() })
     }
     start.Around {
-        user: a.user.clone(), file: settings_path(a.config), back: if a.project.root.is_empty() { "" } else { a.project.name.clone() }
+        user: a.user.clone(), file: settings_path(a.config), back: if a.desk.project.root.is_empty() { "" } else { a.desk.project.name.clone() }
         settings: a.settings.clone(), themes: a.themes.map { t => t.name.clone() }, places: settings.placeable(have, a.settings.layout)
-        plugins: move addons, commands: a.commands.clone()
+        plugins: move addons, commands: a.desk.commands.clone()
     }
 }

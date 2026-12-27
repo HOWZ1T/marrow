@@ -47,12 +47,12 @@ test "clicking a file opens it, and typing goes straight to the code" {
     provide { std.sys.MemFs } {
         let r = Rig.open("fn a() {}\nfn b() {}")
         r.click(row("files", 1), 30.0, 10.0)
-        assert r.held.app.editor.docs.len() == 1
-        assert r.held.app.editor.docs[0].name == "main.blood"
+        assert r.held.app.desk.editor.docs.len() == 1
+        assert r.held.app.desk.editor.docs[0].name == "main.blood"
         r.send(.Commit { text: "x" })
-        assert r.held.app.editor.docs[0].buf.to_text() == "xfn a() {}\nfn b() {}"
+        assert r.held.app.desk.editor.docs[0].buf.to_text() == "xfn a() {}\nfn b() {}"
         r.send(.Key { key: .Enter })
-        assert r.held.app.editor.docs[0].buf.lines.len() == 3
+        assert r.held.app.desk.editor.docs[0].buf.lines.len() == 3
     }
 }
 
@@ -61,7 +61,7 @@ test "clicking a definition jumps to it" {
         let r = Rig.open("fn a() {}\n\nfn b() {}")
         r.click(row("files", 1), 30.0, 10.0)
         r.click(row("definitions", 2), 30.0, 10.0)
-        assert r.held.app.editor.docs[0].buf.main().head == textbuf.Pos { line: 2, col: 0 }
+        assert r.held.app.desk.editor.docs[0].buf.main().head == textbuf.Pos { line: 2, col: 0 }
     }
 }
 
@@ -73,12 +73,12 @@ test "a click lands on the character under it and a drag selects" {
         let cw = r.scene.draft.measure_text("MMMMMMMMMM", look.mono(14.0)) / 10.0
         let x0 = at.x + 3.0 * cw + 34.0
         r.send(.Down { x: x0 + 6.0 * cw, y: at.y + 10.0 })
-        assert r.held.app.editor.docs[0].buf.main().head == textbuf.Pos { line: 0, col: 6 }
+        assert r.held.app.desk.editor.docs[0].buf.main().head == textbuf.Pos { line: 0, col: 6 }
         r.send(.Move { x: x0 + 11.0 * cw, y: at.y + 10.0 })
         r.send(.Up { x: x0 + 11.0 * cw, y: at.y + 10.0 })
-        assert r.held.app.editor.docs[0].buf.copy_text() == "world"
+        assert r.held.app.desk.editor.docs[0].buf.copy_text() == "world"
         r.send(.Move { x: x0, y: at.y + 40.0 })
-        assert r.held.app.editor.docs[0].buf.copy_text() == "world"
+        assert r.held.app.desk.editor.docs[0].buf.copy_text() == "world"
     }
 }
 
@@ -86,7 +86,7 @@ test "folders open in place" {
     provide { std.sys.MemFs } {
         let r = Rig.open("")
         r.click(row("files", 0), 30.0, 10.0)
-        assert r.held.app.project.tree.len() == 3
+        assert r.held.app.desk.project.tree.len() == 3
         assert r.scene.rect_of(row("files", 2)) is .Some(_)
     }
 }
@@ -100,8 +100,8 @@ test "the finder hears the keyboard, picks by click, and closes on a press outsi
         r.send(.Commit { text: "oth" })
         r.send(.Key { key: .Enter })
         assert r.held.app.finder is .None
-        assert r.held.app.editor.docs[1].name == "other.blood"
-        assert !r.held.app.editor.docs[0].buf.is_dirty()
+        assert r.held.app.desk.editor.docs[1].name == "other.blood"
+        assert !r.held.app.desk.editor.docs[0].buf.is_dirty()
 
         r.send(.Key { key: .Char { ch: 'p' }, mods: ui.Mods { cmd: true } })
         let box = ui.key("root").child("finder").child("veil").child("finder")
@@ -109,13 +109,13 @@ test "the finder hears the keyboard, picks by click, and closes on a press outsi
         assert r.held.app.finder is .Some(_)
         r.click(box.index(0), 60.0, 10.0)
         assert r.held.app.finder is .None
-        assert r.held.app.editor.docs[r.held.app.editor.active].name == "main.blood"
+        assert r.held.app.desk.editor.docs[r.held.app.desk.editor.active].name == "main.blood"
 
         r.send(.Key { key: .Char { ch: 'p' }, mods: ui.Mods { cmd: true } })
         r.click(ui.key("root").child("finder").child("veil"), 5.0, 600.0)
         assert r.held.app.finder is .None
         r.send(.Commit { text: "z" })
-        assert r.held.app.editor.docs[0].buf.is_dirty()
+        assert r.held.app.desk.editor.docs[0].buf.is_dirty()
     }
 }
 
@@ -125,11 +125,11 @@ test "typing in find leaves the code alone" {
         r.click(row("files", 1), 30.0, 10.0)
         r.send(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } })
         r.send(.Commit { text: "fn b" })
-        assert r.held.app.editor.docs[0].buf.copy_text() == "fn b"
-        assert !r.held.app.editor.docs[0].buf.is_dirty()
+        assert r.held.app.desk.editor.docs[0].buf.copy_text() == "fn b"
+        assert !r.held.app.desk.editor.docs[0].buf.is_dirty()
         r.send(.Key { key: .Escape })
         r.send(.Commit { text: "x" })
-        assert r.held.app.editor.docs[0].buf.to_text() == "fn a() {}\nx() {}"
+        assert r.held.app.desk.editor.docs[0].buf.to_text() == "fn a() {}\nx() {}"
     }
 }
 
@@ -149,7 +149,7 @@ test "folding a group hides its rows and a second press brings them back" {
 test "a plugin's panel takes presses and typing like any other" {
     provide { std.sys.MemFs } {
         let r = Rig.open("fn a() {}")
-        r.held.app.plugins = [Plugin { name: "x", run: ["x"], live: true }]
+        r.held.app.desk.plugins = [Plugin { name: "x", run: ["x"], live: true }]
         let asks: Vec<Ask> = []
         r.held.app.take(0, marrow_plugin.Act { verb: "panel", id: "todo", title: "To do", slot: "right", field: .Some(marrow_plugin.Field { hint: "Add", run: "todo.add" })
             rows: [marrow_plugin.Row { text: "One", run: "todo.open", arg: "1", buttons: [marrow_plugin.Button { label: "Done", run: "todo.done", arg: "1", confirm: "Sure?" }] }] }, mut asks)
@@ -159,15 +159,15 @@ test "a plugin's panel takes presses and typing like any other" {
         r.click(slot.child("field").child("box"), 40.0, 10.0)
         r.send(.Commit { text: "milk" })
         r.send(.Key { key: .Enter })
-        let sent = marrow_plugin.Event.decode(r.held.app.outbox[0].1)?
+        let sent = marrow_plugin.Event.decode(r.held.app.desk.outbox[0].1)?
         assert sent.run == "todo.add" && sent.arg == "milk"
 
         r.click(slot.child("todo").index(0), 40.0, 10.0)
-        assert marrow_plugin.Event.decode(r.held.app.outbox[1].1)?.run == "todo.open"
+        assert marrow_plugin.Event.decode(r.held.app.desk.outbox[1].1)?.run == "todo.open"
         r.click(slot.child("todo").index(0).index(0), 8.0, 8.0)
-        assert r.held.app.outbox.len() == 2 && r.held.app.note == "Sure?"
+        assert r.held.app.desk.outbox.len() == 2 && r.held.app.desk.note == "Sure?"
         r.click(slot.child("todo").index(0).index(0), 8.0, 8.0)
-        assert marrow_plugin.Event.decode(r.held.app.outbox[2].1)?.run == "todo.done"
+        assert marrow_plugin.Event.decode(r.held.app.desk.outbox[2].1)?.run == "todo.done"
     }
 }
 
@@ -193,7 +193,7 @@ test "the start screen hears the keyboard, and Remove doesn't open the project" 
         r.click(home.child("rail").child("back"), 20.0, 15.0)
         assert r.held.app.home is .None
         r.send(.Commit { text: "x" })
-        assert r.held.app.editor.docs.is_empty()
+        assert r.held.app.desk.editor.docs.is_empty()
     }
 }
 
@@ -208,21 +208,21 @@ test "a page follows its links, copies code and scrolls no further than its end"
         ]
         for i in 0..60u64 { blocks.push(page.Block { kind: "item", mark: "-", spans: [word("line $i", "", "")] }) }
         blocks.push(page.Block { kind: "heading", level: 2, id: "end", spans: [word("End", "", "")] })
-        r.held.app.plugins.push(Plugin { name: "x", run: [] })
+        r.held.app.desk.plugins.push(Plugin { name: "x", run: [] })
         let asks: Vec<Ask> = []
         r.held.app.take(0, marrow_plugin.Act { verb: "show", id: "p", title: "Page", blocks: move blocks }, mut asks)
         r.frame()
-        assert r.held.app.editor.on_page()
+        assert r.held.app.desk.editor.on_page()
         let code = code_id()
         let at = r.scene.rect_of(code) ?? return assert false
-        let start = r.held.app.editor.docs[r.held.app.editor.active].top
+        let start = r.held.app.desk.editor.docs[r.held.app.desk.editor.active].top
         assert start == 0.0
         r.click(code, pageview.page_left([], at.w) + 8.0, pageview.page_top(at.w) + 12.0)
-        let after = r.held.app.editor.docs[r.held.app.editor.active].top
+        let after = r.held.app.desk.editor.docs[r.held.app.desk.editor.active].top
         assert after > 200.0
         // The end is as far as it goes.
         r.send(.Key { key: .End })
-        assert r.held.app.editor.docs[r.held.app.editor.active].top >= after
+        assert r.held.app.desk.editor.docs[r.held.app.desk.editor.active].top >= after
     }
 }
 

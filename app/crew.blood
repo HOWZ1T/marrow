@@ -12,7 +12,9 @@ linear struct Worker {
     outbox: std.bytes.Bytes
 }
 
+/// Every program that runs for one project.
 linear struct Crew {
+    desk: u64
     job: Option<std.sys.IoChild>
     out: std.bytes.Bytes
     workers: Vec<Worker>
@@ -22,7 +24,7 @@ linear struct Crew {
 /// A plugin that sends or ignores more than this in one go is broken.
 const TOO_MUCH: u64 = 32_000_000
 
-fn Crew.new() -> Crew { Crew { job: .None, out: std.bytes.Bytes.new(), workers: Vec.new_linear<Worker>(), shells: Vec.new_linear<Shell>() } }
+fn Crew.new(desk: u64) -> Crew { Crew { desk, job: .None, out: std.bytes.Bytes.new(), workers: Vec.new_linear<Worker>(), shells: Vec.new_linear<Shell>() } }
 
 fn Crew.busy(c: Crew) -> bool { c.workers.len() > 0 || (c.job is .Some(_)) }
 
@@ -100,37 +102,31 @@ fn Crew.dismiss(mut c: Crew, plugin: u64) needs { std.sys.Process } {
     }
 }
 
-/// End everything, for a move to another project.
-fn Crew.stop_all(mut c: Crew, a: App) needs { std.sys.Process } {
-    put_job(mut c, .None)
-    for i in 0..a.plugins.len() { c.dismiss(i) }
-}
-
 /// Start the plugins that should be running and stop the ones that shouldn't.
 fn Crew.sync(mut c: Crew, mut a: App) needs { std.sys.Process } {
-    for i in 0..a.plugins.len() {
-        if c.has(i) && !(a.plugins[i].on && a.plugins[i].live) {
+    for i in 0..a.desk.plugins.len() {
+        if c.has(i) && !(a.desk.plugins[i].on && a.desk.plugins[i].live) {
             c.dismiss(i)
             a.drop_plugin(i, "")
         }
         // Plugins work on a project, so without one they wait.
-        if a.project.root.is_empty() || !a.plugins[i].on || a.plugins[i].run.is_empty() || c.has(i) { continue }
+        if a.desk.project.root.is_empty() || !a.desk.plugins[i].on || a.desk.plugins[i].run.is_empty() || c.has(i) { continue }
         // Git runs hooks and settings from the repository it's in, and coverage runs tests. In a copy the agent can
         // write both.
-        if a.is_copy() && (a.plugins[i].name == "git" || a.plugins[i].name == "coverage") { continue }
-        let cmd = std.sys.command(a.plugins[i].run[0])
-        for k in 1..a.plugins[i].run.len() { std.sys.arg(mut cmd, a.plugins[i].run[k]) }
-        std.sys.in_dir(mut cmd, a.project.root)
+        if a.is_copy() && (a.desk.plugins[i].name == "git" || a.desk.plugins[i].name == "coverage") { continue }
+        let cmd = std.sys.command(a.desk.plugins[i].run[0])
+        for k in 1..a.desk.plugins[i].run.len() { std.sys.arg(mut cmd, a.desk.plugins[i].run[k]) }
+        std.sys.in_dir(mut cmd, a.desk.project.root)
         let got = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false })
         match move got {
             .Ok(child) => {
                 c.workers.push_linear(Worker { child: move child, plugin: i, inbox: std.bytes.Bytes.new(), outbox: std.bytes.Bytes.new() })
-                a.plugins[i].live = true
-                a.plugins[i].why = ""
+                a.desk.plugins[i].live = true
+                a.desk.plugins[i].why = ""
                 let hello = a.greeting(i)
-                a.outbox.push((i, move hello))
+                a.desk.outbox.push((i, move hello))
             }
-            .Err(_) => a.drop_plugin(i, "can't run ${a.plugins[i].run[0]}")
+            .Err(_) => a.drop_plugin(i, "can't run ${a.desk.plugins[i].run[0]}")
         }
     }
     a.rebuild()
@@ -171,7 +167,7 @@ fn take_lines(mut inbox: std.bytes.Bytes) -> Vec<str> {
 
 /// Pass messages both ways. Returns whether anything on screen may have changed.
 fn Crew.pump(mut c: Crew, mut a: App, mut asks: Vec<Ask>) -> bool needs { std.sys.Process, std.sys.Fs } {
-    for m in move std.mem.take(mut a.outbox) {
+    for m in move std.mem.take(mut a.desk.outbox) {
         for i in 0..c.workers.len() {
             if c.workers[i].plugin != m.0 { continue }
             c.workers[i].outbox.push_str(m.1)
@@ -217,7 +213,7 @@ fn last_words(mut child: std.sys.IoChild) -> str {
 
 fn Crew.close(move c: Crew) needs { std.sys.Process, pty.PtySys, std.os.Libc } {
     while c.shells.len() > 0 { c.end_shell(0) }
-    let Crew { job, out: _, workers, shells } = move c
+    let Crew { desk: _, job, out: _, workers, shells } = move c
     Vec.drain_with(move shells) { move s =>
         let Shell { id: _, pty: p } = move s
         let _ = pty.Pty.kill_and_close(move p)
@@ -240,4 +236,46 @@ fn Crew.close(move c: Crew) needs { std.sys.Process, pty.PtySys, std.os.Libc } {
         let Worker { child, plugin: _, inbox: _, outbox: _ } = move w
         child.abort()
     }
+}
+
+// ---- several projects ----
+
+/// The programs of every open project.
+linear struct Crews { list: Vec<Crew> }
+
+fn Crews.new(desk: u64) -> Crews {
+    let list = Vec.new_linear<Crew>()
+    list.push_linear(Crew.new(desk))
+    Crews { list: move list }
+}
+
+fn Crews.find(c: Crews, desk: u64) -> Option<u64> {
+    for i in 0..c.list.len() { if c.list[i].desk == desk { return .Some(i) } }
+    .None
+}
+
+/// End everything that runs for a project.
+fn Crews.drop(mut c: Crews, desk: u64) needs { std.sys.Process, pty.PtySys, std.os.Libc } {
+    let i = c.find(desk) ?? return
+    let got = try c.list.remove(i)
+    match move got {
+        .Ok(crew) => Crew.close(move crew)
+        .Err(_) => {}
+    }
+}
+
+fn Crews.close(move c: Crews) needs { std.sys.Process, pty.PtySys, std.os.Libc } {
+    let Crews { list } = move c
+    Vec.drain_with(move list) { move crew => Crew.close(move crew) }
+}
+
+/// Whether any terminal is open, and whether any program is.
+fn Crews.has_shells(c: Crews) -> bool {
+    for k in c.list { if k.shells.len() > 0 { return true } }
+    false
+}
+
+fn Crews.busy(c: Crews) -> bool {
+    for k in c.list { if k.busy() { return true } }
+    false
 }

@@ -1,0 +1,138 @@
+namespace marrow
+
+/// Two projects open, with the second in front. The first has a file open with unsaved work.
+priv fn two() -> App needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all("/u/ledger/src")?
+        std.sys.Fs.make_dir_all("/u/shop-tools")?
+        std.sys.Fs.make_dir_all("/cfg/review/1-fix/copy/ledger")?
+        std.sys.write_text("/u/ledger/main.blood", "fn a() {}")?
+        std.sys.write_text("/u/shop-tools/main.blood", "fn b() {}")?
+    } catch { _ => {} }
+    let a = App.with("/u/ledger", "ledger", "/cfg")
+    a.settings.autosave = false
+    let _ = a.open_file("/u/ledger/main.blood")
+    let asks: Vec<Ask> = []
+    update(mut a, .Text { text: "x", ext: Extent {} }, mut asks)
+    let _ = a.add_desk("/u/shop-tools")
+    a
+}
+
+/// Run a command, and do what it asks about projects.
+priv fn go(mut a: App, run: str, arg: str) needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    a.act(run, arg, .None, mut asks, Extent {})
+    for k in asks {
+        match k {
+            .Go(id) => a.bring(id)
+            .Shut(id) => a.drop_desk(id)
+            _ => {}
+        }
+    }
+}
+
+test "projects stay as they were while another is in front" {
+    provide { std.sys.MemFs } {
+        let a = two()
+        assert a.desk.project.name == "shop-tools"
+        assert a.desk.editor.docs.is_empty()
+        assert a.tiles().map { t => "${t.name} ${t.front}" } == ["ledger false", "shop-tools true"]
+        a.desk.panels.side_w = 333.0
+        go(mut a, "project.1", "")
+        assert a.desk.editor.docs[0].buf.to_text() == "xfn a() {}"
+        assert a.desk.editor.docs[0].buf.is_dirty()
+        // How wide the sidebar is goes for the window.
+        assert a.desk.panels.side_w == 333.0
+        go(mut a, "project.next", "")
+        assert a.desk.project.name == "shop-tools"
+        go(mut a, "project.next", "")
+        assert a.desk.project.name == "ledger"
+        // There's no ninth.
+        go(mut a, "project.9", "")
+        assert a.desk.project.name == "ledger"
+    }
+}
+
+test "opening a project that's open shows it" {
+    provide { std.sys.MemFs } {
+        let a = two()
+        go(mut a, "project.open", "/u/ledger")
+        assert a.desk.project.name == "ledger"
+        assert a.order.len() == 2
+    }
+}
+
+test "work on another project goes to that one, and the front stays" {
+    provide { std.sys.MemFs } {
+        let a = two()
+        let back = a.enter(a.order[0])
+        assert !a.in_front()
+        a.desk.plugins = [Plugin { name: "x", live: true }]
+        let asks: Vec<Ask> = []
+        a.take(0, marrow_plugin.Act { verb: "note", text: "for the ledger" }, mut asks)
+        a.take(0, marrow_plugin.Act { verb: "work", id: "w", badge: "2", rows: [marrow_plugin.Row { text: "Refuse totals", detail: "3 changes to review", dot: "warn", run: "go.file", arg: "/u/ledger/main.blood" }] }, mut asks)
+        let _ = a.enter(back)
+        a.rebuild()
+        assert a.in_front() && a.desk.project.name == "shop-tools"
+        assert a.desk.note == ""
+        assert a.tiles()[0].waiting == 2 && a.tiles()[1].waiting == 0
+        let (rows, waiting) = a.all_work()
+        assert waiting == 2
+        assert rows.map { r => r.text.clone() } == ["ledger", "Refuse totals"]
+        // Pressing it goes to its project first.
+        go(mut a, "work.open", rows[1].arg)
+        assert a.desk.project.name == "ledger"
+        assert a.desk.editor.docs[0].name == "main.blood"
+    }
+}
+
+test "closing a project asks about unsaved work, and shows the one beside it" {
+    provide { std.sys.MemFs } {
+        let a = two()
+        go(mut a, "project.1", "")
+        go(mut a, "project.close", "")
+        assert a.desk.note == "main.blood has unsaved changes. Close the project again to discard them."
+        go(mut a, "project.close", "")
+        assert a.desk.project.name == "shop-tools"
+        assert a.order.len() == 1 && a.others.is_empty()
+        assert a.strip_w() == 0.0
+        // After the last one there's the start screen, and it opens projects as ever.
+        go(mut a, "project.close", "")
+        assert a.home is .Some(_)
+        let _ = a.add_desk("/u/ledger")
+        assert a.home is .None && a.desk.project.name == "ledger" && a.order.len() == 1
+    }
+}
+
+test "quitting asks about unsaved work in any project" {
+    provide { std.sys.MemFs } {
+        let a = two()
+        assert a.unsaved() == "main.blood in ledger"
+        assert a.desk.project.name == "shop-tools"
+        a.settings.autosave = true
+        assert a.unsaved() == ""
+        assert (std.sys.Fs.read_text("/u/ledger/main.blood") ?? "") == "xfn a() {}"
+    }
+}
+
+test "an agent's copy says that it's one" {
+    provide { std.sys.MemFs } {
+        let a = two()
+        let _ = a.add_desk("/cfg/review/1-fix/copy/ledger")
+        assert a.desk.project.name == "ledger copy"
+        assert a.is_copy()
+    }
+}
+
+test "two letters stand for a project" {
+    assert letters("shop-tools") == "ST"
+    assert letters("ledger") == "LE"
+    assert letters("x") == "X"
+    assert letters("my_big project") == "MB"
+    assert letters("--") == "?"
+}
+
+test "several folders on the command line open together" {
+    let o = Options.read(["/a", "--light", "/b", "/c"])
+    assert o.folder == "/a" && o.more == ["/b", "/c"]
+}

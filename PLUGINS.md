@@ -130,6 +130,7 @@ for line in sys.stdin:
 |---|---|---|
 | `panel` | adds or replaces a panel | `id`, `title`, `slot`, `rows`, `buttons`, `field`, `badge`, `tone`, and `text` to show when it's empty |
 | `command` | adds a command | `id`, `title`, `keys`, `menu` |
+| `work` | lists what's going on, such as agents at work, in the **Agents** panel of every open project. Pressing a row goes to this project first | `id`, `rows`, and in `badge` how many wait for the user |
 | `status` | sets an item in the status bar, or removes it when `text` is empty | `id`, `text`, `tone`, `run` |
 | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
 | `paths` | replaces this plugin's colors on file names | `marks` |
