@@ -34,6 +34,8 @@ accept it, and your notes are how you talk back.
 - Side by side or inline, with the changed words marked. A definition's callers are one press away.
 - **Mark as seen** folds a piece away. It comes back when the agent changes it again.
 - **Only what's new**: shows a piece as it differs from when you marked it as seen, and lists what the agent undid since.
+- Constants that stand together, with no empty line between them, are one change, with the unchanged ones in between shown too.
+  They're decided on together or by block.
 - A definition that only moved is shown as moved.
 
 ## Notes

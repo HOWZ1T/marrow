@@ -176,9 +176,15 @@ priv fn take_file(path: str, all: Vec<Piece>, mine: Vec<Pick>, was: Option<str>,
 }
 
 priv fn remove(mut cur: Vec<Seg>, i: u64) {
-    // What ends the file keeps ending it.
-    if i + 1 == cur.len() && i > 0 { cur[i - 1].gap = cur[i].gap.clone() }
+    // What ends the file keeps ending it, and what set off a block of constants keeps setting off what's left of it.
+    if i > 0 && (i + 1 == cur.len() || cur[i - 1].gap.is_empty()) { cur[i - 1].gap = cur[i].gap.clone() }
     let _ = try cur.remove(i)
+}
+
+/// Whether nothing sets parts `from` to `to` off from each other.
+priv fn together(b: Vec<Seg>, from: u64, to: u64) -> bool {
+    for i in from..to { if !b[i].gap.is_empty() { return false } }
+    true
 }
 
 /// Put part `x` of `b` where it belongs: after the closest part before it that's there, or before the closest after it.
@@ -192,12 +198,20 @@ priv fn insert(mut cur: Vec<Seg>, b: Vec<Seg>, x: u64, lines: Vec<str>, fresh: b
         let last = c + 1 == cur.len()
         // The first lines of a new file came with the blank line they had, which isn't the end of a file.
         let after: Vec<str> = if cur.len() == 1 && fresh { [] } else { cur[c].gap.clone() }
+        if together(b, j, x) {
+            // It stands right below, like constants do. What came after the one above now comes after it.
+            cur[c].gap = []
+            let _ = try cur.insert(c + 1, Seg { key: b[x].key.clone(), lines: lines.clone(), gap: after })
+            return
+        }
         if last || cur[c].gap.is_empty() { cur[c].gap = if b[j].gap.is_empty() { blank.clone() } else { b[j].gap.clone() } }
+        if !last && x + 1 < b.len() && b[x].gap.is_empty() && cur[c + 1].key == b[x + 1].key { gap = [] }
         let _ = try cur.insert(c + 1, Seg { key: b[x].key.clone(), lines: lines.clone(), gap: if last { after } else { gap } })
         return
     }
     for j in (x + 1)..b.len() {
         let c = seg(cur, b[j].key) ?? continue
+        if together(b, x, j) { gap = [] }
         let _ = try cur.insert(c, Seg { key: b[x].key.clone(), lines: lines.clone(), gap })
         return
     }

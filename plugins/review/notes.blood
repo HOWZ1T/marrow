@@ -114,9 +114,15 @@ pub fn Notes.drop(mut n: Notes, id: u64) {
 /// The piece a note is about now. A definition that moved to another file takes its notes along.
 pub fn home_of(s: Spot, all: Vec<Piece>) -> Option<u64> {
     if s.piece.is_empty() { return .None }
-    for i in 0..all.len() { if all[i].id == s.piece || (!all[i].left.is_empty() && all[i].left == s.piece) { return .Some(i) } }
+    for i in 0..all.len() { if all[i].id == s.piece || all[i].members.contains(s.piece) || (!all[i].left.is_empty() && all[i].left == s.piece) { return .Some(i) } }
     let key = after_hash(s.piece)
     if key == "file" || key == "top" { return .None }
+    // Constants that stood together can come down to a single one.
+    if key.starts_with("consts ") {
+        for i in 0..all.len() { if all[i].path == s.path && all[i].icon == "const" && line_of(s, all[i].lines) is .Some(_) { return .Some(i) } }
+        let named = s.name.split(" and ")
+        for i in 0..all.len() { if all[i].path == s.path && all[i].icon == "const" && named.contains(all[i].name) { return .Some(i) } }
+    }
     for i in 0..all.len() { if after_hash(all[i].id) == key && !(all[i].what is .Removed) { return .Some(i) } }
     .None
 }

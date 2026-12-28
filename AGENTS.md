@@ -27,6 +27,8 @@ Then:
   Git plugin stay off.
 - Every decision in `plugins/review` is a `Plan` first, worked out in full and tried in a copy, and `carry_out` is the only
   code that writes to the user's files. `take.blood` moves pieces between texts and touches no disk.
+- `bundle.blood` joins constants that stand together into one piece to look at. `State.pieces` are what's shown, and `State.raw` what's
+  there: `expand` turns what's picked into raw pieces before anything is planned.
 - A note's place is a `Spot`: a piece, its lines and the code on them, so that it's found again after the code moves. Notes reach
   the agent as text that starts with the round's number (`Notes.send`), and `answers` reads the replies. The review plugin runs
   `agents.tell`, and the agents plugin answers with `review.heard` when the turn is over, however it ended.

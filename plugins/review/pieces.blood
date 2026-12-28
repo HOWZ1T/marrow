@@ -35,6 +35,13 @@ pub struct Piece {
     pub lines: Vec<Line> = []
     /// Things worth knowing that a diff doesn't show.
     pub notes: Vec<str> = []
+    /// For a constant: the block of constants it stands in, its place there, and the unchanged ones between it and the last
+    /// that changed. See `bundle.blood`.
+    pub run: str = ""
+    pub seq: u64 = 0
+    pub lead: Vec<Line> = []
+    /// For several pieces shown as one: their ids.
+    pub members: Vec<str> = []
 }
 
 pub fn Piece.count(p: Piece, side: Side) -> u64 {
@@ -195,9 +202,15 @@ priv fn by_definition(path: str, was: str, now: str, mut out: Vec<Piece>) {
     let pairs: Vec<(u64, u64)> = []
     for k in 0..new.len() { if find(old, new[k].key) is .Some(i) { pairs.push((i, k)) } }
     let stay = in_order(pairs)
+    let (blocks, was_blocks) = (blocks_of(new), blocks_of(old))
     for k in 0..new.len() {
         let n: view Part = new[k]
         let p = Piece { id: "$path#${n.key}", path: path.clone(), name: n.name.clone(), full: n.full.clone(), icon: n.icon.clone(), what: .Changed, now: n.text.clone(), line: n.from + 1 }
+        if n.icon == "const" {
+            p.run = "consts ${new[blocks[k]].name}"
+            p.seq = (k + 1) * 1000
+            p.lead = quiet_before(old, new, blocks, stay, k)
+        }
         let i = find(old, n.key) ?? {
             // A file's first lines aren't worth a mention when there's nothing in them.
             if n.text.trim().is_empty() { continue }
@@ -219,8 +232,46 @@ priv fn by_definition(path: str, was: str, now: str, mut out: Vec<Piece>) {
         if o.text.trim().is_empty() || find(new, o.key) is .Some(_) { continue }
         let p = Piece { id: "$path#${o.key}", path: path.clone(), name: o.name.clone(), full: o.full.clone(), icon: o.icon.clone(), what: .Removed, was: o.text.clone(), line: o.from + 1 }
         finish(mut p, o.from, 0)
+        if o.icon == "const" {
+            // It belongs with whatever it stood beside that's still there.
+            let near: Option<u64> = .None
+            let before = true
+            for j in 0..old.len() {
+                if was_blocks[j] != was_blocks[i] || old[j].icon != "const" || j == i { continue }
+                if find(new, old[j].key) is .Some(k) && (near is .None || j < i) {
+                    near = .Some(k)
+                    before = j < i
+                }
+            }
+            if near is .Some(k) {
+                p.run = "consts ${new[blocks[k]].name}"
+                p.seq = (k + 1) * 1000 + (if before { 1 + i } else { 0 }) - (if before { 0 } else { 500 - i % 400 })
+            } else {
+                p.run = "consts gone ${old[was_blocks[i]].name}"
+                p.seq = i
+            }
+        }
         out.push(move p)
     }
+}
+
+/// For each part, the first of the constants it stands with. Constants without an empty line between them stand together.
+priv fn blocks_of(list: Vec<Part>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in 0..list.len() { out.push(if k > 0 && list[k].icon == "const" && list[k - 1].icon == "const" && list[k - 1].to == list[k].from { out[k - 1] } else { k }) }
+    out
+}
+
+/// The unchanged constants right before `k` in its block, when there are only a few lines of them.
+priv fn quiet_before(old: Vec<Part>, new: Vec<Part>, blocks: Vec<u64>, stay: Vec<u64>, k: u64) -> Vec<Line> {
+    let from = k
+    while from > blocks[k] && find(old, new[from - 1].key) is .Some(i) && old[i].text == new[from - 1].text && stay.contains(from - 1) { from -= 1 }
+    let out: Vec<Line> = []
+    for j in from..k {
+        let i = find(old, new[j].key) ?? continue
+        for l in compare(old[i].text, new[j].text, old[i].from, new[j].from) { out.push(l.clone()) }
+    }
+    if out.len() > 6 { [] } else { out }
 }
 
 /// The new places of the largest set of parts that kept their order. The rest moved.

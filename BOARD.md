@@ -70,6 +70,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Constants together.** Constants that stand together in a file are one change in the review, to accept, reject, note or mark as
+  seen at once. Each block of lines in it can still be decided by itself. `done/grouped`
 - [x] **Signs of life.** What's going on moves: rings beside agents, subagents and steps, a light along the box, a bar for how
   far a plan is, and clocks that count. Settings can hold it still. Scroll bars show on every list and page. `done/animation`
 - [x] **Notes.** Ask for a change or ask a question on a line, a definition or the whole change. The agent answers each one, and

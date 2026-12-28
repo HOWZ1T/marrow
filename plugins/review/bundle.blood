@@ -1,0 +1,114 @@
+/// Constants that stand together are one change to a person, even though each is a definition of its own. This makes one
+/// piece of them to look at, and takes what's decided about it apart again. Everything that writes files works on the
+/// pieces as they were.
+namespace marrow.review
+
+/// Pieces to show: the changed constants of one block together, and the rest as they are.
+pub fn bundle(list: Vec<Piece>) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let done: Set<str> = Set.new()
+    for p in list {
+        if p.run.is_empty() || p.what is .Undone {
+            out.push(p.clone())
+            continue
+        }
+        let id = "${p.path}#${p.run}"
+        if done.contains(id) { continue }
+        let all = group_at(list, p)
+        if all.len() < 2 {
+            out.push(p.clone())
+            continue
+        }
+        let _ = done.insert(id.clone())
+        out.push(joined(id, all))
+    }
+    out.sort_by { a, b => rank(a).cmp(rank(b)).then(a.path.cmp(b.path)).then(a.line.cmp(b.line)) }
+    out
+}
+
+/// The pieces that belong with `p`, in the order they have in the file.
+fn group_at(list: Vec<Piece>, p: Piece) -> Vec<Piece> {
+    let out = list.filter { q => q.path == p.path && q.run == p.run && !(q.what is .Undone) }
+    out.sort_by { a, b => a.seq.cmp(b.seq) }
+    out
+}
+
+fn joined(id: str, all: Vec<Piece>) -> Piece {
+    let out = Piece { id: id.clone(), path: all[0].path.clone(), name: "", icon: "const", what: all[0].what, line: all[0].line }
+    let (was, now): (Vec<str>, Vec<str>) = ([], [])
+    let names: Vec<str> = []
+    for i in 0..all.len() {
+        let p: view Piece = all[i]
+        names.push(p.name.clone())
+        out.members.push(p.id.clone())
+        if p.what != out.what { out.what = .Changed }
+        if !p.full.is_empty() { out.full = if out.full.is_empty() { p.full.clone() } else { "${out.full} ${p.full}" } }
+        if i > 0 { for l in p.lead {
+            out.lines.push(l.clone())
+            was.push(l.text.clone())
+            now.push(l.text.clone())
+        } }
+        for l in p.lines { out.lines.push(l.clone()) }
+        for l in cut(p.was) { was.push(l.clone()) }
+        for l in cut(p.now) { now.push(l.clone()) }
+        for n in p.notes { if !out.notes.contains(n) { out.notes.push(n.clone()) } }
+    }
+    out.was = join(was, 0, was.len())
+    out.now = join(now, 0, now.len())
+    out.name = if names.len() == 2 { "${names[0]} and ${names[1]}" } else { "${names[0]} and ${names.len() - 1} more" }
+    out
+}
+
+/// What's picked, in terms of the pieces that `raw` has. A pick of one block becomes picks of whatever is in it.
+pub fn expand(raw: Vec<Piece>, shown: Vec<Piece>, picks: Vec<Pick>) -> Vec<Pick> {
+    let out: Vec<Pick> = []
+    for k in picks {
+        let one: Option<u64> = .None
+        for i in 0..shown.len() { if shown[i].id == k.id && !shown[i].members.is_empty() { one = .Some(i) } }
+        let i = one ?? {
+            out.push(k.clone())
+            continue
+        }
+        let want = k.block ?? {
+            for m in shown[i].members { out.push(Pick { id: m.clone() }) }
+            continue
+        }
+        // Walk the lines as they were put together, and see which blocks of which piece end up in the wanted one.
+        let at: u64 = 0
+        let open = false
+        for m in 0..shown[i].members.len() {
+            for p in raw {
+                if p.id != shown[i].members[m] { continue }
+                if m > 0 && !p.lead.is_empty() && open {
+                    at += 1
+                    open = false
+                }
+                let mine: Vec<u64> = []
+                let n: u64 = 0
+                let within = false
+                for l in p.lines {
+                    if l.side is .Same {
+                        if within { n += 1 }
+                        if open { at += 1 }
+                        within = false
+                        open = false
+                        continue
+                    }
+                    if at == want && !mine.contains(n) { mine.push(n) }
+                    within = true
+                    open = true
+                }
+                if mine.is_empty() { continue }
+                if mine.len() == p.blocks() { out.push(Pick { id: p.id.clone() }) } else { for b in mine { out.push(Pick { id: p.id.clone(), block: .Some(b) }) } }
+            }
+        }
+    }
+    out
+}
+
+/// The one shown piece that all of these belong to, if there's one.
+pub fn shown_for(shown: Vec<Piece>, picks: Vec<Pick>) -> Option<u64> {
+    if picks.is_empty() { return .None }
+    for i in 0..shown.len() { if (picks.all { k => k.id == shown[i].id || shown[i].members.contains(k.id) }) { return .Some(i) } }
+    .None
+}

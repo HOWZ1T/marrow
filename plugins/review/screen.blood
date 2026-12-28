@@ -19,6 +19,8 @@ pub struct Screen {
     /// What you've decided so far, and what's waiting for an answer.
     pub done: Vec<Step> = []
     pub asked: Option<Asked> = .None
+    /// What's being tried on a copy right now, as picks.
+    pub trying: str = ""
     pub notes: Notes = Notes {}
     pub writing: Option<Writing> = .None
     /// Marrow runs an agent here, so notes go straight to it.
@@ -117,8 +119,9 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
     if (all.any { q => !is_seen(looks, q) }) { bar.push(link("Mark all as seen", "review.seen-all", "")) }
     if !s.done.is_empty() { bar.push(link("Undo the last one", "review.undo", "")) }
     out.push(page.Block { kind: "actions", buttons: move bar })
+    if s.trying.contains("\n") { out.push(trying("these changes")) }
     show_notes_bar(s, mut out)
-    if s.asked is .Some(a) && a.picks.len() != 1 { show_asked(a, s, mut out) }
+    if s.asked is .Some(a) && shown_for(all, a.picks) is .None { show_asked(a, s, mut out) }
     for n in s.notes.list { if n.at.piece.is_empty() { show_note(n, s, false, mut out) } }
     if list.is_empty() { out.push(page.Block { kind: "text", spans: [say("Nothing is new since you last looked.")] }) }
     let last: str = ""
@@ -141,7 +144,7 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
 pub fn summary(all: Vec<Piece>, looks: Vec<Look>) -> str {
     let (defs, files, add, cut, seen): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
     for q in all {
-        if rank(q) == 4 { files += 1 } else { defs += 1 }
+        if rank(q) == 4 { files += 1 } else if q.members.is_empty() { defs += 1 } else { defs += q.members.len() }
         add += q.count(.Add)
         cut += q.count(.Cut)
         if is_seen(looks, q) { seen += 1 }
@@ -151,6 +154,8 @@ pub fn summary(all: Vec<Piece>, looks: Vec<Look>) -> str {
     "$what, with ${count(add, "line")} added and $cut removed. $done".trim()
 }
 
+fn trying(name: str) -> page.Block { page.Block { kind: "step", live: true, mark: "play", tone: "call", spans: [say("Checking that $name fits your project")] } }
+
 fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, all: Vec<Piece>, mut out: Vec<page.Block>) {
     let shut = seen && !s.open.contains(q.id)
     let buttons: Vec<page.Span> = []
@@ -159,7 +164,7 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, all: Vec<Piece>, mut
         buttons.push(link("Reject", "review.reject", q.id))
         buttons.push(link("Note", "review.note", q.id))
     }
-    if !q.full.is_empty() && !shut { buttons.push(link("Who uses it", "review.users", q.full)) }
+    if !q.full.is_empty() && !shut { buttons.push(link(if q.members.is_empty() { "Who uses it" } else { "Who uses them" }, "review.users", q.full)) }
     if seen { buttons.push(link(if shut { "Show" } else { "Hide" }, "review.open-piece", q.id)) }
     buttons.push(link(if q.what is .Undone { "OK" } else if seen { "Not seen" } else { "Mark as seen" }, "review.seen", q.id))
     let spans: Vec<page.Span> = [say(q.name)]
@@ -170,7 +175,8 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, all: Vec<Piece>, mut
         spans.push(page.Span { text: q.path.clone(), code: true, run: if there { "go.place" } else { "" }, arg: "${p.copy}/${q.path}:${q.line}:1" })
     }
     out.push(page.Block { kind: "heading", level: 4, id: q.id.clone(), mark: if seen { "check" } else { q.icon.clone() }, spans: move spans, buttons: move buttons })
-    if s.asked is .Some(a) && a.picks.len() == 1 && a.picks[0].id == q.id { show_asked(a, s, mut out) }
+    if s.trying == q.id || s.trying.starts_with("${q.id}\t") { out.push(trying(q.name)) }
+    if s.asked is .Some(a) && shown_for(all, a.picks) is .Some(k) && all[k].id == q.id { show_asked(a, s, mut out) }
     let mine: Vec<Note> = []
     for n in s.notes.list { if home_of(n.at, all) is .Some(k) && all[k].id == q.id { mine.push(n.clone()) } }
     let plain = shut || q.what is .Moved | .Undone || q.lines.is_empty()
@@ -179,7 +185,7 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, all: Vec<Piece>, mut
     if !q.from.is_empty() { out.push(page.Block { kind: "text", spans: [say("It moved here from "), page.Span { text: q.from.clone(), code: true }, say(", unchanged.")] }) }
     else if q.what is .Moved { out.push(page.Block { kind: "text", spans: [say("It moved within the file, unchanged.")] }) }
     for n in q.notes { out.push(page.Block { kind: "text", spans: [say(n)] }) }
-    if s.users.get_view(q.full) is .Some(list) && !q.full.is_empty() { out.push(page.Block { kind: "text", spans: users_line(list.to_owned(), p) }) }
+    if s.users.get_view(q.full) is .Some(list) && !q.full.is_empty() { out.push(page.Block { kind: "text", spans: users_line(list.to_owned(), p, !q.members.is_empty()) }) }
     if q.what is .Moved | .Undone || q.lines.is_empty() { return }
     // With nothing on one side there's nothing to set beside it.
     let both = q.count(.Cut) > 0 && q.count(.Add) > 0
@@ -315,7 +321,7 @@ fn show_note(n: Note, s: Screen, quote: bool, mut out: Vec<page.Block>) {
         }
     }
     if !n.question && !(stage is .Sent) { row.push(link("Make it a rule", "review.note-rule", id)) }
-    out.push(page.Block { kind: "note", id: key, tone: tone.clone(), spans: move spans, buttons: move row })
+    out.push(page.Block { kind: "note", live: stage is .Sent && s.agent, id: key, tone: tone.clone(), spans: move spans, buttons: move row })
 }
 
 /// Notes on code that isn't among the changes any more: it was decided on, or it's gone.
@@ -336,8 +342,8 @@ fn ext_of(path: str) -> str {
     name[(dot + 1)..name.len()].clone()
 }
 
-fn users_line(list: Vec<User>, p: Proposal) -> Vec<page.Span> {
-    if list.is_empty() { return [say("Nothing in your project uses it.")] }
+fn users_line(list: Vec<User>, p: Proposal, many: bool) -> Vec<page.Span> {
+    if list.is_empty() { return [say("Nothing in your project uses ${if many { "them" } else { "it" }}.")] }
     let out: Vec<page.Span> = [say("Used by ")]
     for i in 0..(if list.len() > 12 { 12 } else { list.len() }) {
         if i > 0 { out.push(say(", ")) }
@@ -440,6 +446,18 @@ fn mark_words(mut lines: Vec<page.DiffLine>) {
 @derive(std.Json)
 struct UserReport { callers: Vec<User> = [] }
 
+/// Who uses any of these definitions, whose full names have spaces between them. Nothing when there's no answer for any.
+pub fn users_of_all(root: str, names: str) -> Option<Vec<User>> needs { std.sys.Process } {
+    let out: Vec<User> = []
+    let known = false
+    for n in names.split(" ") {
+        let list = users_of(root, n) ?? continue
+        known = true
+        for u in list { if !(out.any { v => v.name == u.name && v.file == u.file }) { out.push(u.clone()) } }
+    }
+    if known { .Some(out) } else { .None }
+}
+
 /// Ask `blood` who uses a definition. It looks at your project and never at the agent's copy, whose files could make
 /// `blood` do things.
 pub fn users_of(root: str, full: str) -> Option<Vec<User>> needs { std.sys.Process } {
@@ -479,7 +497,7 @@ fn show_asked(a: Asked, s: Screen, mut out: Vec<page.Block>) {
             out.push(page.Block { kind: "text", spans: [page.Span { text: "${a.name} needs ${a.others}", bold: true }, say(" to compile in your project.")] })
             let both = a.picks.clone()
             for m in a.more { both.push(m.clone()) }
-            out.push(page.Block { kind: "actions", buttons: [page.Span { text: if a.more.len() == 1 { "Accept both" } else { "Accept them all" }, bold: true, run: "review.accept", arg: write_picks(both) }, link("Accept only this", "review.accept-anyway", mine), cancel] })
+            out.push(page.Block { kind: "actions", buttons: [page.Span { text: if a.more.len() == 1 && a.picks.len() == 1 { "Accept both" } else { "Accept them all" }, bold: true, run: "review.accept", arg: write_picks(both) }, link("Accept only this", "review.accept-anyway", mine), cancel] })
         }
         "fails" => {
             out.push(page.Block { kind: "text", spans: [page.Span { text: "With this accepted, your project won't check.", bold: true }, say(" Nothing has changed yet.")] })

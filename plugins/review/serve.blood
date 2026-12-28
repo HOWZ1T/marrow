@@ -8,6 +8,8 @@ pub struct State {
     /// The open proposal, and how it differs from the start.
     at: str = ""
     changes: Vec<Change> = []
+    /// Its pieces, and the same with constants that stand together as one, which is how they're shown.
+    raw: Vec<Piece> = []
     pieces: Vec<Piece> = []
     seen: Seen = Seen.new()
     looks: Vec<Look> = []
@@ -26,7 +28,12 @@ pub fn serve() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let s = State {}
     while port.next() is .Some(e) {
         if e.on == "run" && e.run == "review.new" && !e.arg.trim().is_empty() { marrow_plugin.send(note("Copying the project...")) }
-        if e.on == "run" && e.run == "review.accept" { marrow_plugin.send(note("Checking that it fits your project...")) }
+        if e.on == "run" && e.run == "review.accept" && s.open() is .Some(_) {
+            // Trying it on a copy can take a while, and nothing else is heard until it's done.
+            s.screen.trying = e.arg.clone()
+            for a in s.both("refresh", "") { marrow_plugin.send(a) }
+            s.screen.trying = ""
+        }
         for a in s.hear(e) { marrow_plugin.send(a) }
     }
 }
@@ -103,7 +110,8 @@ fn State.look(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
     for i in 0..next.len() { if !gone && (next[i].path != s.changes[i].path || next[i].was != s.changes[i].was || next[i].now != s.changes[i].now) { gone = true } }
     if s.seen.moved || gone {
         s.changes = move next
-        s.pieces = read_pieces(s.home, s.list[i], s.changes)
+        s.raw = read_pieces(s.home, s.list[i], s.changes)
+        s.pieces = bundle(s.raw)
         return true
     }
     false
@@ -165,15 +173,15 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
                 let _ = s.screen.users.remove(e.arg)
                 return s.both("refresh", "")
             }
-            let list = users_of(s.root, e.arg) ?? return [note("Blood can't say who uses ${e.arg}. It has to be in your project, and your project has to check without problems.")]
+            let list = users_of_all(s.root, e.arg) ?? return [note("Blood can't say who uses ${e.arg.replace(" ", ", ")}. It has to be in your project, and your project has to check without problems.")]
             let _ = s.screen.users.insert(e.arg.clone(), move list)
             s.both("refresh", "")
         }
         "review.accept" => s.accept(e, false, false)
         "review.accept-anyway" => s.accept(e, true, false)
         "review.take-theirs" => s.accept(e, true, true)
-        "review.keep-mine" => s.decide("keep", read_picks(e.arg), false)
-        "review.reject" => s.decide("reject", read_picks(e.arg), false)
+        "review.keep-mine" => s.decide("keep", expand(s.raw, s.pieces, read_picks(e.arg)), false)
+        "review.reject" => s.decide("reject", expand(s.raw, s.pieces, read_picks(e.arg)), false)
         "review.cancel" => {
             s.screen.asked = .None
             s.both("refresh", "")
@@ -378,7 +386,7 @@ fn State.heard(mut s: State, arg: str) -> Vec<marrow_plugin.Act> needs { std.sys
     for p in s.list.clone() {
         if p.id != id { continue }
         let seen = Seen.new()
-        let now = read_pieces(s.home, p, changes(s.home, p, mut seen))
+        let now = bundle(read_pieces(s.home, p, changes(s.home, p, mut seen)))
         let n = if id == s.at { s.screen.notes.clone() } else { load_notes(s.home, id) }
         n.hear(round, said, now)
         let _ = save_notes(s.home, id, n)
@@ -394,13 +402,28 @@ fn State.heard(mut s: State, arg: str) -> Vec<marrow_plugin.Act> needs { std.sys
 /// The names of some pieces, in a few words.
 fn State.names_of(s: State, picks: Vec<Pick>) -> str {
     let out: Vec<str> = []
-    for k in picks { for q in s.pieces { if q.id == k.id && !out.contains(q.name) { out.push(q.name.clone()) } } }
+    for q in s.pieces {
+        let whole = q.members.is_empty() || q.members.all { m => picks.any { k => k.id == m && k.block is .None } }
+        if q.members.is_empty() { if (picks.any { k => k.id == q.id }) && !out.contains(q.name) { out.push(q.name.clone()) } }
+        else if whole { out.push(q.name.clone()) }
+        else { for r in s.raw { if q.members.contains(r.id) && (picks.any { k => k.id == r.id }) { out.push(r.name.clone()) } } }
+    }
     if out.is_empty() { return "this" }
-    if out.len() > 3 { return count(picks.len(), "change") }
+    if out.len() > 3 { return count(s.many(picks), "change") }
     let said = out[0].clone()
     for i in 1..out.len() { said.push(if i + 1 == out.len() { " and ${out[i]}" } else { ", ${out[i]}" }) }
     said
 }
+
+/// How many of the changes on the page these are.
+fn State.many(s: State, picks: Vec<Pick>) -> u64 {
+    let n: u64 = 0
+    for q in s.pieces { if (picks.any { k => k.id == q.id || q.members.contains(k.id) }) { n += 1 } }
+    if n == 0 { picks.len() } else { n }
+}
+
+/// Where on the page these are.
+fn State.place(s: State, picks: Vec<Pick>) -> str { if shown_for(s.pieces, picks) is .Some(i) { s.pieces[i].id.clone() } else { "top" } }
 
 /// Accept pieces: see whether they go with your own work, try them on a copy, and only then change your files. `sure` skips
 /// the trial, and `theirs` lets the agent's side win.
@@ -408,17 +431,17 @@ fn State.accept(mut s: State, e: marrow_plugin.Event, sure: bool, theirs: bool) 
     let i = s.open() ?? return []
     // The agent may have gone on since the page was drawn. What you accept is what you saw.
     if s.look() { return s.told("The agent changed something just now, so nothing was accepted. Have another look.") }
-    let picks = read_picks(e.arg)
+    let picks = expand(s.raw, s.pieces, read_picks(e.arg))
     let p = s.list[i].clone()
     s.screen.asked = .None
-    let plan = plan_accept(s.home, p, s.pieces, picks, theirs)
+    let plan = plan_accept(s.home, p, s.raw, picks, theirs)
     if !plan.why.is_empty() { return s.told(plan.why) }
     for f in plan.shifts { if f.whose == .Yours && e.unsaved.contains("${p.root}/${f.path}") { return s.told("${f.path} has changes you haven't saved. Save it first.") } }
     let left = plan.clash.clone()
     if !left.is_empty() {
-        if picks.len() == 1 {
+        if shown_for(s.pieces, picks) is .Some(_) && (picks.all { k => left.contains(k.id) }) {
             s.screen.asked = .Some(s.clash_of(p, picks))
-            return s.quietly(left[0])
+            return s.quietly(s.place(picks))
         }
         picks.retain { k => !left.contains(k.id) }
         if picks.is_empty() { return s.told("You changed all of these too, so each one needs you to choose. Accept them one by one.") }
@@ -430,12 +453,12 @@ fn State.accept(mut s: State, e: marrow_plugin.Event, sure: bool, theirs: bool) 
             let new = fresh_only((try try_out(s.home, p, none)).ok() ?? [], said)
             if !new.is_empty() {
                 s.screen.asked = .Some(s.trouble(p, picks, new))
-                return s.quietly(if picks.len() == 1 { picks[0].id } else { "top" })
+                return s.quietly(s.place(picks))
             }
         }
     }
     let out = s.decide("accept", picks, theirs)
-    if !left.is_empty() { out.push(note("Accepted ${count(picks.len(), "change")}. You changed the other ${if left.len() == 1 { "one" } else { "${left.len()}" }} too, so choose for ${if left.len() == 1 { "it" } else { "each" }}.")) }
+    if !left.is_empty() { out.push(note("Accepted ${count(s.many(picks), "change")}. You changed the other ${if left.len() == 1 { "one" } else { "${left.len()}" }} too, so choose for ${if left.len() == 1 { "it" } else { "each" }}.")) }
     out
 }
 
@@ -458,10 +481,10 @@ fn State.trouble(s: State, p: Proposal, picks: Vec<Pick>, problems: Vec<str>) ->
     let all = picks.clone()
     let said = problems.clone()
     for _ in 0..4u64 {
-        let more = named_in(said, s.pieces, all)
+        let more = named_in(said, s.raw, all)
         if more.is_empty() { break }
         for m in more { all.push(m.clone()) }
-        let plan = plan_accept(s.home, p, s.pieces, all, false)
+        let plan = plan_accept(s.home, p, s.raw, all, false)
         if !plan.clash.is_empty() || !plan.why.is_empty() { break }
         said = (try try_out(s.home, p, plan)).ok() ?? { break }
         if said.is_empty() {
@@ -476,12 +499,12 @@ fn State.trouble(s: State, p: Proposal, picks: Vec<Pick>, problems: Vec<str>) ->
 /// Your version of a piece beside the agent's.
 fn State.clash_of(s: State, p: Proposal, picks: Vec<Pick>) -> Asked needs { std.sys.Fs } {
     let out = Asked { kind: "clash", picks: picks.clone(), name: s.names_of(picks) }
-    for q in s.pieces {
-        if q.id != picks[0].id { continue }
+    for q in s.raw {
+        if !(picks.any { k => k.id == q.id }) { continue }
         let mine = std.sys.Fs.read_text("${p.root}/${q.path}") ?? ""
         let theirs = std.sys.Fs.read_text("${p.copy}/${q.path}") ?? ""
         out.path = q.path.clone()
-        out.lines = compare(text_of_part(q, mine), text_of_part(q, theirs), 0, 0)
+        for l in compare(text_of_part(q, mine), text_of_part(q, theirs), 0, 0) { out.lines.push(l.clone()) }
     }
     out
 }
@@ -492,17 +515,19 @@ fn State.decide(mut s: State, what: str, picks: Vec<Pick>, theirs: bool) -> Vec<
     if what != "accept" && s.look() { return s.told("The agent changed something just now, so nothing happened. Have another look.") }
     let p = s.list[i].clone()
     let name = s.names_of(picks)
-    let todo = match what { "accept" => plan_accept(s.home, p, s.pieces, picks, theirs), "reject" => plan_reject(s.home, p, s.pieces, picks), _ => plan_keep(s.home, p, s.pieces, picks) }
+    let many = s.many(picks)
+    let place = s.place(picks)
+    let todo = match what { "accept" => plan_accept(s.home, p, s.raw, picks, theirs), "reject" => plan_reject(s.home, p, s.raw, picks), _ => plan_keep(s.home, p, s.raw, picks) }
     s.screen.asked = .None
     if !todo.why.is_empty() { return s.told(todo.why) }
     if todo.shifts.is_empty() { return s.told("There's nothing to do for $name") }
-    let step = (try carry_out(s.home, p, todo, what, name, picks.len())).ok() ?? { return s.told("A file couldn't be written, so everything is as it was.") }
+    let step = (try carry_out(s.home, p, todo, what, name, many)).ok() ?? { return s.told("A file couldn't be written, so everything is as it was.") }
     // A decided piece is no longer one you've seen or not.
-    s.looks.retain { l => !(picks.any { k => k.id == l.id }) }
+    s.looks.retain { l => l.id != place && !(picks.any { k => k.id == l.id }) }
     let _ = save_looks(s.home, p.id, s.looks)
     // The agent only learns why if you say so.
     if what == "reject" {
-        let at = if picks.len() == 1 { s.spot(picks[0].id) } else { Spot {} }
+        let at = s.spot(place)
         s.screen.boxes += 1
         s.screen.writing = .Some(Writing { kind: .Why, at: if at.piece.is_empty() { Spot { name: name.clone(), path: name.clone() } } else { at } })
     }
@@ -510,7 +535,7 @@ fn State.decide(mut s: State, what: str, picks: Vec<Pick>, theirs: bool) -> Vec<
     let out = s.both("refresh", "")
     let yours = step.files.any { f => f.whose == .Yours }
     if yours { out.push(marrow_plugin.Act { verb: "reload", arg: "check" }) }
-    out.push(note(match what { "accept" => if picks.len() == 1 { "Accepted $name. It's in your files now." } else { "Accepted $name. They're in your files now." }, "reject" => "Rejected $name. The agent's copy is back to how it was there.", _ => "Kept your own version of $name." }))
+    out.push(note(match what { "accept" => if many == 1 && picks.len() == 1 { "Accepted $name. It's in your files now." } else { "Accepted $name. They're in your files now." }, "reject" => "Rejected $name. The agent's copy is back to how it was there.", _ => "Kept your own version of $name." }))
     out
 }
 
@@ -520,7 +545,10 @@ fn State.again(mut s: State) needs { std.sys.Fs, std.sys.Process } {
     s.seen = Seen.new()
     s.changes = []
     let _ = s.look()
-    if s.changes.is_empty() { s.pieces = [] }
+    if s.changes.is_empty() {
+        s.pieces = []
+        s.raw = []
+    }
     s.screen.done = steps(s.home, s.list[i])
 }
 
@@ -566,6 +594,7 @@ fn State.choose(mut s: State, id: str) needs { std.sys.Fs, std.sys.Process } {
     s.seen = Seen.new()
     s.changes = []
     s.pieces = []
+    s.raw = []
     s.left = false
     s.screen.open = Set.new()
     s.screen.users = Map.new()
@@ -661,7 +690,7 @@ fn State.survey(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
             if !first { s.stands[i].calm = 0 }
         } else if s.stands[i].calm < CALM { s.stands[i].calm += 1 }
         s.stands[i].answers = (if p.id == s.at { s.screen.notes.clone() } else { load_notes(s.home, p.id) }).many(.Answered)
-        let pieces = if p.id == s.at { s.pieces.clone() } else if news || first { read_pieces(s.home, p, now) } else { continue }
+        let pieces = if p.id == s.at { s.pieces.clone() } else if news || first { bundle(read_pieces(s.home, p, now)) } else { continue }
         s.stands[i].all = now.len()
         s.stands[i].new = 0
         for q in pieces { if !is_seen(looks, q) { s.stands[i].new += 1 } }
@@ -690,7 +719,7 @@ fn State.work(s: State) -> marrow_plugin.Act {
             let (word, dot) = state_of(t)
             // Its agent is listed with the other project, so there's nothing to say here yet.
             if !p.part_of.is_empty() && t.all == 0 { continue }
-            rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), detail: move word, dot: move dot, run: "review.go", arg: p.id.clone(), buttons: [marrow_plugin.Button { label: "Review", run: "review.go", arg: p.id.clone() }] })
+            rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), detail: move word, live: dot == "call", dot: move dot, run: "review.go", arg: p.id.clone(), buttons: [marrow_plugin.Button { label: "Review", run: "review.go", arg: p.id.clone() }] })
         }
     }
     marrow_plugin.Act { verb: "work", id: "review", rows: move rows }

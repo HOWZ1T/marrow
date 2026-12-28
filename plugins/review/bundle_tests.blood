@@ -1,0 +1,121 @@
+namespace marrow.review
+
+const FIRST: str = "namespace a\n\nconst A: u64 = 1\n/// B.\nconst B: u64 = 2\nconst C: u64 = 3\nconst D: u64 = 4\n\nconst FAR: u64 = 9\n\nfn f() {}\n"
+
+priv fn both(now: str) -> (Vec<Piece>, Vec<Piece>) {
+    let raw = pieces("a.blood", .Some(FIRST), .Some(now.clone()))
+    let shown = bundle(raw)
+    (move raw, move shown)
+}
+
+priv fn row(p: Piece) -> str {
+    let out: str = ""
+    for l in p.lines { out.push("${match l.side { .Same => " ", .Cut => "-", .Add => "+" }}${l.old}:${l.new} ${l.text}\n") }
+    out
+}
+
+test "constants that stand together are one change, and what stands apart isn't in it" {
+    let (raw, shown) = both(FIRST.replace("= 1", "= 10").replace("= 2", "= 20").replace("= 4", "= 40").replace("= 9", "= 90"))
+    assert raw.len() == 4 && shown.len() == 2
+    assert shown[0].name == "A and 2 more" && shown[0].what is .Changed && shown[0].members.len() == 3 && shown[1].name == "FAR"
+    // The one between them that didn't change is there to read along.
+    assert row(shown[0]) == "-3:0 const A: u64 = 1\n+0:3 const A: u64 = 10\n 4:4 /// B.\n-5:0 const B: u64 = 2\n+0:5 const B: u64 = 20\n 6:6 const C: u64 = 3\n-7:0 const D: u64 = 4\n+0:7 const D: u64 = 40\n"
+    assert expand(raw, shown, [Pick { id: shown[0].id.clone() }]).len() == 3
+    assert expand(raw, shown, [Pick { id: shown[1].id.clone() }]).map { k => k.id.clone() } == [raw[3].id.clone()]
+}
+
+test "new and removed constants join their block" {
+    let (raw, shown) = both(FIRST.replace("const C: u64 = 3\n", "").replace("const D: u64 = 4\n", "const D: u64 = 4\nconst E: u64 = 5\nconst G: u64 = 6\n"))
+    assert raw.len() == 3 && shown.len() == 1
+    assert shown[0].what is .Changed && shown[0].name == "C and 2 more"
+    let (_, fresh) = both(FIRST.replace("= 4\n", "= 4\nconst E: u64 = 5\nconst G: u64 = 6\n"))
+    assert fresh.len() == 1 && fresh[0].what is .New
+    let (_, gone) = both(FIRST.replace("const A: u64 = 1\n/// B.\nconst B: u64 = 2\nconst C: u64 = 3\nconst D: u64 = 4\n\n", ""))
+    assert gone.len() == 1 && gone[0].what is .Removed && gone[0].name == "A and 3 more"
+}
+
+test "a single changed constant is shown as ever" {
+    let (raw, shown) = both(FIRST.replace("= 3", "= 30"))
+    assert shown.len() == 1 && shown[0].id == raw[0].id && shown[0].members.is_empty()
+}
+
+test "a block of the change is what's in it, whichever constants that is" {
+    // B stays, so A is one block, and C and D the next.
+    let (raw, shown) = both(FIRST.replace("= 1", "= 10").replace("= 3", "= 30").replace("= 4", "= 40"))
+    assert shown[0].blocks() == 2
+    let one = expand(raw, shown, [Pick { id: shown[0].id.clone(), block: .Some(0) }])
+    let two = expand(raw, shown, [Pick { id: shown[0].id.clone(), block: .Some(1) }])
+    assert one.len() == 1 && one[0].id.ends_with("A") && one[0].block is .None
+    assert two.len() == 2 && two[0].id.ends_with("C") && two[1].id.ends_with("D")
+}
+
+test "a note on a constant stays with its block, and with what's left of it" {
+    let (raw, shown) = both(FIRST.replace("= 1", "= 10").replace("= 2", "= 20"))
+    let single = Spot { piece: raw[0].id.clone(), name: "A", path: "a.blood" }
+    assert home_of(single, shown) == .Some(0)
+    let at = Spot { piece: shown[0].id.clone(), name: shown[0].name.clone(), path: "a.blood", from: 5, to: 5, code: "const B: u64 = 20" }
+    assert home_of(at, raw) == .Some(1) && line_of(at, shown[0].lines) is .Some(_)
+}
+
+test "taking and giving back constants leaves the empty lines around their block alone" {
+    let now = FIRST.replace("const D: u64 = 4\n", "const D: u64 = 4\nconst E: u64 = 5\nconst G: u64 = 6\n").replace("fn f() {}", "fn f() { 1 }")
+    let raw = pieces("a.blood", .Some(FIRST), .Some(now.clone()))
+    let new = raw.filter({ p => p.what is .New }).map { p => Pick { id: p.id.clone() } }
+    assert new.len() == 2
+    let all = FIRST.replace("= 4\n", "= 4\nconst E: u64 = 5\nconst G: u64 = 6\n")
+    assert take("a.blood", .Some(FIRST), .Some(now.clone()), new, .Some(FIRST), false).text == .Some(all.clone())
+    assert take("a.blood", .Some(FIRST), .Some(now.clone()), [new[1].clone()], .Some(FIRST), false).text == .Some(FIRST.replace("= 4\n", "= 4\nconst G: u64 = 6\n"))
+    assert give_back("a.blood", .Some(FIRST), .Some(now.clone()), new).text == .Some(FIRST.replace("fn f() {}", "fn f() { 1 }"))
+    // The first of a block, and one from its middle.
+    let less = FIRST.replace("const A: u64 = 1\n", "").replace("const C: u64 = 3\n", "").replace("fn f() {}", "fn f() { 1 }")
+    let gone = pieces("a.blood", .Some(FIRST), .Some(less.clone())).filter({ p => p.what is .Removed }).map { p => Pick { id: p.id.clone() } }
+    assert gone.len() == 2
+    assert give_back("a.blood", .Some(FIRST), .Some(less.clone()), gone).text == .Some(FIRST.replace("fn f() {}", "fn f() { 1 }"))
+}
+
+priv struct Coin { at: u64 }
+
+priv fn Coin.toss(mut d: Coin, n: u64) -> u64 {
+    d.at = (d.at * 48271 + 11) % 2147483647
+    (d.at / 7) % n
+}
+
+// Whatever changes, deciding on every block shown, one after another, is deciding on everything.
+test "the blocks of a page hold every change once" (seed: u64) {
+    let d = Coin { at: seed % 1000003 + 1 }
+    for _ in 0..20u64 {
+        let was: str = "namespace a\n\n"
+        let now: str = "namespace a\n\n"
+        for i in 0..9u64 {
+            let (a, b) = ("const K$i: u64 = $i\n", "const K$i: u64 = ${i + 50}\n")
+            match d.toss(6) {
+                0 => was.push(a)
+                1 => now.push(b)
+                2 | 3 => {
+                    was.push(a)
+                    now.push(b)
+                }
+                _ => {
+                    was.push(a)
+                    now.push(a)
+                }
+            }
+            if d.toss(4) == 0 {
+                was.push("\n")
+                now.push("\n")
+            }
+        }
+        let raw = pieces("a.blood", .Some(was.clone()), .Some(now.clone()))
+        let shown = bundle(raw)
+        let picks: Vec<Pick> = []
+        for q in shown {
+            for b in 0..q.blocks() { for k in expand(raw, shown, [Pick { id: q.id.clone(), block: .Some(b) }]) { picks.push(k.clone()) } }
+            assert shown_for(shown, expand(raw, shown, [Pick { id: q.id.clone() }])) is .Some(_)
+        }
+        let ids = picks.map { k => k.id.clone() }
+        for p in raw { if p.blocks() > 0 { assert (ids.filter { i => i == p.id }).len() == 1 || p.blocks() > 1 } }
+        let got = take("a.blood", .Some(was.clone()), .Some(now.clone()), picks, .Some(was.clone()), false)
+        assert got.clash.is_empty()
+        for p in parts(cut(got.text ?? "")) { assert (parts(cut(now)).any { q => q.key == p.key && q.text == p.text }) }
+    }
+}
