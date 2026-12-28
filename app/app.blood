@@ -144,6 +144,15 @@ pub const VERSION: str = "0.2.0"
 /// tests nor Git there.
 pub fn App.is_copy(a: App) -> bool { a.holds_copy(a.desk.project.root) }
 
+/// Where `blood` keeps what it makes for an agent's copy: beside the copy and out of its way, or the agent could leave
+/// results there that Marrow believes. Nothing for a project of the user's own.
+fn App.safe_store(a: App) -> str {
+    if !a.is_copy() { return "" }
+    let root: view str = a.desk.project.root
+    let i = root.rfind("/copy/") ?? return ""
+    "${root[0..i]}/store"
+}
+
 fn App.holds_copy(a: App, root: str) -> bool { !a.config.is_empty() && root.starts_with("${words.slashes(a.config)}/review/") }
 
 /// Bring the IDE's own panels up to date with what they show.
@@ -180,7 +189,7 @@ pub fn App.rebuild(mut a: App) {
                     if failed > 0 { a.desk.panels.list[k].buttons.push(marrow_plugin.Button { label: "Run failed", run: "test.failed" }) }
                     a.desk.panels.list[k].badge = if failed > 0 { "$failed failed" } else { count_of(a.desk.project.tests.len()) }
                     a.desk.panels.list[k].tone = if failed > 0 { "bad" } else { "" }
-                    a.desk.panels.list[k].empty = a.desk.project.no_tests(a.is_copy())
+                    a.desk.panels.list[k].empty = a.desk.project.no_tests()
                 }
                 "terminal" => {
                     a.desk.panels.list[k].badge = if a.desk.terms.list.len() > 1 { "${a.desk.terms.list.len()}" } else { "" }

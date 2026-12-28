@@ -236,7 +236,7 @@ fn App.near(a: App) -> editor.Near {
     }
     let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
     for q in a.desk.project.problems { if q.is_in(d.path) { near.problems.push(marrow_plugin.Mark { line: q.line + 1, tone: "bad", text: q.message.clone() }) } }
-    for k in d.defs { if project.verdict_of(a.desk.project.tests, k) is .Some(got) { near.verdicts.push((k.line, outline.last_line(d.buf.lines, k.line), got is .Pass)) } }
+    for k in d.defs { if project.verdict_of(a.desk.project.tests, k) is .Some(got) && !(got is .Left) { near.verdicts.push((k.line, outline.last_line(d.buf.lines, k.line), got is .Pass)) } }
     near.runs = a.gutter_runs()
     near
 }
@@ -271,7 +271,7 @@ fn draw_status(a: App, q: look.Palette, width: f32, mut v: ui.View<Msg>) {
     let soft = look.ink(mut v, p.muted, look.face(12.5))
     let alert = look.ink(mut v, p.warn, look.face(12.5))
     v.row("status", ui.Box { style: bar, align: .Center, gap: 16.0, pad: ui.Insets.xy(14.0, 0.0), ..ui.Box.fixed(width, STATUS_H) }) { mut v =>
-        let (word, tone) = a.desk.project.health(a.is_copy())
+        let (word, tone) = a.desk.project.health()
         let dot = v.style(ui.Style { bg: .Some(p.named(tone)), radius: 3.5 })
         v.row("health", ui.Box { w: .Hug, align: .Center, gap: 7.0 }) { mut v =>
             v.on_click(.Act { run: if a.desk.project.problems.len() > 0 { "show.problems" } else { "show.tests" }, arg: "", confirm: "", owner: .None })

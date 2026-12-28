@@ -80,18 +80,18 @@ test "a test runs by itself, with its file's, or because it failed" {
 
 test "results of some tests leave the others as they were" {
     let p = project.Project { stage: .Testing, only: ["shop.two"], tests: [project.TestRow { name: "shop.one", verdict: .Pass, cached: false }, project.TestRow { name: "shop.two", verdict: .Fail, cached: false }] }
-    let next = p.take_report("{\"choices\":[{\"name\":\"shop.two\"}]}", true)
+    let next = p.take_report("{\"choices\":[{\"name\":\"shop.two\"}]}")
     assert next is .Nothing && p.only.is_empty()
     assert p.tests.len() == 2 && p.failed() == 0
 }
 
-test "nothing runs from an agent's copy" {
+test "an agent's copy runs its tests and no programs" {
     provide { std.sys.MemFs } {
         let _ = shop("")
         let _ = try std.sys.Fs.make_dir_all("/cfg/review/1-x/copy/p")
         let a = App.with("/cfg/review/1-x/copy/p", "p", "/cfg")
         assert press(mut a, "run.program", "").is_empty()
         assert a.desk.terms.list.is_empty()
-        assert press(mut a, "test.run", "shop.one").is_empty()
+        assert press(mut a, "test.run", "shop.one").len() == 1 && !a.safe_store().is_empty()
     }
 }

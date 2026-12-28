@@ -56,10 +56,13 @@ fn put_job(mut c: Crew, move next: Option<std.sys.IoChild>) needs { std.sys.Proc
 }
 
 /// Start `blood --json VERB NAMES...` in `root`.
-fn Crew.start_job(mut c: Crew, root: str, verb: str, names: Vec<str>) -> bool needs { std.sys.Process } {
+fn Crew.start_job(mut c: Crew, root: str, verb: str, names: Vec<str>, store: str) -> bool needs { std.sys.Process } {
     let cmd = std.sys.command("blood")
     std.sys.arg(mut cmd, "--json")
+    if !store.is_empty() { for a in ["--db", store.clone()] { std.sys.arg(mut cmd, a) } }
     std.sys.arg(mut cmd, verb)
+    // The interpreter has no way to the disk, the network or another program, and `blood` turns away tests that need one.
+    if !store.is_empty() && verb == "test" { for a in ["--engine", "vm"] { std.sys.arg(mut cmd, a) } }
     for n in names { std.sys.arg(mut cmd, n) }
     std.sys.in_dir(mut cmd, root)
     c.out.clear()

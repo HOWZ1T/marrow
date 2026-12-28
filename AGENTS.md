@@ -23,8 +23,9 @@ Then:
 - Panels are rows of data (`parts/panels`). There's one renderer for all of them.
 - A new message or field for plugins goes in `libs/marrow_plugin/wire.blood` and `PLUGINS.md` together.
 - `plugins/review` never runs or trusts anything in a proposal's copy: not its Git repository, hooks or settings. It reads
-  files, follows no links, and compares with Marrow's own `base`. With a copy open as the project (`App.is_copy`), tests and the
-  Git plugin stay off.
+  files, follows no links, and compares with Marrow's own `base`. With a copy open as the project (`App.is_copy`), programs and the
+  Git plugin stay off. Its tests run with `--engine vm`, where `blood` turns away any that could reach the real machine, and
+  `--db` keeps `blood`'s files out of the copy (`App.safe_store`), or the agent could plant results there.
 - Every decision in `plugins/review` is a `Plan` first, worked out in full and tried in a copy, and `carry_out` is the only
   code that writes to the user's files. `take.blood` moves pieces between texts and touches no disk.
 - `bundle.blood` joins constants that stand together into one piece to look at. `State.pieces` are what's shown, and `State.raw` what's

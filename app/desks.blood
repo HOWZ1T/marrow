@@ -208,8 +208,8 @@ pub struct Tile {
     busy: bool = false
 }
 
-fn tile_of(d: Desk, front: u64, copy: bool) -> Tile {
-    let (_, tone) = d.project.health(copy)
+fn tile_of(d: Desk, front: u64) -> Tile {
+    let (_, tone) = d.project.health()
     let n: u64 = 0
     let list = work_of(d)
     for r in list { if r.indent == 0 && (r.dot == "warn" || r.dot == "bad") { n += 1 } }
@@ -220,8 +220,8 @@ fn tile_of(d: Desk, front: u64, copy: bool) -> Tile {
 pub fn App.tiles(a: App) -> Vec<Tile> {
     let out: Vec<Tile> = []
     for id in a.order {
-        if a.desk.id == id { out.push(tile_of(a.desk, a.front, a.holds_copy(a.desk.project.root))) }
-        for d in a.others { if d.id == id { out.push(tile_of(d, a.front, a.holds_copy(d.project.root))) } }
+        if a.desk.id == id { out.push(tile_of(a.desk, a.front)) }
+        for d in a.others { if d.id == id { out.push(tile_of(d, a.front)) } }
     }
     out
 }

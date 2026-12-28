@@ -14,7 +14,7 @@ pub struct Problem {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Verdict { Pass, Fail, Refused }
+pub enum Verdict { Pass, Fail, Refused, Left }
 
 pub struct TestRow {
     name: str
@@ -118,6 +118,11 @@ pub fn read_tests(json: str) -> (Vec<TestRow>, Vec<Problem>) {
     let rows: Vec<TestRow> = []
     let problems: Vec<Problem> = []
     for c in report.choices {
+        // It could reach the real machine, and was only to run where nothing can.
+        if c.refusal.contains("host effects") {
+            rows.push(TestRow { name: c.name.clone(), verdict: .Left, cached: false })
+            continue
+        }
         if !c.refusal.is_empty() {
             rows.push(TestRow { name: c.name.clone(), verdict: .Refused, cached: false, why: .Some(read_diagnostic(c.refusal)) })
             continue

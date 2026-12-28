@@ -53,7 +53,7 @@ fn App.launch_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool ne
         "run.program" | "run.build" => {
             let job: str = if run == "run.build" { "build" } else { "run" }
             if a.is_copy() {
-                a.desk.note = "Marrow doesn't run code from an agent's copy yet, since the agent may have written it"
+                a.desk.note = "Marrow doesn't run programs from an agent's copy, since the agent may have written them. Its tests can run"
                 return true
             }
             a.find_programs()
@@ -87,7 +87,7 @@ fn App.launch_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool ne
         }
         "test.failed" => {
             let names: Vec<str> = []
-            for t in a.desk.project.tests { if !(t.verdict is .Pass) { names.push(t.name.clone()) } }
+            for t in a.desk.project.tests { if !(t.verdict is .Pass | .Left) { names.push(t.name.clone()) } }
             if names.is_empty() { a.desk.note = "No test failed" } else { a.ask_tests(names, mut asks) }
         }
         _ => return false
@@ -96,10 +96,6 @@ fn App.launch_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool ne
 }
 
 fn App.ask_tests(mut a: App, names: Vec<str>, mut asks: Vec<Ask>) needs { std.sys.Fs } {
-    if a.is_copy() {
-        a.desk.note = "Tests don't run in an agent's copy yet, since the agent may have written them"
-        return
-    }
     let _ = a.save_all()
     asks.push(.Test(names.clone()))
 }
@@ -107,19 +103,18 @@ fn App.ask_tests(mut a: App, names: Vec<str>, mut asks: Vec<Ask>) needs { std.sy
 /// What the gutter offers to run: each test, and at the top of the file all of them.
 fn App.gutter_runs(a: App) -> Vec<editor.Runs> {
     let out: Vec<editor.Runs> = []
-    if a.is_copy() { return out }
     let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
     let count: u64 = 0
     let first: u64 = 0
     for k in d.defs {
         if !(k.kind is .Test) {
-            if k.kind is .Fn && k.name == "main" { out.push(editor.Runs { line: k.line, run: "run.program", arg: if k.space.is_empty() { "main" } else { "${k.space}.main" }, tone: "good" }) }
+            if k.kind is .Fn && k.name == "main" && !a.is_copy() { out.push(editor.Runs { line: k.line, run: "run.program", arg: if k.space.is_empty() { "main" } else { "${k.space}.main" }, tone: "good" }) }
             continue
         }
         if count == 0 { first = k.line }
         count += 1
         let name = project.test_name(k)
-        let tone: str = if a.desk.project.stage is .Testing && a.desk.project.runs(name) { "accent" } else { match project.verdict_of(a.desk.project.tests, k) { .Some(.Pass) => "good", .Some(_) => "bad", .None => "muted" } }
+        let tone: str = if a.desk.project.stage is .Testing && a.desk.project.runs(name) { "accent" } else { match project.verdict_of(a.desk.project.tests, k) { .Some(.Pass) => "good", .Some(.Left) => "muted", .Some(_) => "bad", .None => "muted" } }
         out.push(editor.Runs { line: k.line, run: "test.run", arg: move name, tone: move tone })
     }
     if count > 1 {

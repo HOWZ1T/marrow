@@ -38,3 +38,14 @@ test "a report that isn't JSON still explains itself" {
     assert read_check("error: no project here\nmore")[0].message == "error: no project here"
     assert read_check("{\"ok\":true,\"diagnostics\":[]}").is_empty()
 }
+
+test "tests that need the real machine are left out of an agent's copy, and aren't failures" {
+    let p = Project { root: "/x", stage: .Testing }
+    let _ = p.take_report("{\"choices\":[{\"name\":\"a.one\",\"observation\":{\"stop\":\"Complete\"}},{\"name\":\"a.disk\",\"refusal\":\"host effects require native execution\"}]}")
+    assert p.failed() == 0 && p.problems.is_empty() && p.health() == ("1 of 2 tests passed, and 1 can't run in a copy", "good")
+    assert test_rows(p.tests)[1].dot == "faint"
+    // The interpreter doesn't say where it stopped, so the failure shows with the tests and not as a problem without a place.
+    p.stage = .Testing
+    let _ = p.take_report("{\"choices\":[{\"name\":\"a.one\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"assertion_failed: 5 >= 5\"}}]}")
+    assert p.failed() == 1 && p.problems.is_empty() && p.health().1 == "bad" && test_rows(p.tests)[0].detail.contains("5 >= 5")
+}

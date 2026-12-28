@@ -76,7 +76,7 @@ fn plan_plugins(mut a: App) needs { std.sys.Fs, std.sys.Process } {
 }
 
 fn begin(mut a: App, mut c: Crew, stage: project.Stage) needs { std.sys.Process } {
-    if c.start_job(a.desk.project.root, if stage is .Testing { "test" } else { "check" }, if stage is .Testing { a.desk.project.only.clone() } else { [] }) {
+    if c.start_job(a.desk.project.root, if stage is .Testing { "test" } else { "check" }, if stage is .Testing { a.desk.project.only.clone() } else { [] }, a.safe_store()) {
         a.desk.project.stage = stage
     } else {
         a.desk.project.conclude([project.Problem { message: "Can't run blood. Install it, or add it to your PATH, then press F5." }])
@@ -86,7 +86,7 @@ fn begin(mut a: App, mut c: Crew, stage: project.Stage) needs { std.sys.Process 
 /// Take in a finished report and start what comes next.
 fn advance(mut a: App, mut c: Crew, report: str) needs { std.sys.Process, std.sys.Fs } {
     let some = a.desk.project.stage is .Testing && !a.desk.project.only.is_empty()
-    let next = a.desk.project.take_report(report, !a.is_copy())
+    let next = a.desk.project.take_report(report)
     a.find_problems()
     match next {
         .Check => begin(mut a, mut c, .Checking)

@@ -43,8 +43,9 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Review an agent's changes.** Your files don't change until you accept. To work with an agent Marrow doesn't run, say what
   should change in the **Review** panel, and **Terminal there** opens a terminal in the copy it makes.
   **Review** shows what the agent did, by definition, side by side or inline, with constants that stand together as one change, and who uses what it changed. Mark what
-  you've seen, and next time look at only what's new. **Open the copy** opens it as a project of its own, without running its
-  tests or Git, since the agent may have changed those.
+  you've seen, and next time look at only what's new. **Open the copy** opens it as a project of its own. Its tests run in Blood's
+  interpreter, without those that could reach the real disk, network or another program. Its programs and Git stay off, since
+  the agent may have changed those.
 - **Accept or reject.** Decide on one block, a definition, a file or everything. Marrow first tries an accept on a copy of
   your project: if a change needs another one to compile, it offers both. Your own edits to the same file stay, and where you
   both changed the same lines it shows the two and you choose. **Undo the last one** takes back one step after another.

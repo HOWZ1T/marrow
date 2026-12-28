@@ -82,9 +82,9 @@ fn problem_rows(problems: Vec<Problem>) -> Vec<marrow_plugin.Row> {
 fn test_rows(tests: Vec<TestRow>) -> Vec<marrow_plugin.Row> {
     let out: Vec<marrow_plugin.Row> = []
     for t in tests {
-        let detail: str = match t.verdict { .Pass => "Passed", .Fail => "Failed", .Refused => "Didn't compile" }
+        let detail: str = match t.verdict { .Pass => "Passed", .Fail => "Failed", .Refused => "Didn't compile", .Left => "Needs the real disk, network or another program, so it doesn't run in an agent's copy" }
         if t.why is .Some(q) { detail = "${q.message}  ${place_of(q)}" }
-        out.push(marrow_plugin.Row { text: t.name.clone(), detail: move detail, dot: if t.verdict is .Pass { "good" } else { "bad" }, run: "go.test", arg: t.name.clone(), buttons: [marrow_plugin.Button { icon: "play", label: "Run", run: "test.run", arg: t.name.clone() }] })
+        out.push(marrow_plugin.Row { text: t.name.clone(), detail: move detail, dot: match t.verdict { .Pass => "good", .Left => "faint", _ => "bad" }, run: "go.test", arg: t.name.clone(), buttons: [marrow_plugin.Button { icon: "play", label: "Run", run: "test.run", arg: t.name.clone() }] })
     }
     out
 }
@@ -101,6 +101,6 @@ fn icon_of(k: outline.DefKind, verdict: Option<Verdict>) -> (str, str) {
         .Layer => ("layer", "string")
         .Const => ("const", "number")
         .Fn => ("fn", "call")
-        .Test => match verdict { .Some(.Pass) => ("check", "good"), .Some(_) => ("cross", "bad"), .None => ("test", "faint") }
+        .Test => match verdict { .Some(.Pass) => ("check", "good"), .Some(.Left) => ("test", "faint"), .Some(_) => ("cross", "bad"), .None => ("test", "faint") }
     }
 }

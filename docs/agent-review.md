@@ -23,7 +23,9 @@ accept it, and your notes are how you talk back.
 - It has its own Git history, so an agent's Git commands can't touch yours.
 - Files that Git ignores stay out, since they often hold secrets. Marrow lists what it left out.
 - Any agent can work in it, even one started by hand in a terminal. Review doesn't depend on the [agent panel](agents.md).
-- You can open the copy to run and try it.
+- You can open the copy. Its tests run in Blood's interpreter, and any that could reach the real disk, network or another program
+  are left out. Blood works that out from what a test's code can do, so an agent can't talk its way past it. Marrow uses Git there
+  with a repository of its own and no hooks. To run a program from the copy, open a terminal there.
 - Rejecting everything, or accepting the last piece, offers to delete the copy. It never goes without asking.
 
 ## Seeing the change

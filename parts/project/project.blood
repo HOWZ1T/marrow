@@ -29,16 +29,16 @@ pub struct Project {
 @derive(Copy, Eq)
 pub enum Next { Check, Test, Nothing }
 
-/// Take in a finished report. After a clean check come the tests, where they may run, and after a save that arrived
+/// Take in a finished report. After a clean check come the tests, and after a save that arrived
 /// meanwhile comes another check. The problems don't have their paths yet: finding those takes the disk.
-pub fn Project.take_report(mut p: Project, report: str, may_test: bool) -> Next {
+pub fn Project.take_report(mut p: Project, report: str) -> Next {
     if p.again {
         p.again = false
         return .Check
     }
     if p.stage is .Checking {
         p.problems = read_check(report)
-        if p.problems.is_empty() && may_test { return .Test }
+        if p.problems.is_empty() { return .Test }
         // The code no longer builds, so the last run's verdicts say nothing about it.
         p.tests = []
     } else {
@@ -46,7 +46,7 @@ pub fn Project.take_report(mut p: Project, report: str, may_test: bool) -> Next 
         if p.only.is_empty() { p.tests = move rows } else { merge(mut p.tests, rows) }
         p.only = []
         // A failed assert is a problem in the code too, so it shows beside its line.
-        for t in p.tests { if t.why is .Some(q) { problems.push(q.clone()) } }
+        for t in p.tests { if t.why is .Some(q) && !q.file.is_empty() { problems.push(q.clone()) } }
         p.problems = move problems
     }
     p.stage = .Idle
@@ -75,7 +75,7 @@ pub fn Project.conclude(mut p: Project, move problems: Vec<Problem>) {
 
 pub fn Project.failed(p: Project) -> u64 {
     let n: u64 = 0
-    for t in p.tests { if !(t.verdict is .Pass) { n += 1 } }
+    for t in p.tests { if !(t.verdict is .Pass | .Left) { n += 1 } }
     n
 }
 
@@ -84,28 +84,29 @@ pub fn Project.no_problems(p: Project) -> str {
     if p.plain { "There's no Blood package here, so there's nothing to check" } else if p.checked { "No problems" } else { "Save a file or press F5 to check the project" }
 }
 
-pub fn Project.no_tests(p: Project, copy: bool) -> str {
+pub fn Project.no_tests(p: Project) -> str {
     if !p.checked { "Save a file or press F5 to check the project" }
     else if p.problems.len() > 0 { "Tests run once the problems are fixed" }
-    else if copy { "Tests don't run in an agent's copy yet, since the agent may have written them" }
     else if p.plain { "There's no Blood package here, so there are no tests" }
     else { "This project has no tests" }
 }
 
-/// The project in a few words, and the tone for them. Tests don't run in an agent's `copy`.
-pub fn Project.health(p: Project, copy: bool) -> (str, str) {
+/// The project in a few words, and the tone for them.
+pub fn Project.health(p: Project) -> (str, str) {
     match p.stage {
         .Checking => return ("Checking", "accent")
         .Testing => return (if p.only.is_empty() { "Running tests" } else if p.only.len() == 1 { "Running 1 test" } else { "Running ${p.only.len()} tests" }, "accent")
         .Idle => {}
     }
     if p.plain { return ("Not a Blood project", "faint") }
-    if copy && p.checked && p.problems.is_empty() { return ("Checks pass. Tests don't run in an agent's copy yet", "good") }
     if !p.checked { return ("Not checked yet", "faint") }
     let failed = p.failed()
     let bad = p.problems.len()
     if bad > 0 { return (if bad == 1 { "1 problem" } else { "$bad problems" }, "bad") }
     if failed > 0 { return ("$failed of ${p.tests.len()} tests failed", "bad") }
     if p.tests.is_empty() { return ("No problems", "good") }
+    let left: u64 = 0
+    for t in p.tests { if t.verdict is .Left { left += 1 } }
+    if left > 0 { return ("${p.tests.len() - left} of ${p.tests.len()} tests passed, and $left can't run in a copy", "good") }
     (if p.tests.len() == 1 { "1 test passed" } else { "${p.tests.len()} tests passed" }, "good")
 }
