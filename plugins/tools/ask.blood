@@ -73,13 +73,14 @@ pub fn count(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${wh
 
 /// Run tests in the interpreter. It has no way to reach the disk, the network or another program, and `blood` turns away
 /// every test that would, by what the test's code can do and not by what it says.
-fn run_tests(folder: str, names: Vec<str>) -> Said needs { std.sys.Process } {
+fn run_tests(folder: str, names: Vec<str>, more: bool) -> Said needs { std.sys.Fs, std.sys.Process } {
     let args: Vec<str> = ["test", "--engine", "vm", "--json"]
+    if more { for a in ["--seeds", "0:1000"] { args.push(a.clone()) } }
     for n in names { args.push(n.clone()) }
-    read_test(blood(folder, args, 600))
+    read_test(blood(folder, args, 600), folder)
 }
 
-fn read_test(r: Ran) -> Said {
+fn read_test(r: Ran, folder: str) -> Said needs { std.sys.Fs } {
     let t = marrow.review.read_run(r.out) ?? return why(r)
     if t.picked == 0 { return no("There are no such tests") }
     let real: Vec<str> = []
@@ -94,11 +95,8 @@ fn read_test(r: Ran) -> Said {
         if o.stop == "Complete" { continue }
         out.push("\nFAILED ${c.name}\n  ${if o.detail.is_empty() { o.stop.clone() } else { o.detail.replace("\n", "\n  ") }}\n")
         if o.seed is .Some(n) { out.push("  with seed $n\n") }
-        for f in o.frames {
-            // The first is where it stopped. The rest is `blood` running the test.
-            for l in f.locals { out.push("  ${l.name} = ${l.value}\n") }
-            break
-        }
+        let k = marrow.review.Kept { token: "", values: marrow.review.named(marrow.review.values_in(o), marrow.review.test_text(folder, c.name)) }
+        if !k.values.is_empty() { out.push("  with ${k.input()}\n") }
         for text in [o.stdout.clone(), o.stderr.clone()] { if !text.trim().is_empty() { out.push("  it said: ${text.trim().replace("\n", "\n  ")}\n") } }
         let token = if o.reduced.is_empty() { o.original.clone() } else { o.reduced.clone() }
         if !token.is_empty() { out.push("  replay: $token\n") }
@@ -122,9 +120,10 @@ fn read_test(r: Ran) -> Said {
     yes(out)
 }
 
-/// Run one failure again and say what happened on the way.
-fn replay(folder: str, token: str) -> Said needs { std.sys.Process } {
-    let r = blood(folder, ["test", "--trace", "--replay", token.clone(), "--no-color"], 120)
-    let text = r.out.trim()
-    if text.is_empty() { why(r) } else { yes(text) }
+/// Run a test on one input that it failed on.
+fn replay(folder: str, token: str) -> Said needs { std.sys.Fs, std.sys.Process } {
+    let r = blood(folder, ["test", "--engine", "vm", "--json", "--replay", token.clone()], 120)
+    let t = marrow.review.read_run(r.out) ?? return why(r)
+    if t.passed == 1 { return yes("It passes on that input now.") }
+    read_test(r, folder)
 }

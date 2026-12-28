@@ -20,6 +20,7 @@ pub struct State {
     armed: str = ""
     /// The run of checks and tests that's going on, the proposals that wait for one, and those whose agent is at work.
     trip: Option<Trip> = .None
+    again: Option<Trip> = .None
     wants: Vec<str> = []
     busy: Set<str> = Set.new()
     /// Those whose agent says when it's at work, so there's no need to guess.
@@ -200,9 +201,19 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             s.want(s.at.clone(), true)
             s.both("refresh", "")
         }
+        "review.replay" => s.replay(e.arg)
+        "review.kept" => {
+            if s.screen.open.contains("kept") { let _ = s.screen.open.remove("kept") } else { let _ = s.screen.open.insert("kept") }
+            s.both("refresh", "")
+        }
+        "review.test" => {
+            // On this page when the change has it, and in the copy's file when it doesn't.
+            for q in s.pieces { if q.icon == "test" && e.arg.ends_with(".${q.name}") { return s.both("show", q.id) } }
+            [note("That test isn't part of the change. It's in the copy, as it was.")]
+        }
         "review.gate-tell" => {
             if !s.screen.gate.bad() { return [] }
-            let text = s.screen.gate.for_agent()
+            let text = s.screen.gate.for_agent(s.screen.kept)
             if has_agent(s.home, s.at) { [marrow_plugin.Act { verb: "run", run: "agents.tell", arg: "${s.at}\n$text" }, note("Asked the agent to fix it.")] } else { [marrow_plugin.Act { verb: "run", run: "clip.copy", arg: text }, note("Copied. Paste it to the agent that works in this copy.")] }
         }
         "review.accept-anyway" => s.accept(e, true, false)
@@ -655,6 +666,8 @@ fn State.choose(mut s: State, id: str) needs { std.sys.Fs, std.sys.Process } {
     s.screen.done = if s.open() is .Some(i) { steps(s.home, s.list[i]) } else { [] }
     let _ = s.look()
     s.screen.gate = if id.is_empty() { Gate {} } else { load_gate(s.home, id) }
+    s.screen.kept = if id.is_empty() { [] } else { load_kept(s.home, id) }
+    s.screen.replaying = ""
     let _ = s.see_gate()
     // A version that Marrow hasn't tried yet gets its turn when you open it.
     if s.screen.gating is .Stale { s.want(id, false) }
@@ -667,7 +680,7 @@ fn State.see_gate(mut s: State) -> bool needs { std.sys.Fs } {
     let was = s.screen.gating
     s.screen.gating = .Off
     if s.open() is .Some(i) && !s.pieces.is_empty() && is_blood(s.list[i].copy) {
-        s.screen.gating = if (s.trip is .Some(t) && t.id == s.at) || s.wants.contains(s.at) { .Going } else if s.busy.contains(s.at) { .Waiting } else if s.screen.gate.print == print_of(s.list[i].copy) { .Done } else { .Stale }
+        s.screen.gating = if (s.trip is .Some(t) && t.id == s.at && !(t.doing is .Again)) || s.wants.contains(s.at) { .Going } else if s.busy.contains(s.at) { .Waiting } else if s.screen.gate.print == print_of(s.list[i].copy) { .Done } else { .Stale }
     }
     was != s.screen.gating
 }
@@ -710,12 +723,19 @@ fn State.turned(mut s: State, arg: str) -> Vec<marrow_plugin.Act> needs { std.sy
 fn State.go_on(mut s: State, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
     if s.trip is .None {
         if j.busy() { j.stop() }
+        let again = s.again.clone()
+        s.again = .None
+        if again is .Some(t) {
+            if !j.start(t.command()) { return s.gated(t, "Marrow can't run blood. Is it installed?") }
+            s.trip = .Some(t.clone())
+            return [marrow_plugin.Act { verb: "tick", arg: "1" }]
+        }
         if s.wants.is_empty() { return [] }
         let id = s.wants[0].clone()
         let _ = try s.wants.remove(0)
         for p in s.list {
             if p.id != id { continue }
-            let t = Trip { id: id.clone(), home: "${s.home}/$id", copy: p.copy.clone(), gate: Gate { print: print_of(p.copy) } }
+            let t = Trip { id: id.clone(), home: "${s.home}/$id", copy: p.copy.clone(), gate: Gate { print: print_of(p.copy) }, kept: load_kept(s.home, id) }
             if !j.start(t.command()) { return s.gated(t, "Marrow can't run blood. Is it installed?") }
             s.trip = .Some(move t)
         }
@@ -732,6 +752,31 @@ fn State.go_on(mut s: State, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { s
     s.gated(t, "")
 }
 
+/// One input was replayed because you asked.
+fn State.replayed(mut s: State, t: Trip, kept: Vec<Kept>) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    let token = s.screen.replaying.clone()
+    s.screen.replaying = ""
+    let out: Vec<marrow_plugin.Act> = [marrow_plugin.Act { verb: "tick" }]
+    if t.id != s.at { return out }
+    s.screen.kept = kept.clone()
+    let _ = s.see_gate()
+    for a in s.both("refresh", "") { out.push(a.clone()) }
+    for k in kept { if k.token == token { out.push(note(match k.stands { .Fails => "It still fails: ${k.why}", .Holds => "It holds now.", .Gone => "That test is gone, or takes other input now." })) } }
+    out
+}
+
+/// Run one kept input again, on the copy as it is.
+fn State.replay(mut s: State, token: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
+    let i = s.open() ?? return []
+    if s.trip is .Some(_) || !s.wants.is_empty() { return [note("Marrow is running the tests, and this one with them.")] }
+    for k in s.screen.kept {
+        if k.token != token { continue }
+        s.again = .Some(Trip { id: s.at.clone(), home: "${s.home}/${s.at}", copy: s.list[i].copy.clone(), doing: .Again, gate: Gate { print: print_of(s.list[i].copy) }, line: [k.clone()], kept: s.screen.kept.clone() })
+        s.screen.replaying = token.clone()
+    }
+    s.both("refresh", "")
+}
+
 /// A run is over.
 fn State.gated(mut s: State, t: Trip, trouble: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
     s.trip = .None
@@ -743,10 +788,16 @@ fn State.gated(mut s: State, t: Trip, trouble: str) -> Vec<marrow_plugin.Act> ne
         if s.see_gate() { for a in s.both("refresh", "") { out.push(a.clone()) } }
         return out
     }
+    let kept = t.kept.clone()
+    // Their names are in the test, as it is now.
+    for i in 0..kept.len() { if (kept[i].values.any { v => v.name.starts_with("local") }) { kept[i].values = named(kept[i].values, test_text(t.copy, kept[i].of)) } }
+    if !kept.is_empty() { save_kept(s.home, t.id, kept) }
+    if t.doing is .Again { return s.replayed(t, kept) }
     save_gate(s.home, t.id, g)
     for i in 0..s.stands.len() { if s.stands[i].id == t.id { s.stands[i].bad = g.short() } }
     if t.id == s.at {
         s.screen.gate = move g
+        s.screen.kept = move kept
         let _ = s.see_gate()
         for a in s.both("refresh", "") { out.push(a.clone()) }
     }

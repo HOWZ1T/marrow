@@ -61,7 +61,7 @@ Every agent that Marrow starts gets these, over the [Model Context Protocol](htt
 | `definition` | shows the source of a definition, or only its signature |
 | `users` | lists everything that uses a definition |
 | `check` | checks the project, and adds what the guide says of each refusal |
-| `test` | runs tests in Blood's interpreter |
+| `test` | runs tests in Blood's interpreter, on a thousand inputs each if asked, or on one that failed |
 | `notes` | reads your review notes that wait for an answer |
 | `answer_note` | answers one, which shows in the review right away |
 

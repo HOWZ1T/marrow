@@ -20,6 +20,8 @@ pub struct Gate {
     /// Failures, and problems, that were there before the change.
     pub old: u64 = 0
     pub old_problems: u64 = 0
+    /// How many more inputs the tests that take any were tried on.
+    pub tried: u64 = 0
     /// Why there's no answer.
     pub trouble: str = ""
     /// You accepted something over it, so it doesn't ask again.
@@ -33,6 +35,8 @@ pub struct Failure {
     /// The input it failed on, for a test that takes one, and what `blood` needs to run just that again.
     pub seed: Option<u64> = .None
     pub replay: str = ""
+    /// The tests pass by themselves. Marrow found this with more inputs, or with one that was kept.
+    pub found: bool = false
 }
 
 pub fn Gate.bad(g: Gate) -> bool { !g.problems.is_empty() || !g.failures.is_empty() }
@@ -43,9 +47,9 @@ pub fn Gate.bad(g: Gate) -> bool { !g.problems.is_empty() || !g.failures.is_empt
 @derive(std.Json)
 pub struct Tested { pub choices: Vec<Choice> = [], pub refusals: Vec<Refusal> = [], pub passed: u64 = 0, pub failed: u64 = 0, pub picked: u64 = 0 }
 @derive(std.Json)
-pub struct Choice { pub name: str = "", pub observation: Option<Ended> = .None }
+pub struct Choice { pub name: str = "", pub cases: u64 = 0, pub observation: Option<Ended> = .None }
 @derive(std.Json)
-pub struct Ended { pub stop: str = "", pub detail: str = "", pub seed: Option<u64> = .None, pub original: str = "", pub reduced: str = "", pub stdout: str = "", pub stderr: str = "", pub frames: Vec<Frame> = [] }
+pub struct Ended { pub stop: str = "", pub steps: u64 = 0, pub detail: str = "", pub seed: Option<u64> = .None, pub original: str = "", pub reduced: str = "", pub stdout: str = "", pub stderr: str = "", pub frames: Vec<Frame> = [] }
 @derive(std.Json)
 pub struct Frame { pub symbol: str = "", pub locals: Vec<Local> = [] }
 @derive(std.Json)
@@ -88,7 +92,7 @@ priv fn said_by(o: Ended) -> str {
 // ---- one run, a step at a time ----
 
 @derive(Copy, Eq)
-enum Doing { Check, OldCheck, Test, OldTest }
+enum Doing { Check, OldCheck, Test, OldTest, Search, OldSearch, Replay, Again }
 
 struct Trip {
     id: str
@@ -97,17 +101,30 @@ struct Trip {
     copy: str
     doing: Doing = .Check
     gate: Gate
+    /// The tests that take input, and how many more inputs they get.
+    hungry: Vec<str> = []
+    tries: u64 = 0
+    /// The inputs to replay, and what was kept from before, brought up to date.
+    line: Vec<Kept> = []
+    kept: Vec<Kept> = []
 }
 
 /// The command for this step.
 fn Trip.command(r: Trip) -> std.sys.Command {
-    let old = r.doing is .OldCheck | .OldTest
+    let old = r.doing is .OldCheck | .OldTest | .OldSearch
     let cmd = std.sys.command("blood")
     for a in ["--json", "--all-errors", "--db", "${r.home}/${if old { "store-start" } else { "store" }}"] { std.sys.arg(mut cmd, a) }
-    if r.doing is .Check | .OldCheck { std.sys.arg(mut cmd, "check") } else {
-        for a in ["test", "--engine", "vm"] { std.sys.arg(mut cmd, a) }
+    if r.doing is .Check | .OldCheck { std.sys.arg(mut cmd, "check") } else { for a in ["test", "--engine", "vm"] { std.sys.arg(mut cmd, a) } }
+    match r.doing {
         // Before the change only those that fail now matter.
-        if old { for f in r.gate.failures { std.sys.arg(mut cmd, f.name.clone()) } }
+        .OldTest => for f in r.gate.failures { std.sys.arg(mut cmd, f.name) }
+        .Search | .OldSearch => {
+            // By itself a test takes the first eight.
+            for a in ["--seeds", "8:${r.tries}"] { std.sys.arg(mut cmd, a) }
+            if old { for f in r.gate.failures { if f.found { std.sys.arg(mut cmd, f.name) } } } else { for n in r.hungry { std.sys.arg(mut cmd, n) } }
+        }
+        .Replay | .Again => for a in ["--replay", r.line[0].token.clone()] { std.sys.arg(mut cmd, a) }
+        _ => {}
     }
     std.sys.in_dir(mut cmd, if old { "${r.home}/base" } else { r.copy.clone() })
     cmd
@@ -148,20 +165,83 @@ fn Trip.take(mut r: Trip, text: str) -> bool {
             r.gate.passed = t.passed
             r.gate.left = left
             r.gate.failures = move list
+            let steps: u64 = 0
+            for c in t.choices {
+                if c.cases < 2 || !(c.observation is .Some(o) && o.stop == "Complete") { continue }
+                r.hungry.push(c.name.clone())
+                if c.observation is .Some(o) { steps += o.steps }
+            }
+            r.tries = tries(steps)
+            if r.gate.failures.is_empty() { return r.search() }
             r.doing = .OldTest
-            !r.gate.failures.is_empty()
+            true
         }
         .OldTest => {
-            let t = read_run(text) ?? return false
-            let (before, _) = failures_in(t)
-            // Only what's known to have failed counts. `blood` turns away a name it doesn't know as well, and that's a new test.
-            for x in t.refusals { if !x.why.contains("rejected ") { before.retain { b => b.name != x.name } } }
-            let all = r.gate.failures.len()
-            r.gate.failures.retain { f => !(before.any { b => b.name == f.name }) }
-            r.gate.old = all - r.gate.failures.len()
-            false
+            if read_run(text) is .Some(t) { r.forgive(t, false) }
+            r.search()
+        }
+        .Search => {
+            let t = read_run(text) ?? return r.replays()
+            let (list, _) = failures_in(t)
+            r.gate.tried = r.tries * r.hungry.len()
+            for f in list { r.gate.failures.push(Failure { found: true, ..f.clone() }) }
+            if list.is_empty() { return r.replays() }
+            r.doing = .OldSearch
+            true
+        }
+        .OldSearch => {
+            if read_run(text) is .Some(t) { r.forgive(t, true) }
+            r.replays()
+        }
+        .Replay | .Again => {
+            let k = r.line[0].clone()
+            let _ = try r.line.remove(0)
+            r.replayed(k, read_run(text) ?? Tested {})
+            !r.line.is_empty()
         }
     }
+}
+
+/// Take away what failed before the change as well. Only what's known to have failed counts: `blood` turns away a name it
+/// doesn't know too, and that's a new test.
+fn Trip.forgive(mut r: Trip, t: Tested, found: bool) {
+    let (before, _) = failures_in(t)
+    for x in t.refusals { if !x.why.contains("rejected ") { before.retain { b => b.name != x.name } } }
+    let all = r.gate.failures.len()
+    r.gate.failures.retain { f => f.found != found || !(before.any { b => b.name == f.name }) }
+    r.gate.old += all - r.gate.failures.len()
+}
+
+/// Try more inputs, when some tests take any.
+fn Trip.search(mut r: Trip) -> bool {
+    if r.hungry.is_empty() { return r.replays() }
+    r.doing = .Search
+    true
+}
+
+/// Replay what fails now, for its values, and what was kept from before, to see whether it holds.
+fn Trip.replays(mut r: Trip) -> bool {
+    for f in r.gate.failures { if !f.replay.is_empty() && r.line.len() < 5 { r.line.push(Kept { of: f.name.clone(), token: f.replay.clone(), why: f.why.clone(), found: f.found }) } }
+    let now = r.line.map { k => k.token.clone() }
+    for k in r.kept { if !now.contains(k.token) { r.line.push(k.clone()) } }
+    r.doing = .Replay
+    !r.line.is_empty()
+}
+
+fn Trip.replayed(mut r: Trip, k: Kept, t: Tested) {
+    let k = k.clone()
+    let seen: Option<Ended> = .None
+    for c in t.choices { if c.observation is .Some(o) { seen = .Some(o.clone()) } }
+    if seen is .Some(o) {
+        // A run that passes doesn't say what it had, so what's known stays.
+        if o.stop != "Complete" { k.values = values_in(o) }
+        k.stands = if o.stop == "Complete" { .Holds } else { .Fails }
+        if o.stop != "Complete" {
+            k.why = said_by(o)
+            if !(r.gate.failures.any { f => f.name == k.of }) { r.gate.failures.push(Failure { name: k.of.clone(), why: k.why.clone(), seed: o.seed, replay: k.token.clone(), found: true }) }
+        }
+    } else if (t.refusals.any { x => !x.why.contains("rejected ") }) { k.stands = .Gone }
+    keep_inputs(mut r.kept, [move k])
 }
 
 // ---- on disk ----
@@ -195,20 +275,25 @@ pub fn Gate.short(g: Gate) -> str {
 fn Gate.good_news(g: Gate) -> str {
     let out = if g.old_problems > 0 { "Nothing new is wrong. ${count(g.old_problems, "problem")} ${if g.old_problems == 1 { "was" } else { "were" }} there before the change too${if g.passed == 0 { "" } else { ", and ${passing(g.passed)}" }}" } else if g.passed == 0 { "The checks pass" } else { "The checks pass, and so ${if g.passed == 1 { "does 1 test" } else { "do ${g.passed} tests" }}" }
     if g.passed == 0 && g.left == 0 && g.old_problems == 0 && g.old == 0 { out.push(", and there are no tests") }
+    if g.tried > 0 && g.passed > 0 { out.push(". They hold on ${spaced(g.tried)} more inputs") }
     if g.left > 0 { out.push(". ${count(g.left, "test")} could reach the real disk, network or another program, so ${if g.left == 1 { "it" } else { "they" }} didn't run") }
     if g.old > 0 { out.push(". ${count(g.old, "test")} failed before the change too") }
     out
 }
 
 /// What to tell the agent about what's wrong.
-pub fn Gate.for_agent(g: Gate) -> str {
+pub fn Gate.for_agent(g: Gate, kept: Vec<Kept>) -> str {
     let out: str = "Marrow ran the checks and tests on your version. "
     if !g.problems.is_empty() {
         out.push("It doesn't check:\n")
         for p in g.problems { out.push("\n$p\n") }
     } else {
         out.push("${if g.failures.len() == 1 { "This test fails" } else { "These tests fail" }}, and didn't before your change:\n")
-        for f in g.failures { out.push("\n- ${f.name}: ${f.why}${if f.seed is .Some(n) { ", with seed $n" } else { "" }}${if f.replay.is_empty() { "" } else { ". Replay it with `blood test --replay \"${f.replay}\" --engine vm`" }}") }
+        for f in g.failures {
+            let with: str = if f.seed is .Some(n) { ", with seed $n" } else { "" }
+            for k in kept { if k.token == f.replay && !k.values.is_empty() { with = ", with ${k.input()}" } }
+            out.push("\n- ${f.name}: ${f.why}$with${if f.found { " (found by trying more inputs than the test does by itself)" } else { "" }}${if f.replay.is_empty() { "" } else { ". Replay it with `blood test --replay \"${f.replay}\" --engine vm`" }}")
+        }
         out.push("\n")
     }
     out.push("\nPlease fix this.")
@@ -240,6 +325,7 @@ fn show_gate(s: Screen, p: Proposal, mut out: Vec<page.Block>) {
     }
     if !g.bad() {
         out.push(page.Block { kind: "step", mark: "check", tone: "good", run: "review.gate", spans: [say(g.good_news())] })
+        show_kept(s, mut out)
         return
     }
     let more = if g.problems.is_empty() { if g.old == 0 { "" } else { " ${count(g.old, "test")} failed before the change too." } } else if g.old_problems == 0 { "" } else { " ${count(g.old_problems, "problem")} ${if g.old_problems == 1 { "was" } else { "were" }} there before the change too." }
@@ -255,10 +341,13 @@ fn show_gate(s: Screen, p: Proposal, mut out: Vec<page.Block>) {
     for f in g.failures {
         n += 1
         if n > 5 { continue }
-        out.push(page.Block { kind: "item", mark: "-", spans: [page.Span { text: f.name.clone(), bold: true }, say("  ${f.why}${if f.seed is .Some(k) { ", with seed $k" } else { "" }}")] })
+        let card: Option<Kept> = .None
+        for k in s.kept { if k.token == f.replay && !f.replay.is_empty() { card = .Some(k.clone()) } }
+        if card is .Some(k) { show_card(k, s.replaying, mut out) } else { out.push(page.Block { kind: "item", mark: "-", spans: [page.Span { text: f.name.clone(), bold: true }, say("  ${f.why}${if f.seed is .Some(k) { ", with seed $k" } else { "" }}")] }) }
     }
     if n > 5 { out.push(page.Block { kind: "text", spans: [say("And ${n - 5} more.")] }) }
     out.push(page.Block { kind: "actions", buttons: [link(if s.agent { "Ask the agent to fix it" } else { "Copy this for the agent" }, "review.gate-tell", ""), link("Run again", "review.gate", "")] })
+    show_kept(s, mut out)
 }
 
 /// Where a diagnostic points, in words and for `go.place`, in the copy.
@@ -275,3 +364,14 @@ priv fn place_of_problem(d: str, p: Proposal) -> (str, str) {
 }
 
 priv fn passing(n: u64) -> str { if n == 1 { "1 test passes" } else { "$n tests pass" } }
+
+/// A number with spaces between the thousands.
+fn spaced(n: u64) -> str {
+    let t = "$n"
+    let out: str = ""
+    for i in 0..t.len() {
+        if i > 0 && (t.len() - i) % 3 == 0 { out.push("\u{202f}") }
+        out.push(t[i..(i + 1)])
+    }
+    out
+}

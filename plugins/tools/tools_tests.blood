@@ -29,10 +29,12 @@ test "a check in few words, with the names of what was refused" {
 }
 
 test "a test run says what failed, on what, and what it left out" {
-    let r = read_test(Ran { ok: false, out: "warming up\n{\"choices\":[{\"name\":\"a.fine\",\"observation\":{\"stop\":\"Complete\"}},{\"name\":\"a.seeded\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"assertion_failed: 5 >= 5\",\"seed\":5,\"original\":\"bt1_x\",\"reduced\":\"\",\"stdout\":\"hm\\n\",\"frames\":[{\"symbol\":\"a\",\"locals\":[{\"name\":\"n\",\"value\":\"5\"}]},{\"symbol\":\"entry\",\"locals\":[{\"name\":\"w0\",\"value\":\"9\"}]}]}},{\"name\":\"a.disk\",\"observation\":null}],\"refusals\":[{\"name\":\"a.disk\",\"why\":\"host effects require native execution\"},{\"name\":\"a.bad\",\"why\":\"[check] rejected x\"},{\"name\":\"a.bad2\",\"why\":\"[check] rejected x\"}],\"picked\":5,\"passed\":1,\"failed\":1}", err: "" })
-    assert r.ok && r.text.starts_with("1 passed, 1 failed, 2 can't run because of a problem, 1 not run here.\n\nFAILED a.seeded\n  assertion_failed: 5 >= 5\n  with seed 5\n  n = 5\n  it said: hm\n  replay: bt1_x\n")
-    assert r.text.contains("CAN'T RUN a.bad\n  [check] rejected x\n\nCAN'T RUN a.bad2\n  the same problem as above") && r.text.contains("\n  a.disk\n") && !r.text.contains("w0")
-    assert told(read_test(Ran { ok: false, out: "{\"choices\":[],\"picked\":0}", err: "" })) == "no: There are no such tests"
+    provide { std.sys.MemFs } {
+        let r = read_test(Ran { ok: false, out: "warming up\n{\"choices\":[{\"name\":\"a.fine\",\"observation\":{\"stop\":\"Complete\"}},{\"name\":\"a.seeded\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"assertion_failed: 5 >= 5\",\"seed\":5,\"original\":\"bt1_x\",\"reduced\":\"\",\"stdout\":\"hm\\n\",\"frames\":[{\"symbol\":\"a\",\"locals\":[{\"name\":\"n\",\"value\":\"5\"}]},{\"symbol\":\"entry\",\"locals\":[{\"name\":\"w0\",\"value\":\"9\"}]}]}},{\"name\":\"a.disk\",\"observation\":null}],\"refusals\":[{\"name\":\"a.disk\",\"why\":\"host effects require native execution\"},{\"name\":\"a.bad\",\"why\":\"[check] rejected x\"},{\"name\":\"a.bad2\",\"why\":\"[check] rejected x\"}],\"picked\":5,\"passed\":1,\"failed\":1}", err: "" }, "/p")
+        assert r.ok && r.text.starts_with("1 passed, 1 failed, 2 can't run because of a problem, 1 not run here.\n\nFAILED a.seeded\n  assertion_failed: 5 >= 5\n  with seed 5\n  with n = 5\n  it said: hm\n  replay: bt1_x\n")
+        assert r.text.contains("CAN'T RUN a.bad\n  [check] rejected x\n\nCAN'T RUN a.bad2\n  the same problem as above") && r.text.contains("\n  a.disk\n") && !r.text.contains("w0")
+        assert told(read_test(Ran { ok: false, out: "{\"choices\":[],\"picked\":0}", err: "" }, "/p")) == "no: There are no such tests"
+    }
 }
 
 test "long answers are cut between lines" {

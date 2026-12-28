@@ -1,0 +1,160 @@
+/// Failing inputs. Once the tests pass, the gate tries many more inputs on those that take any. One that fails is made as
+/// small as it goes, and kept: every later version has to get past it, also after its test looks fine again.
+namespace marrow.review
+
+/// An input that made a test fail. They're in `inputs.json` in the proposal's folder.
+@derive(std.Json)
+pub struct Kept {
+    /// The test, and what `blood` needs to run it on just this input.
+    pub of: str = ""
+    pub token: str
+    pub why: str = ""
+    /// What was in the test's variables when it failed, by name where that's known.
+    pub values: Vec<Local> = []
+    /// Marrow found it by trying more inputs than the test does by itself.
+    pub found: bool = false
+    pub stands: Stands = .Fails
+}
+
+/// `Gone` when there's no such test any more, or it takes other input now.
+@derive(std.Json, Copy, Eq)
+pub enum Stands { Fails, Holds, Gone }
+
+pub fn load_kept(home: str, id: str) -> Vec<Kept> needs { std.sys.Fs } { (try std.json.decode<Vec<Kept>>(std.sys.Fs.read_text("$home/$id/inputs.json") ?? "")).ok() ?? [] }
+
+pub fn save_kept(home: str, id: str, list: Vec<Kept>) needs { std.sys.Fs } { let _ = try std.sys.write_text("$home/$id/inputs.json", std.json.encode(list)) }
+
+/// How many more inputs to try, so that slow tests don't take all day and quick ones get a good number. `steps` is what one
+/// round of them takes in the interpreter.
+fn tries(steps: u64) -> u64 {
+    let n = 200_000_000 / (steps + 1)
+    if n < 32 { 32 } else if n > 2000 { 2000 } else { n }
+}
+
+/// The variables of a test, as `blood` numbers them: `local0` is the first.
+pub fn values_in(o: Ended) -> Vec<Local> { if o.frames.is_empty() { [] } else { o.frames[0].locals.clone() } }
+
+/// Give the values their names from the test's own text. `blood` numbers them in the order they're written, so that only
+/// works when there are as many. Without a name they stay as they are, and nothing is made up.
+pub fn named(values: Vec<Local>, text: str) -> Vec<Local> {
+    let names = binders(text)
+    let out: Vec<Local> = []
+    for i in 0..values.len() {
+        let v = values[i].clone()
+        // A tape and other things without a value worth reading.
+        if v.value.starts_with("{") && v.value.ends_with(" fields}") { continue }
+        if names.len() == values.len() && v.name == "local$i" { v.name = names[i].clone() }
+        if names.len() != values.len() && v.name.starts_with("local") { v.name = "" }
+        out.push(move v)
+    }
+    out
+}
+
+/// What a test calls its input and its variables, in order. Nothing when some of it isn't plain enough to be sure.
+fn binders(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let lines = text.split("\n")
+    let head: Option<str> = .None
+    for l in lines { if head is .None && l.trim().starts_with("test ") { head = .Some(l.trim()) } }
+    let first = head ?? return []
+    // The input comes after the title, which can have brackets of its own.
+    let open = first.rfind("\" (") ?? return []
+    let rest = first[(open + 3)..first.len()].clone()
+    let close = rest.find(") {") ?? return []
+    let taken = rest[0..close].clone()
+    for p in taken.split(",") { out.push(plain_name(p.replace("mut ", "")) ?? return []) }
+    let body: str = rest[(close + 3)..rest.len()].clone()
+    let on = false
+    for l in lines {
+        if on {
+            body.push("\n")
+            body.push(l)
+        }
+        if l.trim() == first { on = true }
+    }
+    for w in ["for ", "match ", "{ ", "if "] { if body.contains(w) && w != "{ " { return [] } }
+    for l in body.replace(";", "\n").split("\n") {
+        let t = l.trim()
+        if !t.starts_with("let ") {
+            // What comes after the first assert may not have been reached.
+            if t.starts_with("assert") { break }
+            continue
+        }
+        out.push(plain_name(t[4..t.len()].clone().replace("mut ", "")) ?? return [])
+    }
+    out
+}
+
+/// The name at the start of `name: T` or `name = ...`.
+priv fn plain_name(text: str) -> Option<str> {
+    let t = text.trim()
+    let n: u64 = 0
+    while n < t.len() && is_word(t.byte(n)) { n += 1 }
+    let after = t[n..t.len()].trim()
+    if n == 0 || !(after.starts_with(":") || after.starts_with("=")) { .None } else { .Some(t[0..n].clone()) }
+}
+
+/// The text of a test in a copy, by its full name.
+pub fn test_text(copy: str, title: str) -> str needs { std.sys.Fs } {
+    for f in mirror.files(copy) {
+        if !f.path.ends_with(".blood") { continue }
+        let text = std.sys.Fs.read_text("$copy/${f.path}") ?? continue
+        for p in parts(cut(text)) { if p.icon == "test" && p.key.ends_with(p.name) && title.ends_with(".${p.name}") && title.len() == space_of(p.key).len() + p.name.len() + 1 && title.starts_with(space_of(p.key)) { return p.text.clone() } }
+    }
+    ""
+}
+
+/// The namespace in a part's key, such as `shop` in `test shop adds up`.
+priv fn space_of(key: str) -> str {
+    let a = key.find(" ") ?? return ""
+    let rest = key[(a + 1)..key.len()].clone()
+    let b = rest.find(" ") ?? return ""
+    rest[0..b].clone()
+}
+
+/// Put what a run found in with what was kept before.
+pub fn keep_inputs(mut list: Vec<Kept>, new: Vec<Kept>) {
+    for n in new {
+        let at: Option<u64> = .None
+        for i in 0..list.len() { if list[i].token == n.token { at = .Some(i) } }
+        if at is .Some(i) { list[i] = n.clone() } else { list.push(n.clone()) }
+    }
+    // The newest matter most.
+    while list.len() > 20 { let _ = try list.remove(0) }
+}
+
+/// The values in a line: "amount = 228, people = 10".
+pub fn Kept.input(k: Kept) -> str {
+    let out: str = ""
+    for v in k.values {
+        if !out.is_empty() { out.push(", ") }
+        out.push(if v.name.is_empty() { v.value.clone() } else { "${v.name} = ${v.value}" })
+    }
+    out
+}
+
+/// A failing input, as a card. `busy` is the token that's being replayed.
+fn show_card(k: Kept, busy: str, mut out: Vec<page.Block>) {
+    let spans: Vec<page.Span> = [page.Span { text: k.of.clone(), bold: true }]
+    if k.stands is .Fails { spans.push(say("\n${k.why}")) }
+    if !k.values.is_empty() {
+        spans.push(say(if k.stands is .Holds { "\nholds with " } else { "\nwith " }))
+        spans.push(page.Span { text: k.input(), code: true })
+    }
+    if k.stands is .Gone { spans.push(say("\nThis test failed on an input, and then it was taken out or changed to take other input.")) }
+    else if k.found { spans.push(say("\nMarrow found this by trying more inputs than the test does.")) }
+    let row: Vec<page.Span> = [link(if busy == k.token { "Replaying..." } else { "Replay" }, "review.replay", k.token), link("Show the test", "review.test", k.of)]
+    if k.stands is .Gone { row = [] }
+    out.push(page.Block { kind: "note", tone: match k.stands { .Fails => "bad", .Holds => "good", .Gone => "warn" }, live: busy == k.token, spans: move spans, buttons: move row })
+}
+
+/// What was kept and doesn't fail now.
+fn show_kept(s: Screen, mut out: Vec<page.Block>) {
+    let holds: u64 = 0
+    for k in s.kept { if k.stands is .Holds { holds += 1 } }
+    for k in s.kept { if k.stands is .Gone { show_card(k, s.replaying, mut out) } }
+    if holds == 0 { return }
+    let open = s.open.contains("kept")
+    out.push(page.Block { kind: "step", mark: "check", tone: "good", open: .Some(open), run: "review.kept", spans: [say(if holds == 1 { "An input that failed before holds now" } else { "$holds inputs that failed before hold now" })] })
+    if open { for k in s.kept { if k.stands is .Holds { show_card(k, s.replaying, mut out) } } }
+}

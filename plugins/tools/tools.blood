@@ -57,7 +57,7 @@ pub fn tools(places: Vec<Place>) -> Vec<mcp.Tool> {
         mcp.Tool { name: "definition", title: "Read a definition", about: "The source of a function, type, constant or test, in the project or in a library it uses. Takes its name, or its full name such as `shop.Cart.total` when several share one.", input: schema(places, [("name", "\"type\":\"string\"", true), ("signature", "\"type\":\"boolean\",\"description\":\"Only its signature and docs.\"", false)]) }
         mcp.Tool { name: "users", title: "Who uses it", about: "Everything that uses a definition: calls, types, traits and tests, with file and line.", input: schema(places, [("name", "\"type\":\"string\"", true)]) }
         mcp.Tool { name: "check", title: "Check the project", about: "Check types and ownership in the whole project. Each problem comes with what the guide says of it.", input: schema(places, []) }
-        mcp.Tool { name: "test", title: "Run tests", about: "Run the project's tests, or some by name, in Blood's interpreter. Tests that need the real disk, network, clock or other programs don't run here and are listed.", input: schema(places, [("names", "\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Full names of tests, or of definitions to run the tests of.\"", false), ("replay", "\"type\":\"string\",\"description\":\"A token from a failure, to run just that again step by step.\"", false)]) }
+        mcp.Tool { name: "test", title: "Run tests", about: "Run the project's tests, or some by name, in Blood's interpreter. Tests that need the real disk, network, clock or other programs don't run here and are listed.", input: schema(places, [("names", "\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Full names of tests, or of definitions to run the tests of.\"", false), ("replay", "\"type\":\"string\",\"description\":\"A token from a failure, to run the test on just that input again.\"", false), ("more", "\"type\":\"boolean\",\"description\":\"Try a thousand inputs on tests that take any, in place of eight. Marrow does this before the person accepts.\"", false)]) }
     ]
     if (places.any { p => !p.proposal.is_empty() }) {
         out.push(mcp.Tool { name: "notes", title: "Read the review notes", about: "The person's notes on your changes that still wait for an answer.", input: schema(places, []) })
@@ -101,7 +101,7 @@ pub fn State.use_tool(mut s: State, tool: str, args: std.json.Value) -> Said nee
             for n in names { if !fits(n) { return no("`$n` isn't the name of a test") } }
             let token = text_of(args, "replay")
             if !token.is_empty() { return if fits(token) { replay(folder, token) } else { no("That isn't a token from a failure") } }
-            run_tests(folder, names)
+            run_tests(folder, names, if args.get_view("more") is .Some(x) { x.as_bool() ?? false } else { false })
         }
         "notes" => {
             if home.is_empty() { return no("There are no review notes for this folder") }

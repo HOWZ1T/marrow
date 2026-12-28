@@ -63,6 +63,10 @@ accept it, and your notes are how you talk back.
   what counts. Without an agent that Marrow runs, it does so when the copy has been quiet for about ten seconds.
 - Tests run where they can't reach the real machine. The page says how many were left out for that.
 - What fails is tried on how things were before as well. A test that already failed is counted apart, and doesn't warn you.
+- When the tests pass, those that take input are tried on many more: up to 2,000 each, and fewer for slow ones. An input that
+  fails is made as small as it goes, and shows as a card with the values in the test when it failed.
+- A failing input is kept, and every later version is tried on it. **Replay** does so right away. If the agent takes out the test
+  or changes what it takes, the card says that instead.
 - **Ask the agent to fix it** sends it what fails, with the input that a test failed on.
 - The **Agents** list and the number on the project show it too, so you needn't open the review to know.
 - Any change in the copy makes a result out of date, and the next run starts by itself.

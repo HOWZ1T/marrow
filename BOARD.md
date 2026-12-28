@@ -14,7 +14,6 @@ Nothing right now.
 
 How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
-- [ ] **Counterexample cards.** A failing input found by fuzzing, kept with a button that replays it.
 - [ ] **New access first.** Review starts with what the change can now reach: files, network, other programs.
 - [ ] **Fix it yourself.** Edit a proposal in the review, and the agent is told what you changed.
 - [ ] **Contract first.** The agent proposes signatures, access and test names. You approve those before it writes code.
@@ -33,6 +32,8 @@ How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
 ### Everyday editing
 
+- [ ] **Folding.** Fold any scope away: a function, a block, a test, a type or a run of comments. An arrow beside its first line,
+  a mark where lines are hidden, and shortcuts to fold one, everything inside it, or the whole file.
 - [ ] **Go to definition and find usages**, across files. `blood show --callers` can answer the second.
 - [ ] **Rename across files**, checked by the compiler.
 - [ ] **New, rename, move and delete files**, from the file tree and the File menu.
@@ -66,6 +67,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Counterexample cards.** Marrow tries tests on far more inputs than they do themselves. One that fails becomes a card with
+  its values and a Replay button, and every later version has to get past it. `done/counterexamples`
 - [x] **Check gate.** Marrow runs the checks and tests on an agent's version itself after each round, tells what's new from what
   failed before, sends failures back to the agent, and asks before you accept one. `done/check-gate`
 - [x] **Safe runs.** Tests run in an agent's copy too, in Blood's interpreter. Those that could reach the real disk, network or

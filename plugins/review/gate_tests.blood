@@ -17,12 +17,13 @@ test "what already failed before the change isn't held against it" {
     let t = trip()
     let run = "{\"choices\":[{\"name\":\"a.new\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"assertion_failed: 5 >= 5\\nmore\",\"seed\":5,\"original\":\"bt1_o\",\"reduced\":\"bt1_r\"}},{\"name\":\"a.old\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"\"}}],\"picked\":2,\"failed\":2}"
     assert t.take(PASSES) && t.take(run) && t.doing is .OldTest
-    assert !t.take("{\"choices\":[{\"name\":\"a.old\",\"observation\":{\"stop\":\"Failed\"}}],\"picked\":1}")
+    // The failing input is replayed for its values.
+    assert t.take("{\"choices\":[{\"name\":\"a.old\",\"observation\":{\"stop\":\"Failed\"}}],\"picked\":1}") && t.doing is .Replay
     let n = trip()
-    assert n.take(PASSES) && n.take(run) && !n.take("{\"choices\":[],\"refusals\":[{\"name\":\"a.new\",\"why\":\"unknown test target\"},{\"name\":\"a.old\",\"why\":\"[check] rejected x\"}],\"picked\":0}")
+    assert n.take(PASSES) && n.take(run) && n.take("{\"choices\":[],\"refusals\":[{\"name\":\"a.new\",\"why\":\"unknown test target\"},{\"name\":\"a.old\",\"why\":\"[check] rejected x\"}],\"picked\":0}")
     assert n.gate.failures.len() == 1 && n.gate.failures[0].name == "a.new" && n.gate.old == 1
     assert t.gate.old == 1 && t.gate.failures.len() == 1 && t.gate.failures[0].why == "5 >= 5" && t.gate.failures[0].replay == "bt1_r"
-    assert t.gate.short() == "1 test fails" && t.gate.for_agent().contains("- a.new: 5 >= 5, with seed 5. Replay it with `blood test --replay \"bt1_r\" --engine vm`")
+    assert t.gate.short() == "1 test fails" && t.gate.for_agent([]).contains("- a.new: 5 >= 5, with seed 5. Replay it with `blood test --replay \"bt1_r\" --engine vm`")
     let c = trip()
     assert c.take("{\"ok\":false,\"diagnostics\":[\"[check] rejected type_mismatch: one at a.blood:1:2\",\"[check] rejected type_mismatch: two at a.blood:3:2\"]}") && c.doing is .OldCheck
     assert !c.take("{\"ok\":false,\"diagnostics\":[\"[check] rejected type_mismatch: two at a.blood:9:2\"]}")
@@ -35,6 +36,42 @@ test "what already failed before the change isn't held against it" {
 test "without an answer it says so, and blames nobody" {
     let t = trip()
     assert !t.take("oops") && !t.gate.trouble.is_empty() && !t.gate.bad()
+}
+
+test "more inputs are tried once the tests pass, and what fails is kept until it holds or its test goes" {
+    let t = trip()
+    let line = "{\"choices\":[{\"name\":\"a.split\",\"cases\":8,\"observation\":{\"stop\":\"Complete\",\"steps\":900000}},{\"name\":\"a.plain\",\"cases\":1,\"observation\":{\"stop\":\"Complete\",\"steps\":5}}],\"picked\":2,\"passed\":2}"
+    assert t.take(PASSES) && t.take(line) && t.doing is .Search && t.hungry == ["a.split"] && t.tries == 222
+    let found = "{\"choices\":[{\"name\":\"a.split\",\"cases\":222,\"observation\":{\"stop\":\"Failed\",\"detail\":\"assertion_failed: 221 != 228\",\"seed\":9,\"reduced\":\"bt1_a.split_9_228_9\"}}],\"picked\":1,\"failed\":1}"
+    assert t.take(found) && t.doing is .OldSearch && t.gate.tried == 222
+    // It's new, so it stays, and is replayed.
+    assert t.take("{\"choices\":[],\"refusals\":[{\"name\":\"a.split\",\"why\":\"unknown test target\"}]}") && t.doing is .Replay && t.line.len() == 1
+    let failing = "{\"choices\":[{\"name\":\"a.split\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"assertion_failed: 221 != 228\",\"frames\":[{\"symbol\":\"a\",\"locals\":[{\"name\":\"local0\",\"value\":\"9\"},{\"name\":\"local1\",\"value\":\"{14 fields}\"},{\"name\":\"local2\",\"value\":\"228\"},{\"name\":\"local3\",\"value\":\"10\"}]}]}}],\"picked\":1}"
+    assert !t.take(failing) && t.gate.failures.len() == 1 && t.gate.failures[0].found && t.kept.len() == 1
+    let k = t.kept[0].clone()
+    k.values = named(k.values, "/// Money.\ntest \"nothing (gets) lost\" (seed: u64, mut t: std.Tape) {\n    let amount = t.pick(1000)\n    let people: u64 = t.pick(12) + 1\n    assert sum(split(amount, people)) == amount\n    let after = 1\n}")
+    assert k.input() == "seed = 9, amount = 228, people = 10" && t.gate.for_agent([k.clone()]).contains("with seed = 9, amount = 228, people = 10 (found by trying more")
+    // On the next version it's replayed whatever the tests say, and the test failing on it alone is a failure.
+    let n = trip()
+    n.kept = [k.clone()]
+    assert n.take(PASSES) && n.take("{\"choices\":[{\"name\":\"a.split\",\"cases\":1,\"observation\":{\"stop\":\"Complete\"}}],\"picked\":1,\"passed\":1}") && n.doing is .Replay
+    let also = n.clone()
+    let gone = n.clone()
+    assert !n.take("{\"choices\":[{\"name\":\"a.split\",\"observation\":{\"stop\":\"Complete\"}}],\"picked\":1}") && n.kept[0].stands is .Holds && n.kept[0].input() == "seed = 9, amount = 228, people = 10" && !n.gate.bad()
+    assert !also.take(failing) && also.gate.failures.len() == 1 && also.kept[0].stands is .Fails
+    assert !gone.take("{\"choices\":[],\"refusals\":[{\"name\":\"a.split\",\"why\":\"unknown test target\"}]}") && gone.kept[0].stands is .Gone && !gone.gate.bad()
+}
+
+priv fn as_input(text: str) -> str {
+    let two: Vec<Local> = [Local { name: "local0", value: "3" }, Local { name: "local1", value: "4" }]
+    Kept { token: "", values: named(two, text) }.input()
+}
+
+test "values only get names when it's sure whose they are" {
+    assert as_input("test \"a\" (seed: u64) { let b = 1; assert b == seed }") == "seed = 3, b = 4"
+    // A loop's variable or a second name in a pattern would shift them.
+    assert as_input("test \"a\" (seed: u64) {\n    for b in list { }\n    let c = 1\n}") == "3, 4"
+    assert as_input("test \"a\" (seed: u64) {\n    let (b, c) = f()\n}") == "3, 4" && as_input("test \"a\" { assert true }") == "3, 4"
 }
 
 priv fn words_of(list: Vec<page.Block>) -> str {

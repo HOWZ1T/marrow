@@ -24,6 +24,9 @@ pub struct Screen {
     /// What Marrow found when it ran the checks and tests itself, and how far that is.
     pub gate: Gate = Gate {}
     pub gating: Gating = .Off
+    /// Inputs that made a test fail, and the one that's being replayed.
+    pub kept: Vec<Kept> = []
+    pub replaying: str = ""
     pub notes: Notes = Notes {}
     pub writing: Option<Writing> = .None
     /// Marrow runs an agent here, so notes go straight to it.
