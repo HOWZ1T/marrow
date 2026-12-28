@@ -75,6 +75,8 @@ pub struct Row {
     /// The color of the symbol or the mark, or of the text when there's neither. See `Act.tone`.
     @std.Json(omit_empty: true) pub tone: str = ""
     pub indent: u64 = 0
+    /// It's going on right now: the dot turns when its tone is `call`, and calls for attention otherwise.
+    pub live: bool = false
     /// Starts a group. The IDE folds what follows, up to the next heading.
     pub heading: bool = false
     /// Draws an arrow: down when true, right when false.
@@ -94,6 +96,8 @@ pub struct Field {
     @std.Json(omit_empty: true) pub label: str = ""
     /// What's in a tab's box when it first shows. A box counts as another one when its `run` changes.
     @std.Json(omit_empty: true) pub text: str = ""
+    /// Something is going on that the box belongs to. A light runs along its edge.
+    pub busy: bool = false
     /// What Escape runs in a tab's box.
     @std.Json(omit_empty: true) pub cancel: str = ""
     /// More buttons beside it.
@@ -146,7 +150,7 @@ pub struct Mark {
 /// | `send` | writes a line to it | `id`, `text` |
 /// | `stop` | ends it | `id` |
 /// | `watch` | asks for `changed` events | |
-/// | `tick` | asks for `tick` events, to look for changes nobody announces | |
+/// | `tick` | asks for `tick` events, to look for changes nobody announces | `arg`: `1` for one every second, and nothing for every other |
 ///
 /// `panel` and `show` both take `blocks` too, for a page of formatted text in place of rows
 /// or code: see the `page` package.
@@ -179,6 +183,8 @@ pub struct Act {
     @std.Json(omit_empty: true) pub marks: Vec<Mark> = []
     @std.Json(omit_empty: true) pub blocks: Vec<page.Block> = []
     @std.Json(omit_empty: true) pub at: str = ""
+    /// For `show`: something is going on in it, so its tab shows that too.
+    pub live: bool = false
     /// The menu a command goes in, such as `View`, or one of the plugin's own.
     @std.Json(omit_empty: true) pub menu: str = ""
 }

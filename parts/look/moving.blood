@@ -1,0 +1,47 @@
+/// Things that move while something goes on. The window library moves them by itself from one frame to the next, so nothing
+/// here asks the program to draw again. With `Palette.still` they hold still, and look finished doing so.
+namespace look
+
+/// A turning arc: something is at work.
+pub fn spinner<M>(p: Palette, key: str, size: f32, color: ui.Color, mut v: ui.View<M>) {
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _ =>
+        let mid = pt(size / 2.0, size / 2.0)
+        let wide: f32 = if size > 11.0 { 1.7 } else { 1.5 }
+        let r = size / 2.0 - wide / 2.0 - 0.4
+        c.arc(mid, r, 0.0, 6.2832, ui.canvas.StrokeStyle { width: wide, ink: color.with_alpha(0.22) })
+        c.arc(mid, r, 0.0, 1.9, ui.canvas.StrokeStyle { width: wide, ink: color, caps: ui.CAP_ROUND, drift: if p.still { .Still } else { .Spin { rad_per_s: 5.2 } } })
+    }
+}
+
+/// A dot with a ring that comes and goes: something waits for you.
+pub fn beacon<M>(p: Palette, key: str, size: f32, color: ui.Color, mut v: ui.View<M>) {
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _ =>
+        let mid = pt(size / 2.0, size / 2.0)
+        c.arc(mid, 1.75, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 3.5, ink: color })
+        if !p.still { c.arc(mid, size / 2.0 - 1.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.4, ink: color.with_alpha(0.75), drift: .Breathe { period_ns: 1_600_000_000, low: 0.0 } }) }
+    }
+}
+
+/// Three dots with a light running over them: thinking.
+pub fn thinking<M>(p: Palette, key: str, size: f32, color: ui.Color, mut v: ui.View<M>) {
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _ =>
+        let y = size / 2.0
+        for x in [2.4f32, size / 2.0, size - 2.4] {
+            c.arc(pt(x, y), 0.95, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.9, ink: color.with_alpha(if p.still { 1.0 } else { 0.35 }) })
+        }
+        if !p.still { c.line(pt(0.6, y), pt(size - 0.6, y), ui.canvas.StrokeStyle { width: 3.6, ink: color, s0: 0.0, s1: 0.3, caps: ui.CAP_ROUND, drift: .Slide { period_ns: 1_100_000_000 } }) }
+    }
+}
+
+/// A light that runs along a line, for the edge of something that's busy.
+pub fn sweep<M>(p: Palette, key: str, width: f32, color: ui.Color, mut v: ui.View<M>) {
+    v.canvas(key, ui.Size { w: width, h: 3.0 }) { mut c, _ =>
+        let (a, b) = (pt(1.0, 1.5), pt(width - 1.0, 1.5))
+        if p.still {
+            c.line(a, b, ui.canvas.StrokeStyle { width: 2.0, ink: color.with_alpha(0.55), caps: ui.CAP_ROUND })
+            return
+        }
+        c.line(a, b, ui.canvas.StrokeStyle { width: 2.0, ink: color.with_alpha(0.16), caps: ui.CAP_ROUND })
+        c.line(a, b, ui.canvas.StrokeStyle { width: 2.8, ink: color, s0: 0.0, s1: 0.34, tail_feather_px: width * 0.25, caps: ui.CAP_ROUND, drift: .Slide { period_ns: if width > 200.0 { 1_900_000_000 } else { 1_300_000_000 } } })
+    }
+}

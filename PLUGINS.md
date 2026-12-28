@@ -120,7 +120,7 @@ for line in sys.stdin:
 | `active` | another file came to the front | `path` |
 | `focus` | the window came back to the front | |
 | `tested` | a test run finished | `arg` is `asked` when the user started it, and empty after a save |
-| `tick` | about every two seconds, if the plugin sent `tick` | |
+| `tick` | about every two seconds, or every second, if the plugin sent `tick` | |
 | `changed` | the open file was edited, once typing pauses, if the plugin sent `watch` | `path`, `text` |
 | `run` | someone used a command, row, button or field | `run`, `arg`, the open file's `path`, `line`, `col` and selected `text`, in `unsaved` the open files with work that isn't on disk yet, and in `projects` the folder of every open project |
 | `said` | a program the plugin started wrote whole lines | `id`, and the lines in `text` |
@@ -137,7 +137,7 @@ for line in sys.stdin:
 | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
 | `paths` | replaces this plugin's colors on file names | `marks` |
 | `open` | opens a file | `path`, `line`, `col` |
-| `show` | opens a read-only tab | `id`, `title`, `text`, `lang`, `field` for a box to type in below a page, and `at`: the `id` of a block to scroll to, or `@end` to stay at the end as the page grows |
+| `show` | opens a read-only tab | `id`, `title`, `text`, `lang`, `field` for a box to type in below a page, `live` for a ring in its tab while something goes on, and `at`: the `id` of a block to scroll to, or `@end` to stay at the end as the page grows |
 | `view` | shows a page in an open file's own tab, in place of its code. Without `blocks`, the code comes back | `path`, `blocks` |
 | `tools` | puts buttons at the right end of the tab bar while a file is in front | `path`, or the `id` of a `show`, and `buttons` |
 | `refresh` | the same as `show`, but only for a tab that's still open, and leaves the front tab alone | |
@@ -152,13 +152,14 @@ for line in sys.stdin:
 | `send` | writes a line to that program | `id`, `text` |
 | `stop` | ends that program | `id` |
 | `watch` | asks for `changed` | |
-| `tick` | asks for `tick`, to look for changes that nobody announces | |
+| `tick` | asks for `tick`, to look for changes that nobody announces | `arg`: `1` for one every second, such as to count time |
 
 Paths are full, with `/` between folders. Lines and columns count from 1, and columns count bytes, as
 `blood` does.
 
 - **A row** has `text`, `detail`, `icon`, `mark` (a letter or two), `dot` and `tone` for color,
-  `indent`, `open` for an arrow, `run` and `arg` for a click, and `buttons`. With `heading: true` and an `id` it
+  `indent`, `open` for an arrow, `run` and `arg` for a click, and `buttons`. With `live: true` its dot moves: a `call` dot becomes a
+  ring that turns, and any other calls for attention. With `heading: true` and an `id` it
   starts a group that folds.
 - **An icon** is a small symbol before the text: `struct`, `enum`, `type`, `trait`, `impl`, `service`,
   `layer`, `const`, `fn`, `test`, `check`, `cross`, `folder`, `plus`, `sliders`, `back`, `pencil`, `split`, `eye`,
@@ -170,7 +171,7 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
 - **A button** can have an `icon` in place of its label, and `on` when it's the choice in use.
 - **A field** has `hint` and `run`. Enter sends what's typed as `arg`. In a tab it's a box that grows with its text:
   Shift+Enter starts a new line, `label` names its button, `buttons` adds others, `text` is what it starts out with, and
-  `cancel` is what Escape runs. While `run` stays the same, what's typed stays too.
+  `cancel` is what Escape runs. With `busy: true` a light runs along its edge. While `run` stays the same, what's typed stays too.
 - **Work** is a list of rows. One without an `indent` is a piece of work: a `call` dot says it's going on, and a `warn` or
   `bad` dot that it waits for the user, which the number on the project counts. Rows with an `indent` belong to the one above.
   When two plugins list a piece with the same `id`, it's one row: the first plugin's, with what waits in the other added once
@@ -200,8 +201,9 @@ preview is made this way, and so can any page of your own.
 | `diff` | two versions of some code | `lines`, `lang`, and `split` for side by side where there's room |
 | `actions` | a row of buttons | `buttons`: spans with a `run`, the main one `bold` |
 | `said` | something a person said, set apart | `spans` |
-| `note` | a remark beside the code, and what was said back | `spans`, `tone` for the line down its side, `buttons`, `id` |
-| `step` | one thing that was done, in a line | `spans`, `mark` for a symbol, `tone` for its color, `run` and `arg` for a press on it, `open` for an arrow |
+| `note` | a remark beside the code, and what was said back | `spans`, `tone` for the line down its side, `buttons`, `id`, `live` while it waits for something |
+| `step` | one thing that was done, in a line | `spans`, `mark` for a symbol, `tone` for its color, `run` and `arg` for a press on it, `open` for an arrow, `live` while it goes on |
+| `share` | how far something is, as a bar | `share` from 0 to 1, `indent` |
 
 A line of a `diff` has `side` (`cut`, `add`, `gap` for lines left out, or none for a line on both sides), `old` and `new` for
 its numbers, `text`, and `marks`: pairs of bytes to highlight. A `gap` can have a `run` and an `arg`.

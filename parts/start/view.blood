@@ -207,6 +207,16 @@ fn page_settings(a: Around, h: Home, p: look.Palette, w: f32, tall: f32, mut v: 
             v.row("n", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v => v.text("t", "$size", name) }
             look.push_button(p, "more", "Larger", false, press("settings.set", "font_size=${size + 1}"), mut v)
         }
+        v.row("animate", line) { mut v =>
+            v.text("l", "Animation", name)
+            v.text("d", "Shows what's at work and what waits for you", soft)
+            v.space()
+            let box = look.choices_box(p, mut v)
+            v.row("c", box) { mut v =>
+                look.choice(p, "on", "On", a.settings.animate, press("settings.set", "animate=on"), mut v)
+                look.choice(p, "off", "Off", !a.settings.animate, press("settings.set", "animate=off"), mut v)
+            }
+        }
         look.section(p, "s-edit", "Editing", mut v)
         v.row("autosave", line) { mut v =>
             v.text("l", "Save automatically", name)

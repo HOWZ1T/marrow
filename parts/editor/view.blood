@@ -12,6 +12,8 @@ pub struct Near {
     pub runs: Vec<Runs> = []
     /// Commands to suggest when nothing is open, and their keys.
     pub hints: Vec<(str, str)> = []
+    /// Typing goes to the front tab, and not to a terminal or a panel.
+    pub keys: bool = true
 }
 
 /// Something the gutter offers to run on a line.
@@ -79,6 +81,7 @@ pub fn Editor.draw_tabs(e: Editor, p: look.Palette, width: f32, mut v: ui.View<M
             let dirty = e.docs[i].buf.is_dirty()
             v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: TAB_H }, align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: if live { on } else { off } }) { mut v =>
                 v.on_click(.Tab(i))
+                if e.docs[i].live { look.spinner(p, "busy", 12.0, p.call, mut v) }
                 v.stack("n", ui.Box { style: clip, ..ui.Box.fixed(look.at_most(wides[i], most), 20.0) }) { mut v =>
                     look.put(mut v, e.docs[i].name, 0.0, 0.0, wides[i] + 8.0, 20.0, if live { p.text } else { p.muted }, ui.Font { line_height: 20.0, trim_line_height: false, ..look.face(13.0) })
                 }
@@ -112,7 +115,7 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
     let top = if e.has_doc() { e.docs[e.active].top } else { 0.0 }
     let left = if e.has_doc() { e.docs[e.active].left } else { 0.0 }
     if e.on_page() {
-        draw_page_tab(e, s, p, width, height, ext, mut v)
+        draw_page_tab(e, near, s, p, width, height, ext, mut v)
         return
     }
     let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
@@ -198,21 +201,22 @@ fn box_buttons(f: marrow_plugin.Field) -> Vec<page.Span> {
 }
 
 /// The page in the front tab. It takes the code view's place, and the keyboard with it.
-fn draw_page_tab(e: Editor, s: look.Scroller, p: look.Palette, width: f32, height: f32, base_ext: Extent, mut v: ui.View<Msg>) {
+fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width: f32, height: f32, base_ext: Extent, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
     let d: view Doc = e.docs[e.active]
     let foot: Option<pageview.Box> = if d.field is .Some(f) { .Some(pageview.lay_box(d.buf, box_buttons(f), width, height, mut v)) } else { .None }
     let room = if foot is .Some(b) { height - b.height } else { height }
-    let l = pageview.lay_page(d.page, d.top, d.goal, p, width, room, mut v)
+    let l = pageview.lay_page(d.path, d.page, d.top, d.goal, p, width, room, mut v)
     let bar = look.Bar.of(width, room, l.end)
     let clip = v.style(ui.Style { clip_children: true })
     v.col("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
         v.stack("paper", ui.Box { style: clip, ..ui.Box.fixed(width, room) }) { mut v =>
-            pageview.paint_page(d.page, l, p, mut v)
+            // The page ends with symbols that are nodes of their own, so what's painted beside it goes first.
             bar.paint(l.top, s.holds(""), p, mut v)
             s.paint("", p, mut v)
+            pageview.paint_page(d.page, l, p, mut v)
         }
-        if foot is .Some(b) { v.stack("box", ui.Box { style: clip, ..ui.Box.fixed(width, b.height) }) { mut v => pageview.paint_box(b, d.buf, if d.field is .Some(f) { f.hint } else { "" }, p, mut v) } }
+        if foot is .Some(b) { v.stack("box", ui.Box { style: clip, ..ui.Box.fixed(width, b.height) }) { mut v => pageview.paint_box(b, d.buf, if d.field is .Some(f) { f.hint } else { "" }, d.field is .Some(g) && g.busy, near.keys, p, mut v) } }
     }
     let ext = Extent { tall: room, top: l.top, end: l.end, ..base_ext }
     if foot is .Some(b) {

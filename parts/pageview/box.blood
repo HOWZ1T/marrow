@@ -126,9 +126,8 @@ pub fn Box.beside(b: Box, buf: textbuf.Buffer) -> (textbuf.Pos, textbuf.Pos) {
     (up, down)
 }
 
-/// Paint the box in a node of its own, whose top is `b.y` in the tab.
-pub fn paint_box<M>(b: Box, buf: textbuf.Buffer, hint: str, p: look.Palette, mut v: ui.View<M>) {
-    let base = p.code_bg
+/// Paint the box in a node of its own, whose top is `b.y` in the tab. The caret shows when typing goes there.
+pub fn paint_box<M>(b: Box, buf: textbuf.Buffer, hint: str, busy: bool, keys: bool, p: look.Palette, mut v: ui.View<M>) {
     let y0 = 0.0 - b.y
     let tall = b.height - 14.0
     look.round(mut v, b.x, 0.0, b.width, tall, p.faint, 10.0)
@@ -152,11 +151,13 @@ pub fn paint_box<M>(b: Box, buf: textbuf.Buffer, hint: str, p: look.Palette, mut
     }
     if buf.lines.len() == 1 && buf.lines[0].is_empty() { look.put(mut v, hint, b.text_x, b.text_y + y0, b.width - BOX_PAD * 2.0, BOX_LINE, p.faint, font) }
     let i = row_of(b.rows, c.head)
-    look.fill(mut v, b.text_x + b.across(buf, b.rows[i], c.head.col) - 0.5, b.text_y + y0 + (i - b.first).to_f32() * BOX_LINE + 2.0, 1.5, BOX_LINE - 4.0, p.accent)
-    if b.hits.is_empty() { return }
+    if keys { look.fill(mut v, b.text_x + b.across(buf, b.rows[i], c.head.col) - 0.5, b.text_y + y0 + (i - b.first).to_f32() * BOX_LINE + 2.0, 1.5, BOX_LINE - 4.0, p.accent) }
+    if !b.hits.is_empty() {
     let pen = Pen { p: p.clone(), back: p.raised, quiet: false, height: b.height }
     paint_buttons(b.buttons, b.hits[0].x, b.hits[0].y + y0, b.width, b.w, mut pen, mut v)
-    let _ = base
+    }
+    // A node of its own, so it comes last.
+    if busy { v.row("sweep", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: b.x + 9.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => look.sweep(p, "s", b.width - 18.0, p.call, mut v) } }
 }
 
 /// The top of the box in its tab.

@@ -94,6 +94,7 @@ fn slot_tab(p: look.Palette, panel: Panel, on: bool, mut v: ui.View<Msg>) {
     v.row(panel.id, ui.Box { w: .Hug, h: .Fixed { pt: 23.0 }, align: .Center, gap: 6.0, pad: ui.Insets.xy(9.0, 0.0), style }) { mut v =>
         if !on { v.on_click(.Act { run: "show.${panel.id}", arg: "", confirm: "", owner: .None }) }
         v.text("l", panel.title, name)
+        if panel.live { look.spinner(p, "busy", 11.0, p.call, mut v) }
         draw_badge(p, panel, mut v)
     }
 }
@@ -127,6 +128,7 @@ fn draw_rows(s: Panels, by: look.Scroller, p: look.Palette, k: u64, width: f32, 
     // Rows leave the bar alone, so a press there is never a press on a row.
     let pad = ui.Insets { left: 6.0, top: 0.0, right: if end > 0.0 { look.BAR_W } else { 6.0 }, bottom: 0.0 }
     v.col(id, ui.Box { style: clip, pad, ..ui.Box.fixed(width, height) }) { mut v =>
+        bar.paint(top * ROW_H, by.holds(id), p, mut v)
         if count == 0 {
             let hint = look.ink(mut v, p.faint, look.face(13.0))
             v.row("none", ui.Box { pad: ui.Insets.xy(8.0, 5.0) }) { mut v => v.text("t", s.list[k].empty, hint) }
@@ -136,7 +138,6 @@ fn draw_rows(s: Panels, by: look.Scroller, p: look.Palette, k: u64, width: f32, 
         for r in s.list[k].rows { if r.open is .Some(_) { arrows = true } }
         let (first, last) = window_of(count, std.f32.ceil(top), height)
         for i in first..last { draw_row(s.list[k], p, s.list[k].shown[i], arrows, mut v) }
-        bar.paint(top * ROW_H, by.holds(id), p, mut v)
     }
     v.on_input({ move e =>
         if by.hear(e, look.Scroll { what: id.clone(), bar, top: top * ROW_H, unit: ROW_H }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
@@ -168,8 +169,10 @@ fn draw_row(panel: Panel, p: look.Palette, i: u64, arrows: bool, mut v: ui.View<
         else if arrows { v.spacer("s", .Fixed { pt: 12.0 }, .Fixed { pt: 12.0 }) }
         if !r.icon.is_empty() { look.draw_icon(mut v, "icon", r.icon, tone) }
         if !r.dot.is_empty() {
-            let dot = v.style(ui.Style { bg: .Some(p.named(r.dot)), radius: 3.5 })
-            v.rect("d", ui.Box { style: dot, ..ui.Box.fixed(7.0, 7.0) })
+            if r.live && r.dot == "call" { look.spinner(p, "d", 11.0, p.named(r.dot), mut v) } else if r.live { look.beacon(p, "d", 11.0, p.named(r.dot), mut v) } else {
+                let dot = v.style(ui.Style { bg: .Some(p.named(r.dot)), radius: 3.5 })
+                v.row("d", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(if arrows { 11.0 } else { 7.0 }, 11.0) }) { mut v => v.rect("r", ui.Box { style: dot, ..ui.Box.fixed(7.0, 7.0) }) }
+            }
         }
         // A row of nothing but buttons gives them all the room.
         if !(r.text.is_empty() && r.mark.is_empty()) { v.row("w", ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, gap: 8.0, style: clip }) { mut v =>
@@ -192,12 +195,12 @@ fn press_on(move m: pageview.Press, what: str, owner: Option<u64>) -> Msg {
 /// A page in a panel.
 fn draw_page_panel(by: look.Scroller, panel: Panel, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
-    let l = pageview.lay_page(panel.page, panel.top, "", p, width, height, mut v)
+    let l = pageview.lay_page(panel.id, panel.page, panel.top, "", p, width, height, mut v)
     let bar = look.Bar.of(width, height, l.end)
     v.stack(panel.id, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
-        pageview.paint_page(panel.page, l, p, mut v)
         bar.paint(l.top, by.holds(panel.id), p, mut v)
         by.paint(panel.id, p, mut v)
+        pageview.paint_page(panel.page, l, p, mut v)
     }
     let id = panel.id.clone()
     let owner = panel.owner

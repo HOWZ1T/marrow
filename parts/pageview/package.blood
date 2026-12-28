@@ -8,6 +8,7 @@ Package {
         Dep { name: "textbuf", source: .Path { path: "../../libs/textbuf" } }
         Dep { name: "page", source: .Path { path: "../../libs/page" } }
         Dep { name: "syntax", source: .Blood }
+        Dep { name: "motion" }
         Dep { name: "ui", allow_ffi: true }
     ]
 }

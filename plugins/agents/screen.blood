@@ -141,7 +141,7 @@ fn page_of(a: Agent, k: u64, look: Look, now: i64) -> Vec<page.Block> {
         if !a.trouble.is_empty() { trouble_of(a, mut out) }
     }
     if t.state == "running" && a.waits.is_empty() && (k > 0 || a.phase is .Working | .Starting) && t.busy_with() is .None {
-        out.push(page.Block { kind: "step", mark: "dots", tone: "call", spans: [say(if k == 0 && a.phase is .Starting { "Starting ${a.name()}" } else { t.doing() })] })
+        out.push(page.Block { kind: "step", mark: "dots", tone: "call", live: true, spans: [say(if k == 0 && a.phase is .Starting { "Starting ${a.name()}" } else { t.doing() })] })
     }
     out
 }
@@ -168,7 +168,10 @@ fn status_line(a: Agent, k: u64, look: Look, now: i64) -> page.Block {
     let text: str = ""
     for w in words { text.push(if text.is_empty() { w } else { "  \u{b7}  $w" }) }
     let more = k == 0 && !a.settings.is_empty()
-    page.Block { kind: "step", mark: if k == 0 { "sliders" } else { "branch" }, tone: move tone, spans: [say(text)], open: if more { .Some(look.open.contains("settings")) } else { .None }, run: if more { "agents.fold" } else { "" }, arg: if more { "settings" } else { "" } }
+    // It turns while the agent is at it, and calls when it needs you.
+    let asks = t.state == "asks" || (k == 0 && !a.waits.is_empty())
+    let live = asks || (t.state == "running" && a.phase is .Working | .Starting)
+    page.Block { kind: "step", live, mark: if asks { "ask" } else if k == 0 { "sliders" } else { "branch" }, tone: if asks { "warn" } else if live { "call" } else { tone }, spans: [say(text)], open: if more { .Some(look.open.contains("settings")) } else { .None }, run: if more { "agents.fold" } else { "" }, arg: if more { "settings" } else { "" } }
 }
 
 fn name_of(s: acp.Setting) -> str {
@@ -192,6 +195,7 @@ fn plan_of(a: Agent, look: Look, mut out: Vec<page.Block>) {
     for p in a.rec.plan { if p.status == "completed" { done += 1 } else if p.status == "in_progress" && now.is_empty() { now = ": ${one_line(p.text)}" } }
     let shut = look.open.contains("plan")
     out.push(page.Block { kind: "step", mark: "enum", spans: [say("Plan, $done of ${a.rec.plan.len()} done$now")], open: .Some(!shut), run: "agents.fold", arg: "plan" })
+    out.push(page.Block { kind: "share", id: "plan", share: done.to_f32() / a.rec.plan.len().to_f32(), indent: 1 })
     if !shut { for p in a.rec.plan { out.push(page.Block { kind: "item", mark: if p.status == "completed" { "[x]" } else { "[ ]" }, spans: [page.Span { text: p.text.clone(), bold: p.status == "in_progress" }], indent: 1 }) } }
 }
 
@@ -218,7 +222,7 @@ fn item_of(a: Agent, k: u64, i: u64, look: Look, mut out: Vec<page.Block>) {
                 let n = a.rec.find(c) ?? continue
                 let s: view Talk = a.rec.talks[n]
                 let said = if s.state == "running" { "${a.tidy(s.doing())}  \u{b7}  ${s.items.len()} steps" } else if s.state == "asks" { "Needs you" } else { done_in(s) }
-                out.push(page.Block { kind: "step", mark: "branch", tone: if s.state == "running" { "call" } else if s.state == "asks" { "warn" } else { "" }, spans: [page.Span { text: s.name.clone(), bold: true }, say("  $said")], run: "agents.open", arg: "${a.rec.id}/$c" })
+                out.push(page.Block { kind: "step", live: s.state == "running" || s.state == "asks", mark: if s.state == "asks" { "ask" } else { "branch" }, tone: if s.state == "running" { "call" } else if s.state == "asks" { "warn" } else { "" }, spans: [page.Span { text: s.name.clone(), bold: true }, say("  $said")], run: "agents.open", arg: "${a.rec.id}/$c" })
             }
             if !it.kids.is_empty() { return }
             let more = !it.changes.is_empty() || !it.out.trim().is_empty()
@@ -228,7 +232,9 @@ fn item_of(a: Agent, k: u64, i: u64, look: Look, mut out: Vec<page.Block>) {
             let (plus, less) = counts(it.changes)
             if plus + less > 0 { spans.push(say("  +$plus \u{2212}$less")) }
             if it.status == "failed" { spans.push(say("  Didn't work")) }
-            out.push(page.Block { kind: "step", mark: icon_of(it.tool), tone: tone_of(it.status), spans: move spans, open: if more { .Some(open) } else { .None }, run: if more { "agents.fold" } else { "" }, arg: if more { key.clone() } else { "" } })
+            // A step is only going on while the agent is.
+            let live = t.state == "running" && a.phase is .Working && tone_of(it.status) == "call"
+            out.push(page.Block { kind: "step", live, mark: icon_of(it.tool), tone: tone_of(it.status), spans: move spans, open: if more { .Some(open) } else { .None }, run: if more { "agents.fold" } else { "" }, arg: if more { key.clone() } else { "" } })
             if open { detail_of(a, it, mut out) }
         }
     }
@@ -251,7 +257,7 @@ fn asks(what: str) -> Vec<page.Span> {
 /// Something that waits for you, with what you can answer.
 fn wait_of(a: Agent, w: Wait, mut out: Vec<page.Block>) {
     if w.step is .Some(s) {
-        out.push(page.Block { kind: "step", mark: "ask", tone: "warn", spans: asks(a.tidy(s.text)) })
+        out.push(page.Block { kind: "step", live: true, mark: "ask", tone: "warn", spans: asks(a.tidy(s.text)) })
         detail_of(a, s, mut out)
         let first = true
         let row: Vec<page.Span> = []
@@ -262,7 +268,7 @@ fn wait_of(a: Agent, w: Wait, mut out: Vec<page.Block>) {
         out.push(page.Block { kind: "actions", buttons: move row })
         return
     }
-    out.push(page.Block { kind: "step", mark: "ask", tone: "warn", spans: [page.Span { text: if w.text.is_empty() { "A question for you" } else { w.text.clone() }, bold: true }] })
+    out.push(page.Block { kind: "step", live: true, mark: "ask", tone: "warn", spans: [page.Span { text: if w.text.is_empty() { "A question for you" } else { w.text.clone() }, bold: true }] })
     let words = a.wants_words()
     let ready = true
     // With one choice to make, making it is the answer.
@@ -307,7 +313,7 @@ fn field_of(a: Agent) -> marrow_plugin.Field {
     let hint = if a.wants_words() is .Some(_) { "Your answer" } else if busy { "Add something for when it's done with this" } else { "Reply to ${a.name()}" }
     let more: Vec<marrow_plugin.Button> = []
     if busy { more.push(marrow_plugin.Button { label: if a.stopping { "End it now" } else { "Stop" }, run: "agents.stop", arg: a.rec.id.clone() }) }
-    marrow_plugin.Field { hint, run: "agents.say/${a.rec.id}", label: "Send", buttons: move more }
+    marrow_plugin.Field { hint, run: "agents.say/${a.rec.id}", label: "Send", busy: busy && a.waits.is_empty(), buttons: move more }
 }
 
 // ---- starting one ----
@@ -320,6 +326,8 @@ pub struct Form {
     projects: Vec<(str, bool)> = []
     /// Something's missing or went wrong.
     why: str = ""
+    /// What it's busy with: copying, or waiting for something to be installed.
+    busy: str = ""
 }
 
 fn Form.chosen(f: Form) -> Option<u64> {
@@ -345,8 +353,9 @@ fn form_page(f: Form) -> Vec<page.Block> {
     out.push(page.Block { kind: "heading", level: 4, spans: [say("Where it works")] })
     out.push(page.Block { kind: "actions", buttons: f.projects.map { p => button(marrow.review.leaf(p.0), "agents.project", p.0, p.1) } })
     if f.projects.len() == 1 { out.push(page.Block { kind: "text", spans: [page.Span { text: "Open another project to let an agent work in both.", italic: true }] }) }
+    if !f.busy.is_empty() { out.push(page.Block { kind: "step", live: true, mark: "play", tone: "call", spans: [say(f.busy)] }) }
     if !f.why.is_empty() { out.push(page.Block { kind: "step", mark: "cross", tone: "bad", spans: [say(f.why)] }) }
     out
 }
 
-fn form_field() -> marrow_plugin.Field { marrow_plugin.Field { hint: "What should it do?", run: "agents.start", label: "Start" } }
+fn form_field(f: Form) -> marrow_plugin.Field { marrow_plugin.Field { hint: "What should it do?", run: "agents.start", label: "Start", busy: !f.busy.is_empty() } }

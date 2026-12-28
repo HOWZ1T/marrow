@@ -70,6 +70,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Signs of life.** What's going on moves: rings beside agents, subagents and steps, a light along the box, a bar for how
+  far a plan is, and clocks that count. Settings can hold it still. Scroll bars show on every list and page. `done/animation`
 - [x] **Notes.** Ask for a change or ask a question on a line, a definition or the whole change. The agent answers each one, and
   Marrow points out what it skipped, and code it changed when you only asked. Any note can become a rule in `AGENTS.md`. `done/notes`
 - [x] **Agents.** Start Claude Code, Codex or another agent on a task in one project or several, talk with it in a tab beside

@@ -28,3 +28,25 @@ priv fn answer(cmd: std.sys.Command) -> str needs { std.sys.Process } {
     std.sys.timeout(mut bounded, 2_000_000_000)
     try { std.sys.Process.run_status(bounded)?.stdout } catch { std.sys.IoError { .. } => "" }
 }
+
+/// Whether the person asked the system for less animation.
+pub fn system_is_still() -> bool needs { std.sys.Process } {
+    match std.os.target() {
+        .Windows => {
+            let cmd = std.sys.command("reg.exe")
+            for a in ["query", "HKCU\\Control Panel\\Desktop\\WindowMetrics", "/v", "MinAnimate"] { std.sys.arg(mut cmd, a) }
+            // The value is the last word, and 0 means that windows don't animate either.
+            answer(cmd).trim().ends_with(" 0")
+        }
+        .MacOs => {
+            let cmd = std.sys.command("defaults")
+            for a in ["read", "com.apple.universalaccess", "reduceMotion"] { std.sys.arg(mut cmd, a) }
+            answer(cmd).trim() == "1"
+        }
+        _ => {
+            let cmd = std.sys.command("gsettings")
+            for a in ["get", "org.gnome.desktop.interface", "enable-animations"] { std.sys.arg(mut cmd, a) }
+            answer(cmd).trim() == "false"
+        }
+    }
+}

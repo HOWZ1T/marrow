@@ -422,6 +422,7 @@ priv fn Editor.show(mut e: Editor, owner: u64, act: marrow_plugin.Act, front: bo
     d.page = act.blocks.clone()
     d.goal = act.at.clone()
     d.follows = act.at == "@end"
+    d.live = act.live
     d.field = act.field.clone()
     d.owner = .Some(owner)
     d.marks.clear()

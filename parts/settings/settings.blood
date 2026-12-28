@@ -26,6 +26,8 @@ pub struct Settings {
     pub shell: str = ""
     /// Save files by themselves once typing pauses.
     pub autosave: bool = true
+    /// Let things move while something goes on. Off, or when the system asks for less animation, they hold still.
+    pub animate: bool = true
     /// The set of shortcuts in use, by name. Empty means the one in `keys`.
     pub profile: str = ""
     pub profiles: Map<str, Map<str, str>> = Map.new()

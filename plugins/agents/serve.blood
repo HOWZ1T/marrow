@@ -25,6 +25,8 @@ pub struct State {
     told: str = ""
     /// Agents at rest whose subagents are folded out in the list.
     unfolded: Set<str> = Set.new()
+    /// It hears the time every second, because a clock on the page goes on.
+    quick: bool = false
 }
 
 pub fn serve() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
@@ -33,9 +35,23 @@ pub fn serve() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, 
     while port.next() is .Some(e) {
         s.ms = std.time.wall_ns() / 1_000_000
         s.now = s.ms / 1000
-        if e.on == "run" && e.run == "agents.start" { marrow_plugin.send(note("Copying the project...")) }
+        if e.on == "run" && e.run == "agents.start" {
+            // Copying takes a while, and nothing else is heard until it's done.
+            s.form.busy = s.copying()
+            marrow_plugin.send(s.show_form("refresh"))
+            s.form.busy = ""
+        }
         for a in s.hear(e) { marrow_plugin.send(a) }
     }
+}
+
+/// What the form says while it copies.
+fn State.copying(s: State) -> str {
+    let names: Vec<str> = []
+    for p in s.form.projects { if p.1 { names.push(marrow.review.leaf(p.0)) } }
+    let out: str = "Copying "
+    for i in 0..names.len() { out.push(if i == 0 { names[i] } else if i + 1 == names.len() { " and ${names[i]}" } else { ", ${names[i]}" }) }
+    out
 }
 
 fn note(text: str) -> marrow_plugin.Act { marrow_plugin.Act { verb: "note", text: text.clone() } }
@@ -156,11 +172,13 @@ fn State.tick(mut s: State) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sy
         i += 1
     }
     s.stale = false
+    s.pace(mut out)
     // Installing an agent takes a while, and the form should notice by itself.
     if s.asking && s.form.chosen() is .Some(k) && s.form.kinds[k].found.is_empty() {
         s.form.kinds = kinds(s.config)
         if !s.form.kinds[k].found.is_empty() {
             s.form.why = ""
+            s.form.busy = ""
             out.push(s.show_form("refresh"))
             out.push(note("${s.form.kinds[k].name} is ready. Write the task to start it."))
         }
@@ -188,6 +206,7 @@ fn State.tab(s: State, id: str, talk: str, verb: str) -> Option<marrow_plugin.Ac
     .Some(marrow_plugin.Act {
         verb: verb.clone(), id: name, title: if k == 0 { a.rec.title.clone() } else { a.rec.talks[k].name.clone() }
         blocks: page_of(a, k, look, s.now), field: if k == 0 { .Some(field_of(a)) } else { .None }, at: "@end"
+        live: a.rec.talks[k].state == "running" && a.phase is .Working | .Starting
     })
 }
 
@@ -210,7 +229,7 @@ fn State.fold(mut s: State, path: str, what: str) -> Vec<marrow_plugin.Act> {
     out
 }
 
-fn State.show_form(s: State, verb: str) -> marrow_plugin.Act { marrow_plugin.Act { verb: verb.clone(), id: "agent-new", title: "New agent", blocks: form_page(s.form), field: .Some(form_field()) } }
+fn State.show_form(s: State, verb: str) -> marrow_plugin.Act { marrow_plugin.Act { verb: verb.clone(), id: "agent-new", title: "New agent", blocks: form_page(s.form), field: .Some(form_field(s.form)), live: !s.form.busy.is_empty() } }
 
 // ---- what you press ----
 
@@ -239,6 +258,7 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
         }
         "agents.kind" => {
             s.form.kind = e.arg.clone()
+            s.form.busy = ""
             s.form.why = ""
             out.push(s.show_form("refresh"))
         }
@@ -251,7 +271,10 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             s.form.kinds = kinds(s.config)
             out.push(s.show_form("refresh"))
         }
-        "agents.install" => if s.form.chosen() is .Some(k) && !s.form.kinds[k].install.is_empty() { out.push(marrow_plugin.Act { verb: "run", run: "terminal.run", arg: s.form.kinds[k].install.clone() }) }
+        "agents.install" => if s.form.chosen() is .Some(k) && !s.form.kinds[k].install.is_empty() { out.push(marrow_plugin.Act { verb: "run", run: "terminal.run", arg: s.form.kinds[k].install.clone() })
+            s.form.busy = "Waiting for ${s.form.kinds[k].name} to install. You can write the task meanwhile."
+            out.push(s.show_form("refresh"))
+        }
         "agents.start" => s.start(e.arg.trim(), mut out)
         "agents.list" => out.push(marrow_plugin.Act { verb: "run", run: "panel.reveal", arg: "agents" })
         "agents.next" => {
@@ -345,6 +368,7 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
 
 /// Send what a press led to, and show it.
 fn State.after(mut s: State, i: u64, mut out: Vec<marrow_plugin.Act>) {
+    s.pace(mut out)
     s.report(i, mut out)
     for a in s.post(i) { out.push(a.clone()) }
     let id = s.list[i].rec.id.clone()
@@ -443,6 +467,7 @@ fn State.start(mut s: State, task: str, mut out: Vec<marrow_plugin.Act>) needs {
     out.push(marrow_plugin.Act { verb: "clear", id: "agent-new" })
     out.push(marrow_plugin.Act { verb: "close", id: "agent-new" })
     s.asking = false
+    s.pace(mut out)
     for a in s.post(0) { out.push(a.clone()) }
     s.open(id, "", mut out)
     s.show_work(mut out)
@@ -452,6 +477,14 @@ fn State.start(mut s: State, task: str, mut out: Vec<marrow_plugin.Act>) needs {
 
 // ---- the list of agents ----
 
+/// Ask for the time every second while something goes on, and less often otherwise.
+fn State.pace(mut s: State, mut out: Vec<marrow_plugin.Act>) {
+    let want = s.list.any { a => a.phase is .Working | .Starting }
+    if want == s.quick { return }
+    s.quick = want
+    out.push(marrow_plugin.Act { verb: "tick", arg: if want { "1" } else { "" } })
+}
+
 /// How many finished subagents to list for one agent.
 const FEW: u64 = 8
 
@@ -460,7 +493,8 @@ fn State.show_work(mut s: State, mut out: Vec<marrow_plugin.Act>) {
     let rows: Vec<marrow_plugin.Row> = []
     for a in s.list {
         let (word, dot) = a.stand(s.now)
-        let row = marrow_plugin.Row { id: a.rec.id.clone(), text: a.rec.title.clone(), detail: word, dot, run: "agents.open", arg: a.rec.id.clone() }
+        let live = dot == "call" || !a.waits.is_empty()
+        let row = marrow_plugin.Row { id: a.rec.id.clone(), text: a.rec.title.clone(), detail: word, dot, live, run: "agents.open", arg: a.rec.id.clone() }
         if a.phase is .Working | .Starting { row.buttons.push(marrow_plugin.Button { label: if a.stopping { "End it now" } else { "Stop" }, run: "agents.stop", arg: a.rec.id.clone() }) }
         rows.push(move row)
         let hidden: u64 = 0
@@ -500,7 +534,7 @@ fn kids_of(a: Agent, parent: str, depth: u64, now: i64, skip: u64, mut hidden: u
             "stopped" => ("Stopped", "faint")
             _ => (done_in(t), "faint")
         }
-        let row = marrow_plugin.Row { id: "${a.rec.id}/${t.id}", text: t.name.clone(), detail: move word, dot: dot.clone(), indent: depth, run: "agents.open", arg: "${a.rec.id}/${t.id}" }
+        let row = marrow_plugin.Row { id: "${a.rec.id}/${t.id}", text: t.name.clone(), detail: move word, dot: dot.clone(), live: t.state == "running" || t.state == "asks", indent: depth, run: "agents.open", arg: "${a.rec.id}/${t.id}" }
         if t.stops && t.state == "running" { row.buttons.push(marrow_plugin.Button { label: "Stop", run: "agents.stop", arg: "${a.rec.id}/${t.id}" }) }
         out.push(move row)
         kids_of(a, t.id, depth + 1, now, skip, mut hidden, mut out)

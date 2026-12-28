@@ -58,6 +58,7 @@ pub struct DiffLine {
 /// | `rule` | a line across | |
 /// | `diff` | two versions of some code | `lines`, `lang`, and `split` for side by side where there's room |
 /// | `actions` | a row of buttons | `buttons`: spans with a `run`, the main one `bold` |
+/// | `share` | how far something is | `share` from 0 to 1, `indent` |
 /// | `said` | something a person said, set apart | `spans` |
 /// | `note` | a remark beside the code, and what was said back | `spans`, `tone` for the line down its side, `buttons`, `id` |
 /// | `step` | one thing that was done, in a line | `spans`, `mark` for a symbol, `tone` for its color, `run` and `arg` for a press on it, `open` for an arrow |
@@ -88,6 +89,9 @@ pub struct Block {
     @std.Json(omit_empty: true) pub arg: str = ""
     /// Down when true, right when false.
     pub open: Option<bool> = .None
+    /// A step or a note that's going on right now. It moves.
+    pub live: bool = false
+    pub share: f32 = 0.0
 }
 
 /// A page's words without their styles.

@@ -42,6 +42,9 @@ Then:
   that also moves it to **Done**, and tag that commit `done/NAME`.
 - `ui` skips a node's content when it looks for who hears an input. Work out what an `on_input` handler needs
   before the node opens, never inside it.
+- `ui` drops what a node paints after a node inside it. Paint first, scroll bars too, and open the nodes last.
+- What moves while something goes on is in `parts/look/moving.blood`. It drifts by itself, without a redraw, and holds still
+  when `Palette.still` says so. Don't move anything any other way.
 - The start screen (`parts/start`, `app/home.blood`) has no project behind it: `a.project.root` is empty until one opens.
 - A new symbol goes in `parts/look/icons.blood` and in the list in `PLUGINS.md`.
 - `pkg/` is Blood's own code, copied in so that Windows can build it. Don't edit it. `blood test marrow` and `blood lint marrow` skip it.

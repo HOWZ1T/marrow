@@ -35,7 +35,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Agents.** `Ctrl+Shift+A` or **New agent** in the **Agents** panel: write the task, pick Claude Code, Codex or another
   agent, and the projects it may work in. It works in a copy, in a tab beside your code where you see what it does, reply,
   answer its questions and stop it. The **Agents** panel shows every agent and its subagents in all open projects, what each is
-  doing and for how long. Press one to read along. The number on a project counts what waits for you there. Setting it
+  doing and for how long. Whatever is going on moves: a ring turns beside it, a light runs along the box, and a bar shows how
+  far the plan is. **Settings** can hold all that still, and it is still when the system asks for less animation. Press an agent to read along. The number on a project counts what waits for you there. Setting it
   up, and adding agents of your own, is in [docs/agents.md](docs/agents.md).
 - **Review an agent's changes.** Your files don't change until you accept. To work with an agent Marrow doesn't run, say what
   should change in the **Review** panel, and **Terminal there** opens a terminal in the copy it makes.

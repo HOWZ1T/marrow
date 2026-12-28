@@ -44,6 +44,8 @@ pub struct Panel {
     empty: str = ""
     badge: str = ""
     tone: str = ""
+    /// Something in it is going on.
+    live: bool = false
     /// What's in the field.
     typed: str = ""
     /// The highlighted row.

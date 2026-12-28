@@ -234,9 +234,14 @@ fn buttons_wide(b: page.Block, w: Widths) -> f32 {
 }
 
 /// One of the program's symbols, at a place on the page.
-struct Symbol { name: str, x: f32, y: f32, tone: Option<ui.Color> }
+struct Symbol { name: str, x: f32, y: f32, tone: Option<ui.Color>, live: bool = false }
 
 fn paint_symbol<M>(s: Symbol, i: u64, p: look.Palette, mut v: ui.View<M>) {
     let color = s.tone ?? (if s.name == "check" { p.good } else { p.muted })
-    v.row_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: s.x, top: s.y, right: 0.0, bottom: 0.0 } }) { mut v => look.draw_icon(mut v, "i", s.name, color) }
+    v.row_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: s.x, top: s.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        if !s.live { look.draw_icon(mut v, "i", s.name, color) }
+        else if s.name == "dots" { look.thinking(p, "i", look.ICON, color, mut v) }
+        else if s.name == "ask" { look.beacon(p, "i", look.ICON, color, mut v) }
+        else { look.spinner(p, "i", look.ICON, color, mut v) }
+    }
 }

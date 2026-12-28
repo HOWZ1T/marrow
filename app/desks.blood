@@ -203,15 +203,17 @@ pub struct Tile {
     front: bool
     /// How its checks stand, as a tone.
     tone: str
-    /// How much waits for the user there.
+    /// How much waits for the user there, and whether an agent is at work.
     waiting: u64
+    busy: bool = false
 }
 
 fn tile_of(d: Desk, front: u64, copy: bool) -> Tile {
     let (_, tone) = d.project.health(copy)
     let n: u64 = 0
-    for r in work_of(d) { if r.indent == 0 && (r.dot == "warn" || r.dot == "bad") { n += 1 } }
-    Tile { id: d.id, name: d.project.name.clone(), front: d.id == front, tone: tone.clone(), waiting: n }
+    let list = work_of(d)
+    for r in list { if r.indent == 0 && (r.dot == "warn" || r.dot == "bad") { n += 1 } }
+    Tile { id: d.id, name: d.project.name.clone(), front: d.id == front, tone: tone.clone(), waiting: n, busy: rows_live(list) }
 }
 
 /// Every open project, in the order they were opened.

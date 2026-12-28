@@ -7,6 +7,8 @@ namespace look
 pub struct Palette {
     /// Whether it's a light one.
     light: bool
+    /// Whether things that move should hold still.
+    still: bool = false
     /// The brand's dark red, behind the status bar.
     field: ui.Color
     /// Behind the start screen's rail.

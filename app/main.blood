@@ -272,14 +272,17 @@ fn open_window(path: str) -> bool needs { std.sys.Process } {
     }
 }
 
-const TICK: i64 = 2_000_000_000
+const TICK: i64 = 1_000_000_000
 
 /// One round for every open project. Returns whether the window needs drawing again. Another project only shows in the
 /// strip and the list of work, so its own comings and goings don't count.
 fn round(mut a: App, mut cs: Crews, host: u64) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
     let now = std.time.wall_ns()
     let tick = now - a.ticked >= TICK
-    if tick { a.ticked = now }
+    if tick {
+        a.ticked = now
+        a.beats += 1
+    }
     let front = a.desk.id
     let changed = false
     let before = a.tiles()
@@ -376,6 +379,7 @@ fn open_app(o: Options, config: str) -> App needs { std.sys.Fs, std.sys.FsSys, s
     if o.theme is .Some(light) { a.theme = if light { "light" } else { "dark" } }
     a.apply_theme()
     if a.theme == "system" { a.light = system_is_light() }
+    a.still = system_is_still()
     if full.is_empty() {
         a.go_home(.Projects)
         if !asked.is_empty() { a.complain("There's nothing at ${words.short_path(a.user, asked)}") }

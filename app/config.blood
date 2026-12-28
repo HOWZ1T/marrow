@@ -120,6 +120,8 @@ fn App.set_setting(mut a: App, text: str, mut asks: Vec<Ask>) needs { std.sys.Fs
         let size = words.number(value) ?? return
         if size < 8 || size > 40 { return }
         a.settings.font_size = size.to_f64()
+    } else if name == "animate" {
+        a.settings.animate = value == "on"
     } else if name == "autosave" {
         a.settings.autosave = value == "on"
     } else if name.starts_with("panel.") {

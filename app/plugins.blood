@@ -22,6 +22,8 @@ pub struct Plugin {
     why: str = ""
     watches: bool = false
     ticks: bool = false
+    /// It wants to hear every second.
+    quick: bool = false
 }
 
 /// Every plugin folder under `config`, and the themes they bring.
@@ -86,10 +88,10 @@ pub fn App.tell_tested(mut a: App) {
     for i in 0..a.desk.plugins.len() { if a.desk.plugins[i].live { a.desk.outbox.push((i, line.clone())) } }
 }
 
-/// Tell the plugins that asked that time has passed.
+/// Tell the plugins that asked that time has passed. Most hear it every other second.
 pub fn App.tell_time(mut a: App) {
     let line = a.event("tick").encode()
-    for i in 0..a.desk.plugins.len() { if a.desk.plugins[i].live && a.desk.plugins[i].ticks { a.desk.outbox.push((i, line.clone())) } }
+    for i in 0..a.desk.plugins.len() { if a.desk.plugins[i].live && a.desk.plugins[i].ticks && (a.desk.plugins[i].quick || a.beats % 2 == 0) { a.desk.outbox.push((i, line.clone())) } }
 }
 
 /// The first thing a plugin hears.
@@ -188,7 +190,10 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
             // Work that isn't saved yet can't be read from disk, so tell it now.
             for k in 0..a.desk.editor.docs.len() { if a.desk.editor.docs[k].buf.is_dirty() { a.desk.editor.docs[k].told = 0 } }
         }
-        "tick" => a.desk.plugins[i].ticks = true
+        "tick" => {
+            a.desk.plugins[i].ticks = true
+            a.desk.plugins[i].quick = act.arg == "1"
+        }
         _ => {}
     }
     a.rebuild()

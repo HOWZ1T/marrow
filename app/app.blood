@@ -56,8 +56,11 @@ pub struct App {
     shell: str = ""
     /// When plugins last heard that time had passed, in nanoseconds.
     ticked: i64 = 0
+    beats: u64 = 0
 
     light: bool = false
+    /// The system is set to keep animation down.
+    still: bool = false
     /// `system`, `light`, `dark` or a theme's name.
     theme: str = "system"
     themes: Vec<settings.ThemeDef> = []
@@ -100,6 +103,7 @@ fn own_panels() -> Vec<panels.Panel> {
 
 pub fn App.palette(a: App) -> look.Palette {
     let p = if a.light { look.Palette.light() } else { look.Palette.dark() }
+    p.still = a.still || !a.settings.animate
     for t in a.themes { if t.name == a.theme { p.paint(t.colors) } }
     p.paint(a.settings.colors)
     p
@@ -186,6 +190,7 @@ pub fn App.rebuild(mut a: App) {
                 "agents" => {
                     let (rows, waiting) = a.all_work()
                     a.desk.panels.list[k].rows = move rows
+                    a.desk.panels.list[k].live = rows_live(a.desk.panels.list[k].rows)
                     a.desk.panels.list[k].badge = count_of(waiting)
                     a.desk.panels.list[k].tone = if waiting > 0 { "accent" } else { "" }
                     a.desk.panels.list[k].empty = "No agents yet. Press New agent to give one a task. It works in a copy, and you decide what to keep."
@@ -202,6 +207,9 @@ pub fn App.rebuild(mut a: App) {
     }
     a.desk.panels.lay()
 }
+
+/// Whether an agent is at work in any project.
+fn rows_live(rows: Vec<marrow_plugin.Row>) -> bool { rows.any { r => r.live && r.dot == "call" } }
 
 /// Typing goes to the tab in front, and no longer to a terminal or a panel's field.
 fn App.take_keys(mut a: App) {
