@@ -24,6 +24,8 @@ pub struct Runs {
     pub tone: str
     /// It runs several at once.
     pub all: bool = false
+    /// What the pointer resting on it says.
+    pub tip: str = ""
 }
 
 /// How much of the gutter its buttons take.
@@ -54,6 +56,7 @@ fn draw_tools(t: Tools, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
         for i in 0..t.buttons.len() {
             let b: view marrow_plugin.Button = t.buttons[i]
             look.bar_button(p, i, b.icon, b.label, b.on, Msg.Act { run: b.run.clone(), arg: b.arg.clone(), confirm: b.confirm.clone(), owner: .Some(t.owner) }, mut v)
+            look.tip(look.Tip { text: b.tip.clone(), run: b.run.clone(), arg: b.arg.clone(), label: b.label.clone(), named: b.icon.is_empty() }, { move m => Msg.Hint(move m) }, mut v)
         }
     }
 }
@@ -102,8 +105,10 @@ pub fn Editor.draw_tabs(e: Editor, p: look.Palette, width: f32, mut v: ui.View<M
                         })
                     }
                 }
+                look.tip(look.Tip { text: if dirty { "Not saved yet. Press to save and close" } else { "Close" }, run: if live { "file.close" } else { "" } }, { move m => Msg.Hint(move m) }, mut v)
             }
-            v.on_input({ move e => if e.kind is .Down { button: .Right, .. } { .Send(Msg.TabMenu { tab: i, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } })
+            let tip = look.Tip { run: "@tab", arg: "$i" }
+            v.on_input({ move e => if tip.hear(e) is .Some(m) { .Send(Msg.Hint(move m)) } else if e.kind is .Down { button: .Right, .. } { .Send(Msg.TabMenu { tab: i, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } })
         }
     }
         if tools is .Some(i) { draw_tools(e.tools[i], p, side, mut v) }
@@ -150,6 +155,11 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
         let line = if y / t.line + top > 0.0 { (y / t.line + top).to_u64() } else { 0 }
         let across = (x - gutter) / cw + left + 0.5
         let cell = if across > 0.0 { across.to_u64() } else { 0 }
+        if !e.selecting && s.grab is .None && s.pan is .None {
+            let on = if e.has_doc() && i.kind is .Move && line < lines { spot(e, near, line, x, gutter, cw, width) } else { Option<Spot>.None }
+            let hint = if on is .Some(q) { Option<look.Hint>.Some(look.Hint { at: ui.Rect.new(i.rect.x + q.x, i.rect.y + (line.to_f32() - top) * t.line, q.w, t.line), tip: q.tip.clone() }) } else { Option<look.Hint>.None }
+            if s.tips.hear(i, hint) is .Some(m) { return .Send(Msg.Hint(move m)) }
+        }
         let wide = if e.has_doc() && (i.kind is .Wheel { .. } | .Down { .. }) { std.num.max(longest(e.docs[e.active].buf.lines) + 4.0 - room, 0.0) } else { 0.0 }
         if s.hear(i, look.Scroll { what: "", bar, top: top * t.line, unit: t.line, wide, cell: cw }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
             match i.kind {
@@ -167,6 +177,58 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
         }
     })
 }
+
+/// Something on a line of code with something to say, and how far it goes across.
+struct Spot { x: f32, w: f32, tip: look.Tip }
+
+/// What's at a place on a line: a button or a bar in the margin, a name, the note after the code, or what's shaded there.
+fn spot(e: Editor, near: Near, line: u64, x: f32, gutter: f32, cw: f32, width: f32) -> Option<Spot> {
+    let d: view Doc = e.docs[e.active]
+    if x < RUN_W {
+        if run_at(near.runs, line) is .Some(k) { return .Some(Spot { x: 0.0, w: RUN_W, tip: look.Tip { text: near.runs[k].tip.clone() } }) }
+        for q in near.problems { if q.line == line + 1 { return .Some(Spot { x: 0.0, w: RUN_W, tip: look.Tip { text: q.text.clone() } }) } }
+        return .None
+    }
+    if x < gutter {
+        if x < gutter - 18.0 { return .None }
+        let outer = x < gutter - 11.0
+        let from = gutter - (if outer { 18.0 } else { 11.0 })
+        for m in e.marks {
+            let to = if m.mark.end > m.mark.line { m.mark.end } else { m.mark.line }
+            if m.mark.path == d.path && !m.mark.shade && m.mark.text.is_empty() && m.mark.outer == outer && line + 1 >= m.mark.line && line + 1 <= to && !m.mark.tip.is_empty() { return .Some(Spot { x: from, w: if outer { 7.0 } else { 9.0 }, tip: look.Tip { text: m.mark.tip.clone() } }) }
+        }
+        if outer { for k in near.verdicts { if line >= k.0 && line <= k.1 { return .Some(Spot { x: from, w: 7.0, tip: look.Tip { text: if k.2 { "This test passed" } else { "This test failed" } } }) } } }
+        return .None
+    }
+    let text: view str = d.buf.lines[line]
+    let cell = ((x - gutter) / cw + d.left).to_u64()
+    let long = look.cell_of(text, text.len())
+    if cell >= long {
+        // The note after the code, when the window cuts it off.
+        let from = gutter + (long.to_f32() - d.left + 3.0) * cw
+        if x < from { return .None }
+        for q in near.problems { if q.line == line + 1 { return if from + q.text.len().to_f32() * cw > width { .Some(Spot { x: from, w: width - from, tip: look.Tip { text: q.text.clone() } }) } else { .None } } }
+        return .None
+    }
+    let at = look.col_of(text, cell)
+    if d.lang == "blood" && !d.read_only && in_name(text, at) {
+        let from = at
+        while from > 0 && in_name(text, from - 1) { from -= 1 }
+        let to = at
+        while to < text.len() && in_name(text, to) { to += 1 }
+        if !std.text.is_ascii_digit(text.byte(from)) {
+            let left = look.cell_of(text, from).to_f32()
+            return .Some(Spot { x: gutter + (left - d.left) * cw, w: (look.cell_of(text, to).to_f32() - left) * cw, tip: look.Tip { run: "@name", arg: "$line $from" } })
+        }
+    }
+    for m in e.marks {
+        let to = if m.mark.end > m.mark.line { m.mark.end } else { m.mark.line }
+        if m.mark.path == d.path && m.mark.shade && !m.mark.tip.is_empty() && line + 1 >= m.mark.line && line + 1 <= to { return .Some(Spot { x: gutter, w: long.to_f32() * cw, tip: look.Tip { text: m.mark.tip.clone() } }) }
+    }
+    .None
+}
+
+fn in_name(text: str, i: u64) -> bool { std.text.is_ascii_alnum(text.byte(i)) || text.byte(i) == '_' }
 
 fn run_at(runs: Vec<Runs>, line: u64) -> Option<u64> {
     for i in 0..runs.len() { if runs[i].line == line { return .Some(i) } }
@@ -264,6 +326,9 @@ fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width
                 _ => {}
             }
         }
+        let on = if i.kind is .Move && i.y < room { pageview.tip_at(l.hits, i.x, i.y) } else { Option<look.Hint>.None }
+        let hint = if on is .Some(h) { Option<look.Hint>.Some(look.Hint { at: ui.Rect.new(h.at.x + i.rect.x, h.at.y + i.rect.y, h.at.w, h.at.h), tip: h.tip.clone() }) } else { Option<look.Hint>.None }
+        if s.tips.hear(i, hint) is .Some(m) { return .Send(Msg.Hint(move m)) }
         match i.kind {
             .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext })
             .Text { text } => .Send(Msg.Text { text: text.clone(), ext })

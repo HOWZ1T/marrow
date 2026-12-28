@@ -323,7 +323,7 @@ fn page_left(page: Vec<page.Block>, width: f32) -> f32 {
 fn page_top(width: f32) -> f32 { if width > 620.0 { 32.0 } else { 14.0 } }
 
 /// Something on the page that can be pressed.
-struct Hit { x: f32, y: f32, w: f32, h: f32, run: str, arg: str, to: Option<f32> = .None, stays: bool = false, drag: str = "" }
+struct Hit { x: f32, y: f32, w: f32, h: f32, run: str, arg: str, to: Option<f32> = .None, stays: bool = false, drag: str = "", tip: str = "" }
 
 /// Where everything on a page goes, and where it's scrolled to. `ui` skips a node's content when it looks for who hears an
 /// input, so this has to be known before the node opens.
@@ -505,7 +505,7 @@ fn paint_flow<M>(got: Flow, spans: Vec<page.Span>, size: f32, bold: bool, aside:
         pen.put(mut v, q.text, x, y, wide + 6.0, line, ink, font)
         if linked {
             if !note { pen.fill(mut v, x, y + line / 2.0 + size * 0.56, wide, 1.0, p.accent) }
-            pen.hits.push(Hit { x, y, w: wide, h: line, run: s.run.clone(), arg: s.arg.clone() })
+            pen.hits.push(Hit { x, y, w: wide, h: line, run: s.run.clone(), arg: s.arg.clone(), tip: s.tip.clone() })
         }
         if s.strike { pen.fill(mut v, x, y + line / 2.0 + 1.0, wide, 1.0, ink) }
         shift += wide - q.w

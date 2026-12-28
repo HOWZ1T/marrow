@@ -131,6 +131,7 @@ fn panes(a: App, mut v: ui.View<Msg>) -> Vec<glass.Pane> {
     if a.prompt is .Some(f) { out.push(pane_at(f.place(w), look.ROUND, true)) }
     if a.finder is .Some(f) { out.push(pane_at(f.place(w), look.ROUND, true)) }
     if a.context is .Some(c) { out.push(pane_at(commands.context_place(c, w, h, mut v), 9.0, true)) }
+    if a.tip_place(mut v) is .Some(l) { out.push(pane_at(l.at, 7.0, true)) }
     if a.menu is .Some(at) { out.push(pane_at(commands.menu_place(a.menus(), at, w, mut v), 9.0, true)) }
     out
 }
@@ -223,7 +224,8 @@ fn draw_strip(a: App, p: look.Palette, height: f32, mut v: ui.View<Msg>) {
             for t in a.tiles() {
                 draw_tile(p, t, mut v)
                 let id = t.id
-                v.on_input({ move e => if e.kind is .Down { button: .Right, .. } { .Send(Msg.Right { on: .Project(id), x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } })
+                let tip = look.Tip { run: "project.go", arg: "$id" }
+                v.on_input({ move e => if tip.hear(e) is .Some(m) { .Send(Msg.Hint(move m)) } else if e.kind is .Down { button: .Right, .. } { .Send(Msg.Right { on: .Project(id), x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } })
             }
             let round = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 9.0 })
             let plus = look.ink(mut v, p.muted, look.face(20.0))
@@ -232,6 +234,7 @@ fn draw_strip(a: App, p: look.Palette, height: f32, mut v: ui.View<Msg>) {
                     v.on_click(.Run(.ShowProjects))
                     v.text("t", "+", plus)
                 }
+                look.tip(look.Tip { text: "Open another project, or start a new one", run: "project.recent" }, { move m => Msg.Hint(move m) }, mut v)
             }
         }
     }
@@ -288,6 +291,7 @@ fn from_terminal(move m: terminal.Msg) -> Msg {
         .Key { key, mods } => .Key { key, mods, ext: Extent {} }
         .Text { text } => .Text { text, ext: Extent {} }
         .Scroll(s) => .Scroll(move s)
+        .Hint(m) => .Hint(move m)
         .Menu { x, y } => .Right { on: .Terminal, x, y }
         other => .Terminal(move other)
     }
@@ -301,6 +305,7 @@ fn from_editor(move m: editor.Msg, defs: u64) -> Msg {
         .Scroll(s) => .Scroll(move s)
         .CloseAt(i) => .CloseAt(i)
         .Act { run, arg, confirm, owner } => .Act { run, arg, confirm, owner }
+        .Hint(m) => .Hint(move m)
         .Page { run, arg, owner, top } => .Page { run, arg, owner, top }
         .Send => .Send
         .TabMenu { tab, x, y } => .Right { on: .Tab(tab), x, y }
@@ -316,6 +321,7 @@ fn from_start(move m: start.Msg) -> Msg {
         .Key { key, mods } => .Key { key, mods, ext: Extent {} }
         .Text { text } => .Text { text, ext: Extent {} }
         .Act { run, arg, confirm } => .Act { run, arg, confirm, owner: .None }
+        .Hint(m) => .Hint(move m)
     }
 }
 
@@ -324,6 +330,7 @@ fn from_panels(move m: panels.Msg) -> Msg {
     match move m {
         .Scroll(s) => .Scroll(move s)
         .Act { run, arg, confirm, owner } => .Act { run, arg, confirm, owner }
+        .Hint(m) => .Hint(move m)
         .Menu { panel, on, x, y } => .Right { on: .Panel { panel, on }, x, y }
         other => .Panels(move other)
     }
@@ -354,12 +361,16 @@ fn draw_menus(a: App, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
     if tools.is_empty() { return }
     let p = p.on_glass()
     v.row("launch", ui.Box { justify: .End, align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0), ..ui.Box.fixed(w, commands.MENU_H - 1.0) }) { mut v =>
-        for i in 0..tools.len() { look.tool_button(p, i, tools[i].icon, tools[i].label, Msg.Act { run: tools[i].run.clone(), arg: "", confirm: "", owner: .None }, mut v) }
+        for i in 0..tools.len() {
+            look.tool_button(p, i, tools[i].icon, tools[i].label, Msg.Act { run: tools[i].run.clone(), arg: "", confirm: "", owner: .None }, mut v)
+            look.tip(look.Tip { run: tools[i].run.clone(), named: true }, { move m => Msg.Hint(move m) }, mut v)
+        }
     }
 }
 
-/// What opens over the rest: a list to pick from, or a menu.
+/// What opens over the rest: a tooltip, a list to pick from, or a menu.
 fn draw_over(a: App, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
+    draw_tip(a, p, mut v)
     if a.prompt is .Some(q) { v.scope("prompt", |move m: commands.PromptMsg| -> Msg { .Prompt(move m) }, { mut v => q.draw(p, w, mut v) }) }
     if a.finder is .Some(f) { v.scope("finder", |move m: commands.FinderMsg| -> Msg { .Find(move m) }, { mut v => f.draw(p, w, mut v) }) }
     if a.context is .Some(c) {
@@ -389,12 +400,14 @@ fn draw_status(a: App, q: look.Palette, width: f32, mut v: ui.View<Msg>) {
             v.rect("d", ui.Box { style: dot, ..ui.Box.fixed(7.0, 7.0) })
             v.text("t", word, soft)
         }
+        look.tip(look.Tip { text: "Show ${if a.desk.project.problems.len() > 0 { "the problems" } else { "the tests" }}", run: if a.desk.project.problems.len() > 0 { "show.problems" } else { "show.tests" } }, { move m => Msg.Hint(move m) }, mut v)
         for i in 0..a.desk.status.len() {
             let tone = look.ink(mut v, if a.desk.status[i].tone.is_empty() { p.muted } else { p.named(a.desk.status[i].tone) }, look.face(12.5))
             v.row_ix(i, ui.Box { w: .Hug, align: .Center }) { mut v =>
                 if !a.desk.status[i].run.is_empty() { v.on_click(.Act { run: a.desk.status[i].run.clone(), arg: "", confirm: "", owner: .Some(a.desk.status[i].owner) }) }
                 v.text("t", a.desk.status[i].text, tone)
             }
+            look.tip(look.Tip { text: a.desk.status[i].tip.clone(), run: a.desk.status[i].run.clone(), named: true }, { move m => Msg.Hint(move m) }, mut v)
         }
         if !a.desk.note.is_empty() { v.text("note", a.desk.note, alert) }
         v.space()
@@ -404,7 +417,9 @@ fn draw_status(a: App, q: look.Palette, width: f32, mut v: ui.View<Msg>) {
             if n > 1 { v.text("many", "$n cursors", soft) }
             v.text("at", "Ln ${c.head.line + 1}, Col ${look.cell_of(a.desk.editor.docs[a.desk.editor.active].buf.lines[c.head.line], c.head.col) + 1}", soft)
             if a.desk.editor.docs[a.desk.editor.active].read_only { v.text("ro", "Read-only", soft) }
-            v.text("eol", if a.desk.editor.docs[a.desk.editor.active].buf.crlf { "CRLF" } else { "LF" }, soft)
+            let crlf = a.desk.editor.docs[a.desk.editor.active].buf.crlf
+            v.row("eol", ui.Box { w: .Hug, align: .Center }) { mut v => v.text("t", if crlf { "CRLF" } else { "LF" }, soft) }
+            look.tip(look.Tip { text: if crlf { "Lines in this file end as they do on Windows" } else { "Lines in this file end as they do on Linux and on a Mac" } }, { move m => Msg.Hint(move m) }, mut v)
         }
     }
 }

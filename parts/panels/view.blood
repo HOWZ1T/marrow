@@ -51,7 +51,7 @@ pub fn Panels.draw_slot(s: Panels, by: look.Scroller, p: look.Palette, ids: Vec<
         if ids.len() > 1 || tabs {
             for i in ids {
                 slot_tab(p, s.list[i], i == k, mut v)
-                title_menu(i, mut v)
+                title_menu(i, "show.${s.list[i].id}", mut v)
             }
         } else {
             let title = look.ink(mut v, p.muted, look.strong(12.0))
@@ -59,7 +59,7 @@ pub fn Panels.draw_slot(s: Panels, by: look.Scroller, p: look.Palette, ids: Vec<
                 v.text("t", s.list[k].title, title)
                 draw_badge(p, s.list[k], mut v)
             }
-            title_menu(k, mut v)
+            title_menu(k, "show.${s.list[k].id}", mut v)
         }
         v.space()
         if !below { for i in 0..s.list[k].buttons.len() { plugin_button(p, s.list[k].buttons[i], s.list[k].owner, i, mut v) } }
@@ -77,8 +77,8 @@ pub fn Panels.draw_slot(s: Panels, by: look.Scroller, p: look.Palette, ids: Vec<
     if s.list[k].page.is_empty() { draw_rows(s, by, p, k, width, list_h, mut v) } else { draw_page_panel(by, s.list[k], solid, width, list_h, mut v) }
 }
 
-/// A right press on the title that was just drawn.
-fn title_menu(i: u64, mut v: ui.View<Msg>) { v.on_input({ move e => if e.kind is .Down { button: .Right, .. } { .Send(Msg.Menu { panel: i, on: .Title, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } }) }
+/// A right press on the title that was just drawn, or the pointer over it.
+fn title_menu(i: u64, run: str, mut v: ui.View<Msg>) { v.on_input({ move e => if (look.Tip { run: run.clone(), named: true }).hear(e) is .Some(m) { .Send(Msg.Hint(move m)) } else if e.kind is .Down { button: .Right, .. } { .Send(Msg.Menu { panel: i, on: .Title, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } }) }
 
 /// About how wide words are in a panel's head.
 fn wide(text: str) -> f32 { text.len().to_f32() * 7.0 }
@@ -111,6 +111,7 @@ fn slot_tab(p: look.Palette, panel: Panel, on: bool, mut v: ui.View<Msg>) {
 
 fn plugin_button(p: look.Palette, b: marrow_plugin.Button, owner: Option<u64>, i: u64, mut v: ui.View<Msg>) {
     look.bar_button(p, i, b.icon, b.label, b.on, Msg.Act { run: b.run.clone(), arg: b.arg.clone(), confirm: b.confirm.clone(), owner }, mut v)
+    look.tip(look.Tip { text: b.tip.clone(), run: b.run.clone(), arg: b.arg.clone(), label: b.label.clone(), named: b.icon.is_empty() }, { move m => Msg.Hint(move m) }, mut v)
 }
 
 fn draw_field(p: look.Palette, panel: Panel, f: marrow_plugin.Field, on: bool, width: f32, mut v: ui.View<Msg>) {
@@ -151,7 +152,13 @@ fn draw_rows(s: Panels, by: look.Scroller, p: look.Palette, k: u64, width: f32, 
     }
     let first = window_of(count, std.f32.ceil(top), height).0
     let rows: Vec<u64> = s.list[k].shown.clone()
+    let room = width - pad.left - pad.right
+    let tips: Vec<look.Tip> = []
+    for i in first..window_of(count, std.f32.ceil(top), height).1 { tips.push(row_tip(s.list[k].rows[rows[i]], room, mut v)) }
     v.on_input({ move e =>
+        let at = if e.y >= 0.0 { (e.y / ROW_H).to_u64() } else { tips.len() }
+        let on = if at < tips.len() && tips[at] != (look.Tip {}) && e.x < pad.left + room { Option<look.Hint>.Some(look.Hint { at: ui.Rect.new(e.rect.x + pad.left, e.rect.y + at.to_f32() * ROW_H, room, ROW_H), tip: tips[at].clone() }) } else { Option<look.Hint>.None }
+        if by.tips.hear(e, on) is .Some(m) { return .Send(Msg.Hint(move m)) }
         if e.kind is .Down { button: .Right, .. } {
             let i = first + (std.num.max(e.y, 0.0) / ROW_H).to_u64()
             return .Send(Msg.Menu { panel: k, on: if i < rows.len() { .Row(rows[i]) } else { .Nothing }, x: e.rect.x + e.x, y: e.rect.y + e.y })
@@ -163,6 +170,22 @@ fn draw_rows(s: Panels, by: look.Scroller, p: look.Palette, k: u64, width: f32, 
             }
         }
     })
+}
+
+/// What a row says about itself: the plugin's own words, or all of its text when that doesn't fit. A row that's a place in
+/// the open file says what's there.
+fn row_tip(r: marrow_plugin.Row, room: f32, mut v: ui.View<Msg>) -> look.Tip {
+    if !r.tip.is_empty() { return look.Tip { text: r.tip.clone() } }
+    if r.heading { return look.Tip {} }
+    if r.run == "go.line" { return look.Tip { run: r.run.clone(), arg: r.arg.clone() } }
+    let need = v.measure_text(r.text, look.face(13.0)) + (if r.detail.is_empty() { 0.0 } else { v.measure_text(r.detail, look.face(12.5)) + 8.0 }) + r.indent.to_f32() * 12.0 + 12.0
+    if !r.mark.is_empty() { need += v.measure_text(r.mark, look.mono(12.0)) + 8.0 }
+    if !r.icon.is_empty() { need += 22.0 }
+    if !r.dot.is_empty() { need += 14.0 }
+    if r.open is .Some(_) { need += 18.0 }
+    for b in r.buttons { need += if b.icon.is_empty() { v.measure_text(b.label, look.face(12.0)) + 20.0 } else { look.TOOL_W + 6.0 } }
+    if need <= room { return look.Tip {} }
+    look.Tip { text: if r.detail.is_empty() { r.text.clone() } else { "${r.text}\n${r.detail}" } }
 }
 
 fn draw_row(panel: Panel, p: look.Palette, i: u64, arrows: bool, mut v: ui.View<Msg>) {
@@ -208,6 +231,13 @@ fn press_on(move m: pageview.Press, what: str, owner: Option<u64>) -> Msg {
     }
 }
 
+/// What the pointer is on, on a page.
+fn page_hint(hits: Vec<pageview.Hit>, e: ui.InputEvent) -> Option<look.Hint> {
+    if !(e.kind is .Move) { return .None }
+    let h = pageview.tip_at(hits, e.x, e.y) ?? return .None
+    .Some(look.Hint { at: ui.Rect.new(h.at.x + e.rect.x, h.at.y + e.rect.y, h.at.w, h.at.h), tip: h.tip })
+}
+
 /// A page in a panel.
 fn draw_page_panel(by: look.Scroller, panel: Panel, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
     let p = p.on_code()
@@ -222,6 +252,7 @@ fn draw_page_panel(by: look.Scroller, panel: Panel, p: look.Palette, width: f32,
     let id = panel.id.clone()
     let owner = panel.owner
     v.on_input({ move e =>
+        if by.tips.hear(e, page_hint(l.hits, e)) is .Some(m) { return .Send(Msg.Hint(move m)) }
         if by.hear(e, look.Scroll { what: id.clone(), bar, top: l.top, unit: 1.0 }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
             match e.kind {
                 .Down { button, clicks: _ } => if button is .Left && pageview.hit_at(l.hits, e.x, e.y) is .Some(m) { .Send(press_on(move m, id, owner)) } else { .Pass }

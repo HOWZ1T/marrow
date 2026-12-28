@@ -105,6 +105,7 @@ fn draw_tabs(t: Terms, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
                     v.on_click(.Close(i))
                     v.text("t", "×", cross)
                 }
+                look.tip(look.Tip { text: "Close this terminal, and end what runs in it", run: if on { "terminal.close" } else { "" } }, { move m => Msg.Hint(move m) }, mut v)
             }
         }
     }

@@ -122,6 +122,8 @@ fn App.set_setting(mut a: App, text: str, mut asks: Vec<Ask>) needs { std.sys.Fs
         a.settings.font_size = size.to_f64()
     } else if name == "animate" {
         a.settings.animate = value == "on"
+    } else if name == "tips" {
+        a.settings.tips = value == "on"
     } else if name == "flow" {
         a.settings.flow = value == "on"
     } else if name == "glass" {

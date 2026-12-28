@@ -134,7 +134,7 @@ for line in sys.stdin:
 | `panel` | adds or replaces a panel | `id`, `title`, `slot`, `rows`, `buttons`, `field`, `badge`, `tone`, and `text` to show when it's empty |
 | `command` | adds a command | `id`, `title`, `keys`, `menu`, and `offer` for the places where a right-click shows it. See below |
 | `work` | lists what's going on, such as agents at work, in the **Agents** panel of every open project. Pressing a row goes to this project first | `id`, `rows`. See below |
-| `status` | sets an item in the status bar, or removes it when `text` is empty | `id`, `text`, `tone`, `run` |
+| `status` | sets an item in the status bar, or removes it when `text` is empty | `id`, `text`, `tone`, `run`, `tip` |
 | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
 | `paths` | replaces this plugin's colors on file names | `marks` |
 | `open` | opens a file | `path`, `line`, `col` |
@@ -169,6 +169,8 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
   press goes ahead.
 - **`menu`** puts a command in the menu bar: `File`, `Edit`, `View`, `Go`, `Run`, `Terminal`, `Help`, or a menu of your own. In a
   menu of your own, `Git: Commit` shows as `Commit`.
+- **A `tip`** is what a tooltip says when the pointer rests on a row, a button, a mark, a status item or a link on a page. A button
+  without one shows its command's title and key, or its own label when it only has an icon.
 - **`offer`** puts a command in right-click menus, for any of `code`, `file`, `folder`, `tab`, `definition`, `test`, `problem` and
   `project`. Its `arg` is then what was pressed: the full path, the full name of the definition or test, or the problem's text.
   With `lang`, it's only for files that end in that, such as `md`. For what's listed in `args` it's called `text` instead of its

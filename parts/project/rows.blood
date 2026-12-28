@@ -54,10 +54,22 @@ fn tree_rows(tree: Vec<Entry>, paths: Vec<marrow_plugin.Mark>, problems: Vec<Pro
     let out: Vec<marrow_plugin.Row> = Vec.with_capacity(tree.len())
     for e in tree {
         let tone: str = if e.dir || e.name.ends_with(".blood") { "" } else { "muted" }
-        for t in paths { if e.path == t.path { tone = t.tone.clone() } }
-        if !e.dir { for q in problems { if q.is_in(e.path) { tone = "bad" } } }
+        let tip: str = ""
+        for t in paths {
+            if e.path != t.path { continue }
+            tone = t.tone.clone()
+            tip = t.tip.clone()
+        }
+        if !e.dir {
+            let wrong: u64 = 0
+            for q in problems { if q.is_in(e.path) { wrong += 1 } }
+            if wrong > 0 {
+                tone = "bad"
+                tip = "${if wrong == 1 { "1 problem" } else { "$wrong problems" }}${if tip.is_empty() { "" } else { "\n$tip" }}"
+            }
+        }
         out.push(marrow_plugin.Row {
-            id: e.path.clone(), text: e.name.clone(), indent: e.depth, tone: move tone
+            id: e.path.clone(), text: e.name.clone(), indent: e.depth, tone: move tone, tip: move tip
             open: if e.dir { .Some(e.open) } else { .None }
             run: if e.dir { "files.toggle" } else { "go.file" }, arg: e.path.clone()
         })

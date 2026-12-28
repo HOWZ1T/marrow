@@ -132,6 +132,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
         return
     }
     match run {
+        "code.about" => a.explain_here(ext)
         "menu.here" => if a.desk.editor.has_doc() && !a.desk.editor.on_page() {
             let items = a.offers_for(.Code { line: 0, cell: 0 })
             a.context = .Some(commands.ContextAt { x: ext.edit.x, y: ext.edit.y, items: move items })

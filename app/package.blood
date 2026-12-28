@@ -32,6 +32,7 @@ Package {
         Dep { name: "lsp", source: .Path { path: "../libs/lsp" } }
         Dep { name: "naming", source: .Path { path: "../parts/naming" } }
         Dep { name: "page", source: .Path { path: "../libs/page" } }
+        Dep { name: "page.md", source: .Path { path: "../libs/page/md" } }
         Dep { name: "textbuf", source: .Path { path: "../libs/textbuf" } }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }

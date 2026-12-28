@@ -16,6 +16,8 @@ Marrow is Model, View, Update, in modules:
 Then:
 
 - Everything a user can press runs a command by name through `App.act` (`app/run.blood`). Add features there, not in a view.
+- A tooltip (`parts/look/tips.blood`) starts where the thing is drawn: `look.tip` for a node of its own, `Tips.hear` for one of many
+  painted in a node. The module says only what it is and which command it runs. `app/tips.blood` adds the key and the words.
 - What a right press offers (`app/context.blood`) is a list of commands with an `arg` for what was pressed. A module says where the press was
   and no more. Something that can't be undone goes through `Prompt.sure`.
 - Menus and the palette (`app/offers.blood`) only list commands by name. Everything that scrolls uses `look.Scroller`.

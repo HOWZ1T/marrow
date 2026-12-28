@@ -68,6 +68,8 @@ pub enum Msg {
     Scroll(look.ScrollMsg)
     Tab(u64)
     CloseAt(u64)
+    /// What the pointer is on. A `run` of `@tab` is a tab, by its place, and `@name` a name in the code, by its line and byte.
+    Hint(look.HintMsg)
     /// A right press on a tab, on the code at a line and a cell, or on something a page can run. Places are in the window.
     TabMenu { tab: u64, x: f32, y: f32 }
     CodeMenu { line: u64, cell: u64, x: f32, y: f32 }

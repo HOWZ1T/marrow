@@ -1,0 +1,76 @@
+namespace marrow
+
+fn Rig.rest(mut r: Rig, x: f32, y: f32) -> str needs { std.sys.Fs } {
+    r.send(.Move { x, y })
+    r.frame()
+    let asks: Vec<Ask> = []
+    update(mut r.held.app, .Hint(.Rest(r.held.app.scroller.tips.turn)), mut asks)
+    r.frame()
+    if r.held.app.tip is .Some(t) { "${page.plain(t.card.blocks[0].spans)}|${t.card.keys}" } else { "" }
+}
+
+fn Rig.middle(r: Rig, id: ui.Id) -> (f32, f32) {
+    let at = r.scene.rect_of(id) ?? ui.Rect.zero()
+    (at.x + at.w / 2.0, at.y + at.h / 2.0)
+}
+
+test "a tab says where its file is, its cross which key closes it, and a press puts that away" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("fn a() {}")
+        let _ = r.held.app.open_file("/p/src/other.blood")
+        // The window draws again for what it's told, and nobody told it of the file.
+        r.click(code_id(), 90.0, 200.0)
+        r.frame()
+        let tab = ui.key("root").child("body").child("main").child("editor").child("bar").child("tabs").index(0)
+        let at = r.scene.rect_of(tab) ?? ui.Rect.zero()
+        assert r.rest(at.x + 20.0, at.y + 10.0) == "src/other.blood|"
+        let cross = r.middle(tab.child("x"))
+        assert r.rest(cross.0, cross.1) == "Close|Ctrl+W"
+        r.send(.Down { x: cross.0, y: cross.1 })
+        r.send(.Up { x: cross.0, y: cross.1 })
+        assert r.held.app.tip is .None
+    }
+}
+
+test "names wait for Blood's answer, and one about something else stays away" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("fn total() -> u64 { 3 }\nfn b() -> u64 { total() + 0 }\n")
+        let _ = r.held.app.open_file("/p/main.blood")
+        r.click(code_id(), 90.0, 200.0)
+        r.frame()
+        let at = r.scene.rect_of(code_id()) ?? ui.Rect.zero()
+        let cell = editor.Type.of(r.held.app.settings.font_size)
+        // The letters are as wide as the tests say they are, so go along the line until there's a name.
+        let x = at.x + 60.0
+        while r.held.app.asking is .None && x < at.x + 500.0 {
+            assert r.rest(x, at.y + cell.line * 1.5) == ""
+            x += 4.0
+        }
+        assert r.held.app.asking is .Some(q) && q.name == "b"
+        let id = r.held.app.desk.questions[0].id
+        assert r.held.app.desk.questions[0].about
+        r.held.app.asking = .Some(Asking { id, name: "total", at, problem: "" })
+        r.held.app.described(id, "```blood\nfn total() -> u64\n```\n\n---\n\nAll of [it](x).")
+        assert r.held.app.tip is .Some(t) && t.card.blocks[0].text == "fn total() -> u64" && t.card.blocks[2].spans[1].run == ""
+        r.held.app.tip = .None
+        r.held.app.asking = .Some(Asking { id: 9, name: "sum", at, problem: "" })
+        r.held.app.described(9, "```blood\nfn total() -> u64\n```")
+        assert r.held.app.tip is .None && r.held.app.asking is .None
+    }
+}
+
+test "buttons say their key, plugins say what they like, and tips can be off" {
+    provide { std.sys.MemFs } {
+        let a = App.open("/p", "p")
+        assert a.words_of(look.Tip { run: "view.side", label: "Side", named: true }).1 == a.keys_of("view.side")
+        // Nothing to add to what's there to read.
+        assert a.words_of(look.Tip { run: "x.y", label: "Pull", named: true }).0 == ""
+        assert a.words_of(look.Tip { run: "x.y", label: "Split" }).0 == "Split"
+        assert a.words_of(look.Tip { run: "x.y", text: "Mine", label: "Split", named: true }).0 == "Mine"
+        // The key does it for the open file, and this button for another.
+        assert a.words_of(look.Tip { run: "file.close", arg: "/p/x", text: "Close it" }).1 == ""
+        a.settings.tips = false
+        a.on_hint(.Over(look.Hint { at: ui.Rect.new(0.0, 0.0, 9.0, 9.0), tip: look.Tip { text: "Hi" } }))
+        assert a.scroller.tips.now is .None
+    }
+}

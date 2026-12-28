@@ -74,7 +74,7 @@ fn Crew.ask_around(mut c: Crew, mut a: App) -> bool needs { std.sys.Process, std
         let g = start_guide(a.desk.project.root, a.safe_store())
         put_guide(mut c, move g)
         if c.guide is .None {
-            a.give_up("Can't run blood. Is it installed?")
+            if list.any({ q => !q.about }) { a.give_up("Can't run blood. Is it installed?") } else { a.asking = .None }
             return true
         }
     }
@@ -96,7 +96,8 @@ fn Crew.ask_around(mut c: Crew, mut a: App) -> bool needs { std.sys.Process, std
                     t
                 }
                 let lines = textbuf.split_lines(text)
-                g.say(lsp.define(q.id, q.path, q.line, if q.line < lines.len() { lines[q.line].clone() } else { "" }, q.col))
+                let line = if q.line < lines.len() { lines[q.line].clone() } else { "" }
+                g.say(if q.about { lsp.describe(q.id, q.path, q.line, line, q.col) } else { lsp.define(q.id, q.path, q.line, line, q.col) })
             }
             let bytes = std.bytes.Bytes.new()
             let alive = send_some(mut g.child, mut g.outbox)
@@ -112,12 +113,20 @@ fn Crew.ask_around(mut c: Crew, mut a: App) -> bool needs { std.sys.Process, std
     }
     for m in got {
         match m {
-            .Place { id, at } => a.guided(id, at)
-            .Refused { id, message: _ } | .Done { id } if id > 0 => a.guided(id, .None)
+            .About { id, text } => a.described(id, text)
+            .Place { id, at } => {
+                if at is .None { a.described(id, "") }
+                a.guided(id, at)
+            }
+            .Refused { id, message: _ } | .Done { id } if id > 0 => {
+                a.described(id, "")
+                a.guided(id, .None)
+            }
             _ => continue
         }
         changed = true
     }
+    if gone { a.asking = .None }
     if gone && a.desk.seek is .Some(s) && s.stage is .Defining | .Sifting {
         a.give_up("Blood stopped while it was looking")
         changed = true

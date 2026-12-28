@@ -59,6 +59,7 @@ pub enum Msg {
     Text { text: str }
     /// Run a command by name. One with a `confirm` text needs a second press.
     Act { run: str, arg: str, confirm: str }
+    Hint(look.HintMsg)
 }
 
 /// Show a page, clean of whatever the last one was in the middle of.

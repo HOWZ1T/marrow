@@ -56,7 +56,7 @@ pub fn find_plugins(config: str) -> (Vec<Plugin>, Vec<settings.ThemeDef>) needs 
 }
 
 /// Something a plugin shows in the status bar.
-pub struct StatusItem { owner: u64, id: str, text: str, tone: str, run: str }
+pub struct StatusItem { owner: u64, id: str, text: str, tone: str, run: str, tip: str = "" }
 
 fn App.event(a: App, on: str) -> marrow_plugin.Event { marrow_plugin.Event { on: on.clone(), root: a.desk.project.root.clone() } }
 
@@ -158,7 +158,7 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
         }
         "status" => {
             a.desk.status.retain { s => !(s.owner == i && s.id == act.id) }
-            if !act.text.is_empty() { a.desk.status.push(StatusItem { owner: i, id: act.id.clone(), text: act.text.clone(), tone: act.tone.clone(), run: act.run.clone() }) }
+            if !act.text.is_empty() { a.desk.status.push(StatusItem { owner: i, id: act.id.clone(), text: act.text.clone(), tone: act.tone.clone(), run: act.run.clone(), tip: act.tip.clone() }) }
         }
         "work" => {
             a.desk.work.retain { w => !(w.owner == i && w.id == act.id) }

@@ -52,6 +52,7 @@ pub enum Msg {
     Scroll(look.ScrollMsg)
     Tab(u64)
     Close(u64)
+    Hint(look.HintMsg)
     /// A right press that no program wants. The place is in the window.
     Menu { x: f32, y: f32 }
 }

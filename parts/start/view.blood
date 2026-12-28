@@ -88,7 +88,11 @@ fn rail_item(p: look.Palette, key: str, icon: str, label: str, on: bool, run: st
         look.draw_icon(mut v, "i", icon, if on { p.accent } else { p.muted })
         v.text("t", label, name)
     }
+    tell(run, "", mut v)
 }
+
+/// Let what was just drawn say which key does the same, or `text`.
+fn tell(run: str, text: str, mut v: ui.View<Msg>) { look.tip(look.Tip { run: run.clone(), text: text.clone(), named: true }, { move m => Msg.Hint(move m) }, mut v) }
 
 // ---- projects ----
 
@@ -97,6 +101,7 @@ fn page_projects(a: Around, h: Home, p: look.Palette, w: f32, tall: f32, mut v: 
     v.row("find", ui.Box { w: .Fixed { pt: w }, gap: 10.0, align: .Center }) { mut v =>
         look.text_box(p, "box", h.query, "Search, or type a folder's path", true, 0.0, .None, mut v)
         look.push_button(p, "browse", "Open folder", false, press("project.browse", ""), mut v)
+        tell("project.browse", "", mut v)
     }
     look.trouble_line(p, h.trouble, mut v)
     let soft = look.ink(mut v, p.muted, look.face(13.5))
@@ -111,6 +116,7 @@ fn page_projects(a: Around, h: Home, p: look.Palette, w: f32, tall: f32, mut v: 
             v.text("none", "Projects you open show up here.", soft)
             v.spacer("s", .Fixed { pt: 1.0 }, .Fixed { pt: 10.0 })
             look.push_button(p, "make", "New project", true, press("project.new", ""), mut v)
+            tell("project.new", "", mut v)
             return
         }
         if h.picks.is_empty() {
@@ -143,6 +149,7 @@ fn project_row(a: Around, h: Home, p: look.Palette, i: u64, mut v: ui.View<Msg>)
         }
         if gone { v.text("g", "Not found", bad) } else { v.text("t", ago(r.opened, h.now), soft) }
         look.bar_button(p, 0, "", "Remove", false, press("project.forget", r.path), mut v)
+        tell("", "Take it off this list. The folder stays", mut v)
     }
 }
 
@@ -236,6 +243,16 @@ fn page_settings(a: Around, h: Home, p: look.Palette, w: f32, tall: f32, mut v: 
                 }
             }
         }
+        v.row("tips", line) { mut v =>
+            v.text("l", "Tooltips", name)
+            v.text("d", "Rest the pointer on something to see what it is", soft)
+            v.space()
+            let box = look.choices_box(p, mut v)
+            v.row("c", box) { mut v =>
+                look.choice(p, "on", "On", a.settings.tips, press("settings.set", "tips=on"), mut v)
+                look.choice(p, "off", "Off", !a.settings.tips, press("settings.set", "tips=off"), mut v)
+            }
+        }
         v.row("animate", line) { mut v =>
             v.text("l", "Animation", name)
             v.text("d", "Shows what's at work and what waits for you", soft)
@@ -261,6 +278,7 @@ fn page_settings(a: Around, h: Home, p: look.Palette, w: f32, tall: f32, mut v: 
             v.text("l", "Shortcuts", name)
             v.space()
             look.push_button(p, "b", "Change shortcuts", false, press("settings.keys", ""), mut v)
+            tell("settings.keys", "", mut v)
         }
         look.section(p, "s-panels", "Panels", mut v)
         for q in a.places {
@@ -291,7 +309,9 @@ fn page_settings(a: Around, h: Home, p: look.Palette, w: f32, tall: f32, mut v: 
         }
         look.section(p, "s-more", "Colors and the rest", mut v)
         v.row("about", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } }) { mut v => v.text("t", "Everything here is kept in ${words.short_path(a.user, a.file)}", soft) }
-        v.row("edit", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 40.0 } }) { mut v => look.push_button(p, "file", "Edit settings.json", false, press("settings.open", ""), mut v) }
+        v.row("edit", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 40.0 } }) { mut v => look.push_button(p, "file", "Edit settings.json", false, press("settings.open", ""), mut v)
+            tell("settings.open", "", mut v)
+        }
     }
 }
 

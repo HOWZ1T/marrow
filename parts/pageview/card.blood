@@ -1,0 +1,134 @@
+/// A small page that floats beside something: a tooltip. It's as wide as its words, up to a point, and has no margins.
+namespace pageview
+
+const CARD_TEXT: f32 = 13.0
+const CARD_LINE: f32 = 19.0
+const CARD_CODE: f32 = 12.5
+const CARD_PAD: f32 = 10.0
+/// Text and code wider than this breaks, and a card taller than this ends in dots.
+const CARD_W: f32 = 430.0
+const CARD_CODE_W: f32 = 620.0
+const CARD_H: f32 = 340.0
+
+/// What a tooltip says. `keys` stands at the end of its first line.
+pub struct Card { pub blocks: Vec<page.Block> = [], pub keys: str = "" }
+
+/// One line or one stretch of a card, laid out.
+struct CardPart { block: u64, y: f32, code: bool, text: str = "", flow: Flow = Flow { pieces: [] } }
+
+pub struct CardLaid { parts: Vec<CardPart>, pub at: ui.Rect, keys_x: f32 }
+
+/// Lay a card out beside `near`, in a window of this size. It goes above with `above`, where there's room, and below
+/// otherwise.
+pub fn Card.lay<M>(c: Card, near: ui.Rect, above: bool, width: f32, height: f32, mut v: ui.View<M>) -> CardLaid {
+    let w = Widths.read(mut v)
+    let cw = w.mono * CARD_CODE
+    let keys_w = if c.keys.is_empty() { 0.0 } else { v.measure_text(c.keys, look.mono(11.5)) + 18.0 }
+    let most = std.num.max(width - 24.0 - CARD_PAD * 2.0, 60.0)
+    let text_w = std.num.min(CARD_W, most)
+    let code_w = std.num.min(CARD_CODE_W, most)
+    let parts: Vec<CardPart> = []
+    let wide: f32 = 0.0
+    let y: f32 = 0.0
+    for i in 0..c.blocks.len() {
+        let b: view page.Block = c.blocks[i]
+        if b.kind == "rule" { continue }
+        if y > 0.0 { y += if b.kind == "item" && c.blocks[i - 1].kind == "item" { 1.0 } else { 6.0 } }
+        if y > CARD_H {
+            parts.push(CardPart { block: i, y: y - 6.0, code: true, text: "..." })
+            y += CARD_LINE - 6.0
+            break
+        }
+        let more = if i == 0 { keys_w } else { 0.0 }
+        if b.kind == "code" {
+            let cols = (code_w / cw).to_u64()
+            for l in textbuf.split_lines(b.text) {
+                for one in broken(l, cols) {
+                    wide = std.num.max(wide, look.cell_of(one, one.len()).to_f32() * cw + more)
+                    parts.push(CardPart { block: i, y, code: true, text: one.clone() })
+                    y += CARD_LINE
+                }
+            }
+            continue
+        }
+        let left = card_inset(b)
+        let got = flow(b.spans, CARD_TEXT, b.kind == "heading", text_w - left - more, w)
+        for q in got.pieces { wide = std.num.max(wide, left + q.x + q.w + more) }
+        let lines = got.lines
+        parts.push(CardPart { block: i, y, code: false, flow: move got })
+        y += lines.to_f32() * CARD_LINE
+    }
+    let long = std.f32.ceil(wide) + CARD_PAD * 2.0 + 2.0
+    let tall = y + 14.0
+    let over = near.y - tall - 7.0
+    let under = near.y + near.h + 7.0
+    let fits = under + tall + 6.0 <= height
+    let top = if (above || !fits) && over >= 6.0 { over } else { look.clamp_f(under, 6.0, std.num.max(height - tall - 6.0, 6.0)) }
+    let left = look.clamp_f(if above { near.x - CARD_PAD } else { near.x + near.w / 2.0 - long / 2.0 }, 8.0, std.num.max(width - long - 8.0, 8.0))
+    CardLaid { parts: move parts, at: ui.Rect.new(std.f32.round(left), std.f32.round(top), long, tall), keys_x: long - CARD_PAD - keys_w + 18.0 }
+}
+
+fn card_inset(b: page.Block) -> f32 { b.indent.to_f32() * 14.0 + b.quote.to_f32() * 10.0 + (if b.kind == "item" { 15.0 } else { 0.0 }) }
+
+/// A line of code in pieces that fit. What's broken off starts a little further in.
+fn broken(line: str, cols: u64) -> Vec<str> {
+    if look.cell_of(line, line.len()) <= cols || cols < 12 { return [line.clone()] }
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while from < line.len() {
+        let lead: str = if from == 0 { "" } else { "    " }
+        let room = cols - lead.len()
+        let end = from
+        while end < line.len() && look.cell_of(line[from..line.len()], end - from) < room { end = line.floor_char_boundary(end) + std.text.decode_char(line, end).len }
+        // Better at a space than inside a word.
+        let gap = if end < line.len() { line[from..end].rfind(" ") ?? 0 } else { 0 }
+        if gap > 8 { end = from + gap + 1 }
+        out.push("$lead${line[from..end].trim_end()}")
+        from = end
+    }
+    out
+}
+
+pub fn draw_card<M>(c: Card, l: CardLaid, solid: look.Palette, mut v: ui.View<M>) {
+    let p = solid.on_sheet(.Popup)
+    let box = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(solid.raised), border: .Some(p.line), border_w: if p.sees { 0.0 } else { 1.0 }, radius: 7.0, shadow_blur: 18.0, shadow_dy: 5.0, shadow_alpha: if p.sees && !p.light { 0.5 } else { 0.22 }, clip_children: true })
+    let w = Widths.read(mut v)
+    v.stack("card", ui.Box { style: box, ..ui.Box.fixed(l.at.w, l.at.h) }) { mut v =>
+        if p.sees { look.draw_sheet(solid, .Popup, l.at, 7.0, false, mut v) }
+        v.stack("ink", ui.Box.fixed(l.at.w, l.at.h)) { mut v =>
+            let pen = Pen { p: p.clone(), back: solid.raised, quiet: false, height: l.at.h }
+            let mono = ui.Font { line_height: CARD_LINE, trim_line_height: false, ..look.mono(CARD_CODE) }
+            let lexer = syntax.start("blood")
+            let block: u64 = 1_000_000
+            for q in l.parts {
+                let y = 7.0 + q.y
+                let b: view page.Block = c.blocks[q.block]
+                if q.code {
+                    if q.block != block { lexer = syntax.start(b.lang) }
+                    block = q.block
+                    let spans: Vec<syntax.Span> = []
+                    syntax.lex_line(mut lexer, q.text, mut spans)
+                    for s in spans {
+                        if s.tone is .Space { continue }
+                        look.put(mut v, q.text[s.start..s.end], CARD_PAD + look.cell_of(q.text, s.start).to_f32() * w.mono * CARD_CODE, y, 2000.0, CARD_LINE, p.tone(s.tone), mono)
+                    }
+                    continue
+                }
+                let x = CARD_PAD + card_inset(b)
+                if b.kind == "item" { look.put(mut v, if b.mark == "-" { "•" } else { b.mark }, x - 14.0, y, 14.0, CARD_LINE, p.muted, ui.Font { line_height: CARD_LINE, trim_line_height: false, ..look.face(CARD_TEXT) }) }
+                paint_flow(q.flow, b.spans, CARD_TEXT, b.kind == "heading", false, CARD_LINE, if b.tone.is_empty() { p.text } else { p.named(b.tone) }, x, y, mut pen, mut v)
+            }
+            if !c.keys.is_empty() { look.put(mut v, c.keys, l.keys_x, 7.0, 300.0, CARD_LINE, p.muted, ui.Font { line_height: CARD_LINE, trim_line_height: false, ..look.mono(11.5) }) }
+        }
+        if p.sees { look.draw_rim(p, l.at.w, l.at.h, 7.0, mut v) }
+    }
+}
+
+/// Which part of the page has something to say about itself, and where it is on it.
+pub fn tip_at(hits: Vec<Hit>, x: f32, y: f32) -> Option<look.Hint> {
+    for h in hits {
+        if !h.drag.is_empty() || x < h.x || x > h.x + h.w || y < h.y || y > h.y + h.h { continue }
+        return .Some(look.Hint { at: ui.Rect.new(h.x, h.y, h.w, h.h), tip: look.Tip { text: h.tip.clone(), run: h.run.clone(), arg: h.arg.clone(), named: true } })
+    }
+    .None
+}

@@ -1,0 +1,187 @@
+/// Tooltips: what each one says. The modules say what the pointer is on, and `look.Tips` when to speak up. Only here are
+/// the commands, their keys and the project at hand to say something with.
+namespace marrow
+
+/// A tooltip that's up.
+pub struct Bubble { card: pageview.Card, at: ui.Rect, above: bool = false }
+
+/// What a tip about a name in the code waits for: the question's number, the name, and where it goes.
+pub struct Asking { id: u64, name: str, at: ui.Rect, problem: str }
+
+/// A message about what's under the pointer.
+fn App.on_hint(mut a: App, move m: look.HintMsg) needs { std.sys.Fs } {
+    if !a.settings.tips {
+        a.scroller.tips = look.Tips {}
+        a.tip = .None
+        return
+    }
+    let show = a.scroller.tips.update(move m)
+    if show || !a.scroller.tips.shown { a.no_tip() }
+    if show && a.scroller.tips.now.clone() is .Some(h) { a.explain(h, false) }
+}
+
+fn App.no_tip(mut a: App) {
+    a.tip = .None
+    a.asking = .None
+}
+
+/// Something was pressed or typed, so tips make way.
+fn App.hush(mut a: App) {
+    if a.scroller.tips.now is .None && !a.scroller.tips.warm { return }
+    a.scroller.tips.quiet()
+    a.no_tip()
+}
+
+fn say(text: str) -> page.Block { page.Block { kind: "text", spans: [page.Span { text: text.clone() }] } }
+
+/// Put up what there is to say about something. For a name, Blood has to be asked first.
+fn App.explain(mut a: App, h: look.Hint, asked: bool) needs { std.sys.Fs } {
+    if h.tip.run == "@name" {
+        let cut = h.tip.arg.find(" ") ?? return
+        let (row, col) = (h.tip.arg[0..cut].clone(), h.tip.arg[(cut + 1)..h.tip.arg.len()].clone())
+        a.explain_name(words.number(row) ?? return, words.number(col) ?? return, h.at, asked)
+        return
+    }
+    if h.tip.run == "go.line" && h.tip.text.is_empty() && a.desk.editor.has_doc() {
+        // A definition in the list says the same as its name in the code.
+        let row = words.less_one(words.number(h.tip.arg) ?? return)
+        let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
+        for k in d.defs {
+            if k.line != row { continue }
+            if k.kind is .Test {
+                a.put_tip([say(match project.verdict_of(a.desk.project.tests, k) { .Some(.Pass) => "This test passed", .Some(.Left) => "This test wasn't run", .Some(_) => "This test failed", .None => "This test hasn't run yet" })], "", h.at, false)
+                return
+            }
+            let col = naming.site(k, d.buf.lines[row]) ?? return
+            a.explain_name(row, col, h.at, asked)
+            return
+        }
+        return
+    }
+    let (text, keys) = a.words_of(h.tip)
+    if text.is_empty() { return }
+    a.put_tip([say(text)], keys, h.at, false)
+}
+
+fn App.put_tip(mut a: App, move blocks: Vec<page.Block>, keys: str, at: ui.Rect, above: bool) {
+    if blocks.is_empty() { return }
+    a.tip = .Some(Bubble { card: pageview.Card { blocks: move blocks, keys: keys.clone() }, at, above })
+}
+
+/// What a tip says, and the key that does the same. Nothing, when that's no more than what can be read already.
+fn App.words_of(a: App, t: look.Tip) -> (str, str) needs { std.sys.Fs } {
+    if t.run == "@tab" {
+        let i = words.number(t.arg) ?? return ("", "")
+        if i >= a.desk.editor.docs.len() { return ("", "") }
+        let d: view editor.Doc = a.desk.editor.docs[i]
+        // What a plugin shows has no path that means anything to a person.
+        if !d.path.contains("/") || d.path.starts_with("show:") { return (d.name.clone(), "") }
+        return ("${a.short_of(d.path)}${if d.buf.is_dirty() { "\nNot saved yet" } else { "" }}", "")
+    }
+    if t.run == "project.go" { return a.about_project(words.number(t.arg) ?? return ("", "")) }
+    let known = commands.named(a.desk.commands, t.run)
+    // With something of its own to work on, a button does more or less than the key.
+    let keys = if t.arg.is_empty() { a.keys_of(t.run) } else { "" }
+    let first = keys.split(" ")[0].clone()
+    let own = if known is .Some(c) && t.arg.is_empty() { c.label.clone() } else { "" }
+    let text = if !t.text.is_empty() { t.text.clone() } else if !t.named && !t.label.is_empty() { t.label.clone() } else if !own.is_empty() { own } else { t.label.clone() }
+    if t.named && t.text.is_empty() && first.is_empty() { return ("", "") }
+    (text, first)
+}
+
+fn App.about_project(a: App, id: u64) -> (str, str) {
+    for i in 0..a.order.len() {
+        if a.order[i] != id { continue }
+        if a.desk.id == id { return (a.about_desk(a.desk), project_key(a, i)) }
+        for d in a.others { if d.id == id { return (a.about_desk(d), project_key(a, i)) } }
+    }
+    ("", "")
+}
+
+fn project_key(a: App, i: u64) -> str { if i < 9 { a.keys_of("project.${i + 1}") } else { "" } }
+
+fn App.about_desk(a: App, d: Desk) -> str {
+    let t = tile_of(d, a.front)
+    let out = "${d.project.name}\n${words.short_path(a.user, d.project.root)}\n${d.project.health().0}"
+    if t.waiting > 0 { out.push("\n${if t.waiting == 1 { "One agent waits" } else { "${t.waiting} agents wait" }} for you") } else if t.busy { out.push("\nAn agent is at work") }
+    out
+}
+
+/// Ask what a name in the front tab is. What's wrong there shows at once. `asked` is for a user who asked with a key.
+fn App.explain_name(mut a: App, row: u64, col: u64, at: ui.Rect, asked: bool) needs { std.sys.Fs } {
+    let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
+    let all = naming.read(d.buf.lines)
+    let i = naming.at(all, row, col) ?? return
+    let w = all[i].clone()
+    let path = d.path.clone()
+    let wrong: str = ""
+    for q in a.desk.project.problems { if q.is_in(path) && q.line == row && q.col >= w.from && q.col <= w.from + w.text.len() { wrong = q.message.clone() } }
+    if !wrong.is_empty() { a.put_tip([page.Block { tone: "bad", ..say(wrong) }], "", at, true) }
+    if naming.is_keyword(w.text) {
+        if asked && wrong.is_empty() { a.desk.note = "${w.text} is a word of Blood's own" }
+        return
+    }
+    let id = a.ask_guide(path, w)
+    let n = a.desk.questions.len()
+    a.desk.questions[n - 1].about = true
+    a.asking = .Some(Asking { id, name: w.text.clone(), at, problem: wrong })
+    if asked { a.desk.note = "Asking Blood about ${w.text}..." }
+}
+
+/// Blood's answer. `text` is Markdown: how the definition begins, a line, and its comment.
+fn App.described(mut a: App, id: u64, text: str) needs { std.sys.Fs } {
+    let .Some(q) = std.mem.take(mut a.asking) else { return }
+    if q.id != id {
+        a.asking = .Some(move q)
+        return
+    }
+    let asked = a.desk.note.starts_with("Asking Blood about ")
+    if asked { a.desk.note = "" }
+    let blocks = page.md.render(text)
+    // For something it has no words for, such as a field, it describes what's around it.
+    let about = if !blocks.is_empty() && blocks[0].kind == "code" { names_it(blocks[0].text, q.name) } else { false }
+    if !about {
+        if asked && q.problem.is_empty() { a.desk.note = "Blood doesn't say what ${q.name} is" }
+        return
+    }
+    page.relink(mut blocks, { _run, _arg => ("", "") })
+    if !q.problem.is_empty() { let _ = try blocks.insert(0, page.Block { tone: "bad", ..say(q.problem) }) }
+    a.put_tip(move blocks, "", q.at, true)
+}
+
+/// Whether code that begins a definition defines this name.
+fn names_it(code: str, name: str) -> bool {
+    for d in outline.read(textbuf.split_lines(code)) { if naming.last_of(d.name) == name { return true } }
+    false
+}
+
+/// The name at the cursor, asked for with a key.
+fn App.explain_here(mut a: App, ext: Extent) needs { std.sys.Fs } {
+    if !a.desk.editor.has_doc() || a.desk.editor.on_page() || a.desk.editor.docs[a.desk.editor.active].lang != "blood" {
+        a.desk.note = "Put the cursor on a name in Blood code first"
+        return
+    }
+    let c = a.desk.editor.docs[a.desk.editor.active].buf.main().head
+    let line = editor.Type.of(a.settings.font_size).line
+    let h = look.Hint { at: ui.Rect.new(ext.edit.x, ext.edit.y - line, 1.0, line), tip: look.Tip { run: "@name", arg: "${c.line} ${c.col}" } }
+    a.no_tip()
+    a.scroller.tips.leave()
+    a.scroller.tips.now = .Some(h.clone())
+    a.scroller.tips.shown = true
+    a.explain(h, true)
+}
+
+/// Where the tooltip goes, when there is one and nothing is open over the window.
+fn App.tip_place(a: App, mut v: ui.View<Msg>) -> Option<pageview.CardLaid> {
+    if a.prompt is .Some(_) || a.finder is .Some(_) || a.context is .Some(_) || a.menu is .Some(_) { return .None }
+    let .Some(t) = a.tip else { return .None }
+    let (w, h) = (v.width(), v.height())
+    .Some(t.card.lay(t.at, t.above, w, h, mut v))
+}
+
+fn draw_tip(a: App, p: look.Palette, mut v: ui.View<Msg>) {
+    let l = a.tip_place(mut v) ?? return
+    let .Some(t) = a.tip else { return }
+    let through = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("tip", ui.Box { w: .Fill, h: .Fill, style: through, pad: ui.Insets { left: l.at.x, top: l.at.y, right: 0.0, bottom: 0.0 } }) { mut v => pageview.draw_card(t.card, l, p, mut v) }
+}

@@ -341,12 +341,14 @@ fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     // The first message also puts the keyboard where it belongs, so typing works before any click.
     if !a.desk.started { sh.every("start", std.time.millis(20), if a.desk.project.root.is_empty() { .Focus } else { .Run(.RunChecks) }) }
     if a.lost { sh.every("refocus", std.time.millis(10), .Refocus) }
+    let turn = a.scroller.tips.turn
+    if a.scroller.tips.waits() { sh.every("rest-$turn", std.time.millis(look.REST), .Hint(.Rest(turn))) } else if a.scroller.tips.warm && !a.scroller.tips.shown { sh.every("cool-$turn", std.time.millis(look.COOL), .Hint(.Cool(turn))) }
     if a.scroller.pan is .Some(_) { sh.every("pan", std.time.millis(16), .Scroll(.PanTick)) }
     if a.theme == "system" { sh.every("theme", std.time.millis(THEME_POLL), .Run(.FollowTheme)) }
 }
 
 fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>, crew: Mutex<Crews>, host: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
-    let quiet = msg is .Run(.FollowTheme) | .Scroll(.PanTick)
+    let quiet = msg is .Run(.FollowTheme) | .Scroll(.PanTick) | .Hint(_)
     let asks: Vec<Ask> = []
     update(mut a, move msg, mut asks)
     if asks.len() > 0 {
@@ -436,6 +438,10 @@ fn live(mut a: App, crew: Mutex<Crews>) -> bool needs { std.sys.Fs, std.sys.Proc
             }
             focused = info.focused
             a.focused = focused
+            if !focused && a.tip is .Some(_) {
+                a.hush()
+                r.invalidate(ui.app.MAIN)
+            }
         }
         if a.desk.terms.fit(room.with({ mut g => g })) { r.invalidate(ui.app.MAIN) }
         let (list, w, h) = seen.with({ mut g => (g.0.clone(), g.1, g.2) })

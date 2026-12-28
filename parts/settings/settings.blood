@@ -31,6 +31,8 @@ pub struct Settings {
     pub autosave: bool = true
     /// Let things move while something goes on. Off, or when the system asks for less animation, they hold still.
     pub animate: bool = true
+    /// Say what something is when the pointer rests on it.
+    pub tips: bool = true
     /// How strongly the window looks like glass, from 0, which is off, to 100. Without a number it's `GLASS`, unless the
     /// system asks for solid windows.
     pub glass: Option<u64> = .None

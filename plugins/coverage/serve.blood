@@ -204,8 +204,8 @@ fn State.mark(mut s: State) -> Vec<marrow_plugin.Act> {
     if s.result is .Some(r) {
         for f in r.files {
             if "${s.root}/${f.path}" != s.front || s.newer.contains(f.path) { continue }
-            for b in f.bars { marks.push(marrow_plugin.Mark { line: b.line, end: b.last, tone: if b.ran { "good" } else { "warn" }, outer: true }) }
-            for g in f.gaps { marks.push(marrow_plugin.Mark { line: g.line, end: g.last, col: g.col, end_col: g.end_col, tone: "warn", shade: true }) }
+            for b in f.bars { marks.push(marrow_plugin.Mark { line: b.line, end: b.last, tone: if b.ran { "good" } else { "warn" }, outer: true, tip: if b.ran { "Tests run this" } else { "No test runs this" } }) }
+            for g in f.gaps { marks.push(marrow_plugin.Mark { line: g.line, end: g.last, col: g.col, end_col: g.end_col, tone: "warn", shade: true, tip: "No test runs this" }) }
         }
     }
     if marks.is_empty() { return [] }

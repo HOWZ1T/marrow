@@ -1,0 +1,41 @@
+namespace look
+
+fn hint_at(x: f32, text: str) -> Hint { Hint { at: ui.Rect.new(x, 0.0, 20.0, 20.0), tip: Tip { text: text.clone() } } }
+
+test "a tip waits for the pointer to rest, and the next one doesn't" {
+    let t = Tips {}
+    assert !t.update(.Over(hint_at(0.0, "a"))) && t.waits()
+    // The same again changes nothing, so the wait goes on.
+    let turn = t.turn
+    assert !t.update(.Over(hint_at(0.0, "a"))) && t.turn == turn
+    // A timer from before is about something else.
+    assert !t.update(.Rest(turn - 1)) && t.update(.Rest(turn)) && t.shown
+    assert t.update(.Over(hint_at(30.0, "b"))) && t.shown
+    t.update(.Gone(hint_at(30.0, "").at))
+    assert !t.shown && t.now is .None && t.warm
+    t.update(.Cool(t.turn))
+    assert !t.warm && !t.update(.Over(hint_at(0.0, "a")))
+}
+
+test "what's innermost speaks for the pointer, though what's around it is told as well" {
+    let tab = Hint { at: ui.Rect.new(0.0, 0.0, 100.0, 24.0), tip: Tip { text: "tab" } }
+    let cross = Hint { at: ui.Rect.new(80.0, 4.0, 16.0, 16.0), tip: Tip { text: "cross" } }
+    let t = Tips {}
+    for h in [tab.clone(), cross.clone(), tab.clone()] { let _ = t.update(.Over(h.clone())) }
+    assert t.now == .Some(cross.clone())
+    // Leaving the cross for the rest of the tab.
+    t.update(.Gone(cross.at))
+    let _ = t.update(.Over(tab.clone()))
+    assert t.now == .Some(tab.clone())
+}
+
+test "a press puts a tip away until the pointer comes back" {
+    let t = Tips {}
+    let _ = t.update(.Over(hint_at(0.0, "a")))
+    assert t.update(.Rest(t.turn))
+    t.quiet()
+    assert !t.shown && !t.waits() && !t.update(.Over(hint_at(0.0, "now b"))) && !t.update(.Rest(t.turn))
+    t.update(.Gone(hint_at(0.0, "").at))
+    let _ = t.update(.Over(hint_at(0.0, "a")))
+    assert t.waits() && t.update(.Rest(t.turn))
+}

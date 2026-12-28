@@ -9,8 +9,8 @@ namespace marrow
 @derive(Copy, Eq)
 pub enum Want { Definition, Usages, Rename }
 
-/// A question for the language server about the name at a place. The answer comes with the same `id`.
-pub struct Question { id: u64, path: str, line: u64, col: u64 }
+/// A question for the language server about the name at a place: where it's defined, or with `about` what it is. The answer comes with the same `id`.
+pub struct Question { id: u64, path: str, line: u64, col: u64, about: bool = false }
 
 /// A definition: its file, where its name is, and what the compiler calls it. A local name has no such name.
 pub struct Target { path: str, line: u64, col: u64, name: str, method: bool = false }
@@ -47,7 +47,8 @@ pub struct Mark { path: str, line: u64, col: u64 }
 const PATIENCE: u64 = 90
 
 /// How the IDE's own commands for this are called, with their keys.
-const SEEKING: [(str, str, str); 6] = [
+const SEEKING: [(str, str, str); 7] = [
+    ("code.about", "Say what's at the cursor", "Ctrl+I")
     ("edit.rename", "Rename what's at the cursor", "F2")
     ("edit.rename-undo", "Undo the last rename", "")
     ("go.definition", "Go to definition", "F12")

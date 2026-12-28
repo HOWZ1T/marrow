@@ -1,0 +1,128 @@
+/// Tooltips: what rests under the pointer says what it is. Every module's buttons, tabs and marks use this.
+///
+/// A module says what's there, and `Tips` decides when to show it: once the pointer has rested a moment, or at once when
+/// another tip was up just before. What it says in full, such as which key does the same, is up to whoever holds the
+/// commands.
+namespace look
+
+/// What there is to say about something.
+@derive(Eq)
+pub struct Tip {
+    /// What it does. Without this, the command it runs says so.
+    pub text: str = ""
+    /// The command that a press on it runs. A `run` that starts with `@` stands for something only the shell can look up.
+    pub run: str = ""
+    pub arg: str = ""
+    /// What it's called.
+    pub label: str = ""
+    /// Its name can be read as it is, so a tip that says no more than that stays away.
+    pub named: bool = false
+}
+
+/// A tip, and the place in the window of what it's about.
+@derive(Eq)
+pub struct Hint { pub at: ui.Rect, pub tip: Tip }
+
+@derive(Eq)
+pub enum HintMsg {
+    Over(Hint)
+    /// The pointer left what's there.
+    Gone(ui.Rect)
+    /// It has rested since the turn with this number.
+    Rest(u64)
+    /// Long enough has passed since the last tip for the next to take its time again.
+    Cool(u64)
+}
+
+/// How long the pointer has to rest, and how long after one tip the next comes at once. In thousandths of a second.
+pub const REST: i64 = 500
+pub const COOL: i64 = 350
+
+pub struct Tips {
+    /// What the pointer is on.
+    pub now: Option<Hint> = .None
+    pub shown: bool = false
+    /// Counts what the pointer came to, so that a late timer can't mistake one for another.
+    pub turn: u64 = 0
+    pub warm: bool = false
+    /// It was pressed or typed over, so it stays quiet until the pointer leaves.
+    pub spent: bool = false
+}
+
+/// Take in one message. True means that a tip has to show now.
+pub fn Tips.update(mut t: Tips, move m: HintMsg) -> bool {
+    match move m {
+        .Over(h) => {
+            if t.now == .Some(h.clone()) { return false }
+            // The window tells what's innermost first, and then all that's around it: a cross, and then its tab.
+            if t.now is .Some(old) && old.at != h.at && within(h.at, old.at) { return false }
+            if t.shown { t.warm = true }
+            t.turn += 1
+            t.shown = false
+            // What was pressed can say something else afterwards, and is still the same thing.
+            t.spent = t.spent && t.now is .Some(old) && old.at == h.at
+            t.now = .Some(move h)
+            t.warm && !t.spent && t.show()
+        }
+        .Gone(at) => {
+            if t.now is .Some(h) && h.at == at { t.leave() }
+            false
+        }
+        .Rest(n) => n == t.turn && !t.spent && !t.shown && t.show()
+        .Cool(n) => {
+            if n == t.turn && !t.shown { t.warm = false }
+            false
+        }
+    }
+}
+
+/// Whether all of `b` is in `a`, give or take a point.
+priv fn within(a: ui.Rect, b: ui.Rect) -> bool { b.x >= a.x - 1.0 && b.y >= a.y - 1.0 && b.x + b.w <= a.x + a.w + 1.0 && b.y + b.h <= a.y + a.h + 1.0 }
+
+priv fn Tips.show(mut t: Tips) -> bool {
+    if !(t.now is .Some(_)) { return false }
+    t.shown = true
+    true
+}
+
+pub fn Tips.leave(mut t: Tips) {
+    if t.shown { t.warm = true }
+    t.turn += 1
+    t.now = .None
+    t.shown = false
+    t.spent = false
+}
+
+/// Something was pressed, typed or scrolled. No tip belongs over that.
+pub fn Tips.quiet(mut t: Tips) {
+    t.shown = false
+    t.warm = false
+    t.spent = true
+}
+
+/// Whether it waits to see if the pointer rests.
+pub fn Tips.waits(t: Tips) -> bool { t.now is .Some(_) && !t.shown && !t.spent }
+
+/// What an event means for something with many things on it, such as a list or code: `h` is what the pointer is on now. It
+/// speaks up only when that's another thing than before.
+pub fn Tips.hear(t: Tips, e: ui.InputEvent, h: Option<Hint>) -> Option<HintMsg> {
+    match e.kind {
+        .Move => if t.now == h { .None } else if h is .Some(one) { .Some(.Over(one.clone())) } else if t.now is .Some(old) && !within(old.at, ui.Rect.new(e.rect.x + e.x, e.rect.y + e.y, 0.0, 0.0)) { .Some(.Gone(old.at)) } else { .None }
+        .Leave => if t.now is .Some(old) && within(e.rect, ui.Rect.new(old.at.x, old.at.y, 0.0, 0.0)) { .Some(.Gone(old.at)) } else { .None }
+        _ => .None
+    }
+}
+
+/// What an event over something means for its tip.
+pub fn Tip.hear(t: Tip, e: ui.InputEvent) -> Option<HintMsg> {
+    match e.kind {
+        .Move => .Some(.Over(Hint { at: e.rect, tip: t.clone() }))
+        .Leave => .Some(.Gone(e.rect))
+        _ => .None
+    }
+}
+
+/// Give what was just drawn a tip. For something that hears other input too, use `Tip.hear` there.
+pub fn tip<M>(t: Tip, tell: |move HintMsg| -> M, mut v: ui.View<M>) {
+    v.on_input({ move e => if t.hear(e) is .Some(m) { .Send(tell(move m)) } else { .Pass } })
+}

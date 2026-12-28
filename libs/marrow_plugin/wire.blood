@@ -55,6 +55,8 @@ pub struct Button {
     @std.Json(omit_empty: true) pub icon: str = ""
     /// It's the choice in use, among several.
     pub on: bool = false
+    /// What to say about it when the pointer rests on it. Without this, it's what the command is called, and its key.
+    @std.Json(omit_empty: true) pub tip: str = ""
 }
 
 /// One line of a panel.
@@ -86,6 +88,8 @@ pub struct Row {
     @std.Json(omit_empty: true) pub buttons: Vec<Button> = []
     /// What a right press on it offers.
     @std.Json(omit_empty: true) pub menu: Vec<Button> = []
+    /// What to say about it when the pointer rests on it.
+    @std.Json(omit_empty: true) pub tip: str = ""
 }
 
 /// A text field: one line at the top of a panel, or a box below a tab's page, for as many lines as it takes. Enter sends
@@ -124,6 +128,8 @@ pub struct Mark {
     /// it's whole lines.
     pub col: u64 = 0
     pub end_col: u64 = 0
+    /// What to say about it when the pointer rests on it.
+    @std.Json(omit_empty: true) pub tip: str = ""
 }
 
 /// Something a plugin asks of the IDE.
@@ -134,7 +140,7 @@ pub struct Mark {
 /// | `remove` | takes one of this plugin's panels away | `id` |
 /// | `command` | adds a command to the palette | `id`, `title`, `keys`, `menu`, and `offer` for the places where a right press offers it. There, `lang` keeps it to files that end in that, and for what's in `args` it's called `text` instead |
 /// | `work` | lists what's going on, such as agents at work, for every project's **Agents** panel. A row at the edge with a `warn` or `bad` dot waits for the user, and one with a `call` dot is at work. Rows from two plugins with the same `id` are one piece of work | `id`, `rows` |
-/// | `status` | sets an item in the status bar | `id`, `text`, `tone`, `run` |
+/// | `status` | sets an item in the status bar | `id`, `text`, `tone`, `run`, `tip` |
 /// | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
 /// | `paths` | replaces this plugin's marks on file names | `marks` |
 /// | `open` | opens a file | `path`, `line`, `col` |
@@ -192,6 +198,8 @@ pub struct Act {
     /// Where a right press offers a command: `code`, `file`, `folder`, `tab`, `definition`, `test`, `problem` or `project`. Its
     /// `arg` then says what was pressed: a full path, or the name of a definition or a test.
     @std.Json(omit_empty: true) pub offer: Vec<str> = []
+    /// For `status`: what to say about it when the pointer rests on it.
+    @std.Json(omit_empty: true) pub tip: str = ""
 }
 
 pub fn Act.encode(a: Act) -> str { std.json.encode(a) }

@@ -27,6 +27,8 @@ pub enum Msg {
     Context(commands.MenuMsg)
     Find(commands.FinderMsg)
     Prompt(commands.PromptMsg)
+    /// What's under the pointer, for a tooltip.
+    Hint(look.HintMsg)
     /// Run a command by name. `owner` is the plugin whose panel it came from.
     Act { run: str, arg: str, confirm: str, owner: Option<u64> }
     /// A press on a page in a tab. With `top`, the page stays scrolled there.
@@ -84,6 +86,9 @@ pub struct App {
 
     menu: Option<commands.MenuAt> = .None
     context: Option<commands.ContextAt> = .None
+    /// The tooltip that's up, and the one that Blood has to say something for first.
+    tip: Option<Bubble> = .None
+    asking: Option<Asking> = .None
     /// A file or folder that was cut or copied in the tree.
     carried: Option<Carried> = .None
     finder: Option<commands.Finder> = .None
@@ -359,7 +364,12 @@ fn App.shift(mut a: App, to: look.Shift) {
 
 pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     let follow: Option<u64> = .None
+    if !(msg is .Hint(_) | .Run(.FollowTheme) | .Scroll(.PanTick) | .Refocus | .Focus) { a.hush() }
     match move msg {
+        .Hint(m) => {
+            a.on_hint(move m)
+            return
+        }
         .Key { key, mods, ext } => {
             if std.mem.take(mut a.scroller.pan) is .Some(_) && key is .Escape { return }
             press_key(mut a, key, mods, ext, mut asks)

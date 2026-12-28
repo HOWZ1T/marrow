@@ -108,14 +108,15 @@ fn App.gutter_runs(a: App) -> Vec<editor.Runs> {
     let first: u64 = 0
     for k in d.defs {
         if !(k.kind is .Test) {
-            if k.kind is .Fn && k.name == "main" && !a.is_copy() { out.push(editor.Runs { line: k.line, run: "run.program", arg: if k.space.is_empty() { "main" } else { "${k.space}.main" }, tone: "good" }) }
+            if k.kind is .Fn && k.name == "main" && !a.is_copy() { out.push(editor.Runs { line: k.line, run: "run.program", arg: if k.space.is_empty() { "main" } else { "${k.space}.main" }, tone: "good", tip: "Run this program" }) }
             continue
         }
         if count == 0 { first = k.line }
         count += 1
         let name = project.test_name(k)
         let tone: str = if a.desk.project.stage is .Testing && a.desk.project.runs(name) { "accent" } else { match project.verdict_of(a.desk.project.tests, k) { .Some(.Pass) => "good", .Some(.Left) => "muted", .Some(_) => "bad", .None => "muted" } }
-        out.push(editor.Runs { line: k.line, run: "test.run", arg: move name, tone: move tone })
+        let tip: str = match tone { "accent" => "This test is running", "good" => "This test passed. Press to run it again", "bad" => "This test failed. Press to run it again", _ => "Run this test" }
+        out.push(editor.Runs { line: k.line, run: "test.run", arg: move name, tone: move tone, tip: move tip })
     }
     if count > 1 {
         // At the namespace, which every file starts with, unless a test is already there.
@@ -127,7 +128,7 @@ fn App.gutter_runs(a: App) -> Vec<editor.Runs> {
                 break
             }
         }
-        if top != first { out.push(editor.Runs { line: top, run: "test.file", arg: "", tone: "muted", all: true }) }
+        if top != first { out.push(editor.Runs { line: top, run: "test.file", arg: "", tone: "muted", all: true, tip: "Run every test in this file" }) }
     }
     out
 }

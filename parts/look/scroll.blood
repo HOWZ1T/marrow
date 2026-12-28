@@ -8,7 +8,7 @@ namespace look
 pub const BAR_W: f32 = 12.0
 
 /// What the mouse is in the middle of.
-pub struct Scroller { pub grab: Option<Grab> = .None, pub pan: Option<Pan> = .None }
+pub struct Scroller { pub grab: Option<Grab> = .None, pub pan: Option<Pan> = .None, pub tips: Tips = Tips {} }
 
 /// A scroll bar being dragged.
 @derive(Eq)

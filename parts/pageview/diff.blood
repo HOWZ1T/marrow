@@ -131,7 +131,7 @@ fn paint_bar<M>(l: page.DiffLine, x: f32, y: f32, room: f32, base: ui.Color, w: 
         let wide = w.of(k.text, Face { size: 12.0, bold: false, code: false })
         at -= wide
         pen.put(mut v, k.text, at, y, wide + 6.0, DIFF_LINE, p.accent, font)
-        pen.hits.push(Hit { x: at - 6.0, y, w: wide + 12.0, h: DIFF_LINE, run: k.run.clone(), arg: k.arg.clone() })
+        pen.hits.push(Hit { x: at - 6.0, y, w: wide + 12.0, h: DIFF_LINE, run: k.run.clone(), arg: k.arg.clone(), tip: k.tip.clone() })
         at -= 18.0
     }
 }
@@ -222,7 +222,7 @@ fn paint_buttons<M>(b: page.Block, x: f32, y: f32, room: f32, w: Widths, mut pen
         pen.round(mut v, bx, by, wide, BTN_H, if s.bold { p.accent } else { p.line }, 5.0)
         if !s.bold { pen.round(mut v, bx + 1.0, by + 1.0, wide - 2.0, BTN_H - 2.0, pen.back, 4.0) }
         pen.put(mut v, s.text, bx + (wide - long) / 2.0, by, long + 6.0, BTN_H, if s.bold { p.code_bg } else { p.text }, font)
-        if !s.run.is_empty() { pen.hits.push(Hit { x: bx, y: by, w: wide, h: BTN_H, run: s.run.clone(), arg: s.arg.clone() }) }
+        if !s.run.is_empty() { pen.hits.push(Hit { x: bx, y: by, w: wide, h: BTN_H, run: s.run.clone(), arg: s.arg.clone(), tip: s.tip.clone() }) }
     }
 }
 

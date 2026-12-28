@@ -20,6 +20,8 @@ pub struct Panels {
 pub enum Msg {
     Resize { split: Split, to: f32 }
     Scroll(look.ScrollMsg)
+    /// What the pointer is on.
+    Hint(look.HintMsg)
     /// A right press on a panel's title, on one of its rows, or below them.
     Menu { panel: u64, on: Pressed, x: f32, y: f32 }
     /// Run a command by name. One with a `confirm` text needs a second press.

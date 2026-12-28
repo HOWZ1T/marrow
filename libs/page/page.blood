@@ -17,6 +17,8 @@ pub struct Span {
     pub strike: bool = false
     @std.Json(omit_empty: true) pub run: str = ""
     @std.Json(omit_empty: true) pub arg: str = ""
+    /// What to say about a link when the pointer rests on it.
+    @std.Json(omit_empty: true) pub tip: str = ""
 }
 
 @derive(std.Json)

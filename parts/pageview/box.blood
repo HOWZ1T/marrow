@@ -77,7 +77,7 @@ pub fn lay_box<M>(buf: textbuf.Buffer, buttons: Vec<page.Span>, width: f32, heig
     let out = Box { w: move w, rows: move rows, first, x: side, y, width: width - side * 2.0, height: tall + 14.0, text_x: side + BOX_PAD, text_y: y + BOX_PAD, hits: [], buttons: move row }
     let (places, _) = button_places(out.buttons, inner, out.w)
     let bx = side + BOX_PAD + inner - wide
-    for i in 0..places.len() { out.hits.push(Hit { x: bx + places[i].0, y: y + tall - BOX_PAD - BTN_H + 4.0, w: places[i].2, h: BTN_H, run: buttons[i].run.clone(), arg: buttons[i].arg.clone() }) }
+    for i in 0..places.len() { out.hits.push(Hit { x: bx + places[i].0, y: y + tall - BOX_PAD - BTN_H + 4.0, w: places[i].2, h: BTN_H, run: buttons[i].run.clone(), arg: buttons[i].arg.clone(), tip: buttons[i].tip.clone() }) }
     out
 }
 

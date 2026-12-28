@@ -30,6 +30,9 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
   list, or type a folder's path to open it.
 - **Right-click** almost anything for what fits there: code, files, tabs, definitions, problems, tests, projects, agents and panel
   titles. `Shift+F10` does it at the cursor. Plugins add their own.
+- **Tooltips** say what's under the pointer once it rests: what a button does and its key, what a mark in the margin means, and for
+  a name in the code how its definition begins and the comment above it. `Ctrl+I` shows that for the name at the cursor. Settings
+  can turn them off.
 - **Files** on the left, with the open file's **definitions** below them, grouped by type. Each type has
   its own symbol, and a test's symbol shows how it last went. Right-click a file or a folder to make, rename, cut, copy, paste or
   delete. Open tabs follow a file that moves, and what you delete goes to the Recycle Bin.
@@ -109,6 +112,7 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 | F8 | Go to the next problem |
 | F12, Shift+F12 | Go to the definition of the name at the cursor, or find its usages |
 | Ctrl+N | New file |
+| Ctrl+I | Say what's at the cursor |
 | Shift+F10 | Show what fits at the cursor, as a right-click does |
 | F2 | Rename what's at the cursor, everywhere |
 | Alt+Left, Alt+Right | Go back, or forward again |
