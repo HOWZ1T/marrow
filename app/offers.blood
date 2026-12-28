@@ -7,7 +7,7 @@ fn own_menus() -> Vec<(str, Vec<(str, str)>)> {
     [
         ("File", [("project.new", "New project"), ("project.browse", "Open a folder"), ("project.recent", "Open recent"), ("-", ""), ("file.save", "Save"), ("file.reload", "Reload from disk"), ("file.close", "Close tab"), ("project.close", "Close project"), ("-", ""), ("settings.show", "Settings"), ("settings.keys", "Shortcuts"), ("settings.open", "Edit settings.json"), ("-", ""), ("app.quit", "Quit")])
         ("Edit", [("edit.undo", "Undo"), ("edit.redo", "Redo"), ("-", ""), ("edit.cut", "Cut"), ("edit.copy", "Copy"), ("edit.paste", "Paste"), ("-", ""), ("find.text", "Find"), ("find.next", "Find next"), ("find.previous", "Find previous"), ("-", ""), ("edit.select-all", "Select all"), ("edit.select-line", "Select line"), ("edit.next-match", "Add next match"), ("edit.cursor-above", "Add cursor above"), ("edit.cursor-below", "Add cursor below"), ("-", ""), ("edit.comment", "Comment lines"), ("edit.line-up", "Move line up"), ("edit.line-down", "Move line down")])
-        ("View", [("view.side", "Sidebar"), ("view.bottom", "Bottom panel"), ("-", ""), ("panels", ""), ("-", ""), ("view.theme", "Choose a theme"), ("view.light", "Switch light or dark"), ("view.system", "Follow the system"), ("-", ""), ("view.next-tab", "Next tab"), ("view.previous-tab", "Previous tab")])
+        ("View", [("view.side", "Sidebar"), ("view.bottom", "Bottom panel"), ("-", ""), ("panels", ""), ("-", ""), ("view.theme", "Choose a theme"), ("view.light", "Switch light or dark"), ("view.system", "Follow the system"), ("-", ""), ("view.glass", "Glass"), ("view.flow", "Moving blood"), ("-", ""), ("view.next-tab", "Next tab"), ("view.previous-tab", "Previous tab")])
         ("Go", [("find.file", "Go to file"), ("find.definition", "Go to definition"), ("go.problem", "Next problem"), ("-", ""), ("project.next", "Next project"), ("project.previous", "Previous project"), ("-", ""), ("find.command", "Run any command")])
         ("Run", [("run.program", "Run"), ("run.build", "Build"), ("run.stop", "Stop"), ("run.choose", "Choose a program"), ("-", ""), ("check.run", "Checks and tests"), ("test.here", "Test at the cursor"), ("test.file", "Tests in this file"), ("test.failed", "Tests that failed"), ("-", ""), ("plugins.reload", "Reload settings and plugins")])
         ("Terminal", [("terminal.new", "New terminal"), ("terminal.show", "Show or hide"), ("terminal.next", "Next terminal"), ("terminal.close", "Close terminal")])
@@ -19,7 +19,8 @@ fn own_menus() -> Vec<(str, Vec<(str, str)>)> {
 fn App.can(a: App, run: str) -> bool {
     if run == "project.next" || run == "project.previous" { return a.order.len() > 1 }
     if run == "project.close" { return !a.desk.project.root.is_empty() }
-    if run.starts_with("project.") || run.starts_with("settings.") || run.starts_with("app.") || run.starts_with("view.theme") || run == "view.light" || run == "view.system" { return true }
+    if run.starts_with("project.") || run.starts_with("settings.") || run.starts_with("app.") || run.starts_with("view.theme") || run == "view.light" || run == "view.system" || run == "view.glass" { return true }
+    if run == "view.flow" { return a.glass_level() > 0 }
     if a.desk.project.root.is_empty() || (a.home is .Some(_)) { return false }
     if run == "file.save" || run.starts_with("edit.") || run.starts_with("find.text") || run == "find.next" || run == "find.previous" || run == "find.definition" { return a.desk.editor.has_doc() && !a.desk.editor.on_page() }
     if run == "file.close" || run == "view.next-tab" || run == "view.previous-tab" { return a.desk.editor.has_doc() }

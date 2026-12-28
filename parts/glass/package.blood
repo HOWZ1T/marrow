@@ -1,0 +1,7 @@
+/// `glass`: blood cells that drift by, and how they look through panes of glass. It paints two small pictures, and knows
+/// nothing of windows or of what the panes hold.
+Package {
+    name: "glass"
+    version: "0.2.0"
+    caps: []
+}

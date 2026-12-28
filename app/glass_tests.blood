@@ -1,0 +1,71 @@
+namespace marrow
+
+fn glassy(mut a: App) {
+    a.glass = .Some(look.Glass { through: ui.ImageId.none(), w: 1200.0, h: 760.0, bright: ui.Color.from_rgb(0xba364c, 1.0), dark: ui.Color.from_rgb(0x16060a, 1.0), clear: 0.5, shine: 1.0 })
+}
+
+test "panes fill the window side by side, with room between them" {
+    provide { std.sys.MemFs } {
+        let a = App.open("/p", "p")
+        glassy(mut a)
+        for right in [false, true] {
+            if right { a.settings.layout.move_to("git", .Right) }
+            for (w, h) in [(1200.0f32, 760.0f32), (900.0, 500.0)] {
+                let list = a.flats(w, h)
+                assert list.len() >= 5
+                for i in 0..list.len() {
+                    let r = list[i].at
+                    assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w + 0.1 && r.y + r.h <= h + 0.1 && r.w > 0.0 && r.h > 0.0
+                    for j in (i + 1)..list.len() {
+                        let q = list[j].at
+                        assert r.x + r.w <= q.x + 0.01 || q.x + q.w <= r.x + 0.01 || r.y + r.h <= q.y + 0.01 || q.y + q.h <= r.y + 0.01
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "everything can still be pressed through the glass" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("fn a() {}")
+        glassy(mut r.held.app)
+        r.scene.invalidate()
+        r.frame()
+        r.click(row("files", 1), 30.0, 10.0)
+        assert r.held.app.desk.editor.docs.len() > 0
+        r.click(code_id(), 100.0, 8.0)
+        r.send(.Commit { text: "z" })
+        assert r.held.app.desk.editor.docs[0].buf.is_dirty()
+    }
+}
+
+test "glass has a strength, can be switched off and on again, and rests when asked" {
+    provide { std.sys.MemFs } {
+        let a = App.with("/p", "p", "/cfg")
+        let asks: Vec<Ask> = []
+        assert a.glass_level() == settings.GLASS && a.flows()
+        a.solid = true
+        assert a.glass_level() == 0 && !a.flows()
+        a.solid = false
+        a.act("settings.set", "glass=85", .None, mut asks, Extent {})
+        assert a.glass_level() == 85
+        a.act("settings.set", "glass=900", .None, mut asks, Extent {})
+        assert a.glass_level() == 85
+        a.act("view.glass", "", .None, mut asks, Extent {})
+        assert a.glass_level() == 0 && !a.can("view.flow")
+        a.act("view.glass", "", .None, mut asks, Extent {})
+        assert a.glass_level() == 85
+        a.act("view.flow", "", .None, mut asks, Extent {})
+        assert !a.flows() && a.glass_level() == 85
+        a.act("view.flow", "", .None, mut asks, Extent {})
+        assert a.flows()
+        a.focused = false
+        assert !a.flows()
+        a.focused = true
+        a.still = true
+        assert !a.flows()
+        let (kept, _) = load_settings("/cfg")
+        assert kept.glass == .Some(85) && kept.flow
+    }
+}

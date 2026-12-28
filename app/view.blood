@@ -35,24 +35,51 @@ pub fn focus_id(a: App) -> ui.Id {
 }
 
 /// How big each part of the window is.
-struct Shape { w: f32, body_h: f32, side_w: f32, right_w: f32, main_w: f32, panel_h: f32, code_h: f32, low_h: f32, left_h: f32, left: Vec<u64>, low: Vec<u64>, right: Vec<u64>, bottom: Vec<u64> }
+struct Shape { w: f32, body_h: f32, side_w: f32, right_w: f32, main_w: f32, panel_h: f32, code_h: f32, low_h: f32, left_h: f32, gap: f32, strip: f32, left: Vec<u64>, low: Vec<u64>, right: Vec<u64>, bottom: Vec<u64> }
 
 fn Shape.of(a: App, w: f32, h: f32) -> Shape {
-    let body_h = h - STATUS_H - commands.MENU_H
+    let gap = a.gap()
+    let body_h = h - STATUS_H - commands.MENU_H - gap * 2.0
     let strip = a.strip_w()
+    // What the gaps take of the width: one at each side, and one after the strip.
+    let strips = strip + gap * (if strip > 0.0 { 3.0 } else { 2.0 })
     let left = a.desk.panels.in_slot(a.settings.layout, .Left)
     let low = a.desk.panels.in_slot(a.settings.layout, .LeftBottom)
     let right = a.desk.panels.in_slot(a.settings.layout, .Right)
     let bottom = if a.desk.panels.panel_open { a.desk.panels.in_slot(a.settings.layout, .Bottom) } else { [] }
-    let side_w = if a.desk.panels.side_open && (!left.is_empty() || !low.is_empty()) { look.at_most(a.desk.panels.side_w, w - strip - 240.0) } else { 0.0 }
-    let right_w = if right.is_empty() { 0.0 } else { look.at_most(a.desk.panels.right_w, w - strip - side_w - 240.0) }
-    let main_w = w - strip - side_w - right_w - (if side_w > 0.0 { panels.GRIP } else { 0.0 }) - (if right_w > 0.0 { panels.GRIP } else { 0.0 })
+    let side_w = if a.desk.panels.side_open && (!left.is_empty() || !low.is_empty()) { look.at_most(a.desk.panels.side_w, w - strips - 240.0) } else { 0.0 }
+    let right_w = if right.is_empty() { 0.0 } else { look.at_most(a.desk.panels.right_w, w - strips - side_w - 240.0) }
+    let main_w = w - strips - side_w - right_w - (if side_w > 0.0 { panels.GRIP } else { 0.0 }) - (if right_w > 0.0 { panels.GRIP } else { 0.0 })
     let panel_h = if bottom.is_empty() { 0.0 } else { look.at_most(a.desk.panels.panel_h, body_h - 160.0) }
     let code_h = body_h - editor.TAB_H - panel_h - (if panel_h > 0.0 { panels.GRIP } else { 0.0 })
     let low_h = if low.is_empty() { 0.0 } else if left.is_empty() { body_h } else { look.at_most(a.desk.panels.low_h, body_h - 140.0) }
     let left_h = if low.is_empty() { body_h } else { body_h - low_h - panels.GRIP }
-    Shape { w, body_h, side_w, right_w, main_w, panel_h, code_h, low_h, left_h, left: move left, low: move low, right: move right, bottom: move bottom }
+    Shape { w, body_h, side_w, right_w, main_w, panel_h, code_h, low_h, left_h, gap, strip, left: move left, low: move low, right: move right, bottom: move bottom }
 }
+
+/// Where the panels are in the window. Each is a pane of its own.
+fn Shape.places(s: Shape) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    let top = commands.MENU_H + s.gap
+    let x = s.gap
+    if s.strip > 0.0 {
+        out.push(ui.Rect.new(x, top, s.strip, s.body_h))
+        x += s.strip + s.gap
+    }
+    if s.side_w > 0.0 {
+        if !s.left.is_empty() { out.push(ui.Rect.new(x, top, s.side_w, s.left_h)) }
+        if !s.low.is_empty() { out.push(ui.Rect.new(x, top + s.body_h - s.low_h, s.side_w, s.low_h)) }
+        x += s.side_w + panels.GRIP
+    }
+    out.push(ui.Rect.new(x, top, s.main_w, s.code_h + editor.TAB_H))
+    if s.panel_h > 0.0 { out.push(ui.Rect.new(x, top + s.body_h - s.panel_h, s.main_w, s.panel_h)) }
+    x += s.main_w + panels.GRIP
+    if s.right_w > 0.0 { out.push(ui.Rect.new(x, top, s.right_w, s.body_h)) }
+    out
+}
+
+/// Where the panels to the left of the code begin.
+fn App.side_x(a: App) -> f32 { a.strip_w() + a.gap() * (if a.strip_w() > 0.0 { 2.0 } else { 1.0 }) }
 
 /// The room a panel has below its title, wherever it is.
 fn Shape.room(s: Shape, k: u64) -> (f32, f32) {
@@ -72,57 +99,117 @@ pub fn terminal_room(a: App, mut v: ui.View<Msg>) -> Option<vt.GridSize> {
     .None
 }
 
+/// The panes that lie flat: the menu bar, the status bar, and the start screen's list or the panels.
+struct Flat { at: ui.Rect, radius: f32, field: bool = false }
+
+fn App.flats(a: App, w: f32, h: f32) -> Vec<Flat> {
+    let out: Vec<Flat> = [Flat { at: ui.Rect.new(0.0, 0.0, w, commands.MENU_H), radius: 0.0 }]
+    if a.home is .Some(_) {
+        let (list, page) = start.places(w, h - commands.MENU_H, a.gap())
+        out.push(Flat { at: ui.Rect.new(list.x, list.y + commands.MENU_H, list.w, list.h), radius: look.ROUND, field: true })
+        out.push(Flat { at: ui.Rect.new(page.x, page.y + commands.MENU_H, page.w, page.h), radius: look.ROUND })
+        return out
+    }
+    for r in Shape.of(a, w, h).places() { out.push(Flat { at: r, radius: look.ROUND }) }
+    out.push(Flat { at: ui.Rect.new(0.0, h - STATUS_H, w, STATUS_H), radius: 0.0, field: true })
+    out
+}
+
+/// Every pane in the window, for the picture of what's behind them.
+fn panes(a: App, mut v: ui.View<Msg>) -> Vec<glass.Pane> {
+    let p = a.palette()
+    let (w, h) = (v.width(), v.height())
+    let out: Vec<glass.Pane> = []
+    for f in a.flats(w, h) {
+        let tint = if !f.field { p.side_bg } else if a.home is .Some(_) { p.rail } else { p.field }
+        let less = if f.field && !(p.light && a.home is .Some(_)) { look.field_clear(p.light) } else { 1.0 }
+        // A bar runs on past the window's edges, so that only the edge you can see bends anything.
+        let at = if f.radius > 0.0 { f.at } else if f.at.y == 0.0 { ui.Rect.new(-20.0, -20.0, w + 40.0, f.at.h + 20.0) } else { ui.Rect.new(-20.0, f.at.y, w + 40.0, f.at.h + 20.0) }
+        out.push(pane_at(at, f.radius, tint, less, false))
+    }
+    if a.finder is .Some(f) { out.push(pane_at(f.place(w), look.ROUND, p.side_bg, 1.0, true)) }
+    if a.menu is .Some(at) { out.push(pane_at(commands.menu_place(a.menus(), at, w, mut v), 8.0, p.side_bg, 1.0, true)) }
+    out
+}
+
+fn pane_at(r: ui.Rect, round: f32, tint: ui.Color, clear: f32, over: bool) -> glass.Pane { glass.Pane { x: r.x, y: r.y, w: r.w, h: r.h, round, tint: plain(tint), clear, over } }
+
+/// A color as numbers from 0 to 255.
+fn plain(c: ui.Color) -> glass.Rgb { glass.Rgb { r: ui.linear_to_srgb_u8(c.r).to_f32(), g: ui.linear_to_srgb_u8(c.g).to_f32(), b: ui.linear_to_srgb_u8(c.b).to_f32() } }
+
+/// The panes, or their rims, below or over everything on them.
+fn draw_flats(g: look.Glass, list: Vec<Flat>, rims: bool, light: bool, mut v: ui.View<Msg>) {
+    v.stack(if rims { "rims" } else { "panes" }, ui.Box.fixed(g.w, g.h)) { mut v =>
+        for i in 0..list.len() {
+            let f = list[i]
+            // Bars that touch the window's edges have no rim of their own.
+            if rims && f.radius == 0.0 { continue }
+            v.row_ix(i, ui.Box { pad: ui.Insets { left: f.at.x, top: f.at.y, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(g.w, g.h) }) { mut v =>
+                if rims { look.draw_rim(g, f.at.w, f.at.h, f.radius, light, mut v) } else { look.draw_pane(g, f.at.x, f.at.y, f.at.w, f.at.h, f.radius, mut v) }
+            }
+        }
+    }
+}
+
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let p = a.palette()
     let w = v.width()
     let h = v.height()
-    let s = Shape.of(a, w, h)
-    let strip_shows = a.strip_w() > 0.0
     let root = v.style(ui.Style { bg: .Some(p.side_bg), color: .Some(p.text), font: look.face(13.0) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        if p.glass is .Some(g) {
+            v.image("blood", ui.Size { w, h }, a.blood)
+            draw_flats(g, a.flats(w, h), false, p.light, mut v)
+        }
         if a.home is .Some(home) {
-            v.col("under", ui.Box { pad: ui.Insets { left: 0.0, top: commands.MENU_H, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(w, h) }) { mut v => v.scope("start", from_start, { mut v => home.draw(a.around(), p, w, h - commands.MENU_H, mut v) }) }
-            draw_menus(a, p, w, mut v)
-            draw_over(a, p, w, mut v)
-            return
-        }
-        v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: s.body_h + commands.MENU_H }, pad: ui.Insets { left: 0.0, top: commands.MENU_H, right: 0.0, bottom: 0.0 } }) { mut v =>
-            if strip_shows { draw_strip(a, p, s.body_h, mut v) }
-            if s.side_w > 0.0 {
-                v.col("side", ui.Box.fixed(s.side_w, s.body_h)) { mut v =>
-                    if !s.left.is_empty() { draw_slot(a, p, "left", s.left, s.side_w, s.left_h, mut v) }
-                    if !s.left.is_empty() && !s.low.is_empty() { draw_grip(p, .Low, s.side_w, mut v) }
-                    if !s.low.is_empty() { draw_slot(a, p, "low", s.low, s.side_w, s.low_h, mut v) }
-                }
-                draw_grip(p, .Side, s.body_h, mut v)
-            }
-            v.col("main", ui.Box { w: .Fixed { pt: s.main_w }, h: .Fill }) { mut v =>
-                let defs = ((s.low_h - panels.HEAD_H) / panels.ROW_H).to_u64()
-                v.scope("editor", |move m: editor.Msg| -> Msg { from_editor(move m, defs) }, { mut v =>
-                    a.desk.editor.draw_tabs(p, s.main_w, mut v)
-                    a.desk.editor.draw_code(a.scroller, a.near(), editor.Type.of(a.settings.font_size), p, s.main_w, s.code_h, mut v)
-                })
-                if s.panel_h > 0.0 {
-                    draw_grip(p, .Panel, s.main_w, mut v)
-                    draw_slot(a, p, "bottom", s.bottom, s.main_w, s.panel_h, mut v)
-                }
-            }
-            if s.right_w > 0.0 {
-                draw_grip(p, .Right, s.body_h, mut v)
-                draw_slot(a, p, "right", s.right, s.right_w, s.body_h, mut v)
-            }
-        }
-        v.col("foot", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => draw_status(a, p, w, mut v) }
+            v.col("under", ui.Box { pad: ui.Insets { left: 0.0, top: commands.MENU_H, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(w, h) }) { mut v => v.scope("start", from_start, { mut v => home.draw(a.around(), p, w, h - commands.MENU_H, a.gap(), mut v) }) }
+        } else { draw_project(a, p, Shape.of(a, w, h), w, mut v) }
+        if p.glass is .Some(g) { draw_flats(g, a.flats(w, h), true, p.light, mut v) }
         draw_menus(a, p, w, mut v)
         draw_over(a, p, w, mut v)
     }
 }
 
+/// The open project: its panels, the code and the status bar.
+fn draw_project(a: App, p: look.Palette, s: Shape, w: f32, mut v: ui.View<Msg>) {
+    v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: s.body_h + commands.MENU_H + s.gap }, pad: ui.Insets { left: s.gap, top: commands.MENU_H + s.gap, right: 0.0, bottom: 0.0 } }) { mut v =>
+        if s.strip > 0.0 {
+            draw_strip(a, p, s.body_h, mut v)
+            if s.gap > 0.0 { v.rect("space", ui.Box.fixed(s.gap, 1.0)) }
+        }
+        if s.side_w > 0.0 {
+            v.col("side", ui.Box.fixed(s.side_w, s.body_h)) { mut v =>
+                if !s.left.is_empty() { draw_slot(a, p, "left", s.left, s.side_w, s.left_h, mut v) }
+                if !s.left.is_empty() && !s.low.is_empty() { draw_grip(p, .Low, s.side_w, s.gap, mut v) }
+                if !s.low.is_empty() { draw_slot(a, p, "low", s.low, s.side_w, s.low_h, mut v) }
+            }
+            draw_grip(p, .Side, s.body_h, s.gap, mut v)
+        }
+        v.col("main", ui.Box { w: .Fixed { pt: s.main_w }, h: .Fill }) { mut v =>
+            let defs = ((s.low_h - panels.HEAD_H) / panels.ROW_H).to_u64()
+            v.scope("editor", |move m: editor.Msg| -> Msg { from_editor(move m, defs) }, { mut v =>
+                a.desk.editor.draw_tabs(p, s.main_w, mut v)
+                a.desk.editor.draw_code(a.scroller, a.near(), editor.Type.of(a.settings.font_size), p, s.main_w, s.code_h, mut v)
+            })
+            if s.panel_h > 0.0 {
+                draw_grip(p, .Panel, s.main_w, s.gap, mut v)
+                draw_slot(a, p, "bottom", s.bottom, s.main_w, s.panel_h, mut v)
+            }
+        }
+        if s.right_w > 0.0 {
+            draw_grip(p, .Right, s.body_h, s.gap, mut v)
+            draw_slot(a, p, "right", s.right, s.right_w, s.body_h, mut v)
+        }
+    }
+    v.col("foot", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => draw_status(a, p, w, mut v) }
+}
+
 /// The open projects, down the left side.
 fn draw_strip(a: App, p: look.Palette, height: f32, mut v: ui.View<Msg>) {
+    let p = p.on_glass()
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("strip", ui.Box { style: clip, ..ui.Box.fixed(STRIP_W, height) }) { mut v =>
-        look.fill(mut v, STRIP_W - 1.0, 0.0, 1.0, height, p.line)
+        if !p.sees { look.fill(mut v, STRIP_W - 1.0, 0.0, 1.0, height, p.line) }
         v.col("tiles", ui.Box { w: .Fixed { pt: STRIP_W }, h: .Fill, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
             for t in a.tiles() { draw_tile(p, t, mut v) }
             let round = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 9.0 })
@@ -165,14 +252,14 @@ fn draw_tile(p: look.Palette, t: Tile, mut v: ui.View<Msg>) {
 }
 
 /// The strip between two parts.
-fn draw_grip(p: look.Palette, split: panels.Split, long: f32, mut v: ui.View<Msg>) {
+fn draw_grip(p: look.Palette, split: panels.Split, long: f32, gap: f32, mut v: ui.View<Msg>) {
     let key: str = match split { .Side => "between-side", .Right => "between-right", .Low => "between-low", .Panel => "between-panel" }
-    v.scope(key, from_panels, { mut v => panels.draw_grip(p, split, long, STATUS_H, mut v) })
+    v.scope(key, from_panels, { mut v => panels.draw_grip(p, split, long, STATUS_H + gap, mut v) })
 }
 
 /// The panels in a slot, with the terminal drawn in when it's the one in front.
 fn draw_slot(a: App, p: look.Palette, key: str, ids: Vec<u64>, width: f32, height: f32, mut v: ui.View<Msg>) {
-    let base = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
+    let base = v.style(ui.Style { bg: if p.glass is .Some(_) { .None } else { .Some(p.side_bg) }, clip_children: true, radius: if p.glass is .Some(_) { look.ROUND } else { 0.0 } })
     v.col(key, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
         v.scope("panels", from_panels, { mut v => a.desk.panels.draw_slot(a.scroller, p, ids, width, height, key == "bottom", mut v) })
         if a.desk.panels.list[a.desk.panels.front_of(ids)].id == "terminal" {
@@ -247,6 +334,7 @@ fn draw_menus(a: App, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
     v.scope("bar", |move m: commands.MenuMsg| -> Msg { .Menu(move m) }, { mut v => commands.draw_menubar(list, a.menu, p, w, mut v) })
     let tools = a.launch_bar()
     if tools.is_empty() { return }
+    let p = p.on_glass()
     v.row("launch", ui.Box { justify: .End, align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0), ..ui.Box.fixed(w, commands.MENU_H - 1.0) }) { mut v =>
         for i in 0..tools.len() { look.tool_button(p, i, tools[i].icon, tools[i].label, Msg.Act { run: tools[i].run.clone(), arg: "", confirm: "", owner: .None }, mut v) }
     }
@@ -267,7 +355,7 @@ fn draw_over(a: App, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
 
 fn draw_status(a: App, q: look.Palette, width: f32, mut v: ui.View<Msg>) {
     let p = q.on_field()
-    let bar = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
+    let bar = v.style(ui.Style { bg: .Some(p.ground()), clip_children: true })
     let soft = look.ink(mut v, p.muted, look.face(12.5))
     let alert = look.ink(mut v, p.warn, look.face(12.5))
     v.row("status", ui.Box { style: bar, align: .Center, gap: 16.0, pad: ui.Insets.xy(14.0, 0.0), ..ui.Box.fixed(width, STATUS_H) }) { mut v =>

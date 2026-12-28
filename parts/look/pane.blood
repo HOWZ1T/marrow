@@ -1,0 +1,106 @@
+/// Panes of glass: a rounded box that shows the picture of what's behind it, with a lit rim. The shell paints that picture
+/// anew as the blood moves, one for the whole window, and each pane shows its own part of it.
+namespace look
+
+/// The glass the window is made of right now.
+@derive(Copy)
+pub struct Glass {
+    /// The picture of the window's background as seen through the panes, and how large the window is.
+    pub through: ui.ImageId
+    pub w: f32
+    pub h: f32
+    /// The brightest and the darkest that can be behind it, and how much of it comes through.
+    pub bright: ui.Color
+    pub dark: ui.Color
+    pub clear: f32
+    /// How bright rims are, from 0 to 1.
+    pub shine: f32
+}
+
+/// How round a pane's corners are.
+const ROUND: f32 = 10.0
+
+/// How much less comes through a pane with a color of its own, such as the status bar.
+pub fn field_clear(light: bool) -> f32 { if light { 0.25 } else { 0.75 } }
+
+/// How bright a color is, from 0 to 1, the way contrast is measured.
+pub fn brightness(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+pub fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let (x, y) = (brightness(a) + 0.05, brightness(b) + 0.05)
+    if x > y { x / y } else { y / x }
+}
+
+/// The nearest shade of `ink` that reads well on `ground`: lighter on a dark ground and darker on a light one.
+pub fn legible(ink: ui.Color, ground: ui.Color, light: bool) -> ui.Color {
+    let far = if light { ui.Color.from_rgb(0x000000, 1.0) } else { ui.Color.from_rgb(0xffffff, 1.0) }
+    let c = ink
+    for i in 1..21u64 {
+        if contrast(c, ground) >= 4.6 { return c }
+        c = ink.mix_srgb(far, i.to_f32() * 0.05)
+    }
+    c
+}
+
+/// The tones for what lies on glass: nothing solid behind it, and text that stays readable whatever drifts by.
+pub fn Palette.on_glass(p: Palette) -> Palette { p.over_glass(1.0) }
+
+fn Palette.over_glass(p: Palette, less: f32) -> Palette {
+    let q = p.clone()
+    if p.glass is .Some(g) {
+        let white = ui.Color.from_rgb(0xffffff, 1.0)
+        // The status bar is dark whichever theme is on, so it's the pane that decides.
+        let light = brightness(p.side_bg) > 0.4
+        q.sees = true
+        // The window mixes light, not the numbers of colors, so a little white goes a long way on dark glass.
+        let lift: f32 = if light { 0.5 } else { 0.035 }
+        q.raised = white.with_alpha(lift)
+        q.hover = white.with_alpha(if light { 0.3 } else { 0.016 })
+        q.line = if light { ui.Color.from_rgb(0x2e181b, 1.0).with_alpha(0.16) } else { white.with_alpha(0.05) }
+        let ground = p.side_bg.mix_srgb(if light { g.dark } else { g.bright }, std.num.min(g.clear * less, 1.0))
+        // On a dark pane, the row that's picked is the brightest ground there is.
+        if !light { ground = ui.Color { r: ground.r + (1.0 - ground.r) * lift, g: ground.g + (1.0 - ground.g) * lift, b: ground.b + (1.0 - ground.b) * lift, a: 1.0 } }
+        q.text = legible(q.text, ground, light)
+        q.muted = legible(q.muted, ground, light)
+        q.faint = legible(q.faint, ground, light)
+        q.accent = legible(q.accent, ground, light)
+        q.good = legible(q.good, ground, light)
+        q.bad = legible(q.bad, ground, light)
+        q.warn = legible(q.warn, ground, light)
+        q.keyword = legible(q.keyword, ground, light)
+        q.string = legible(q.string, ground, light)
+        q.number = legible(q.number, ground, light)
+        q.kind = legible(q.kind, ground, light)
+        q.call = legible(q.call, ground, light)
+        q.comment = legible(q.comment, ground, light)
+    }
+    q
+}
+
+/// What's behind a container: its color, or nothing on glass.
+pub fn Palette.ground(p: Palette) -> ui.Color { if p.sees { ui.Color.clear() } else { p.side_bg } }
+
+/// Show a pane at a place in the window, `w` by `h` large. It fills the node it's drawn in, below what comes after it.
+pub fn draw_pane<M>(g: Glass, x: f32, y: f32, w: f32, h: f32, radius: f32, mut v: ui.View<M>) {
+    // The picture is as large as the window, and has to begin above and left of the pane. A node can't be placed there, but
+    // a small one that grows around a point inside it reaches that far.
+    let grow: f32 = 64.0
+    let size = ui.Size { w: g.w / grow, h: g.h / grow }
+    let at = v.style(ui.Style { scale: grow, anchor_x: x / (size.w * (grow - 1.0)), anchor_y: y / (size.h * (grow - 1.0)) })
+    let clip = v.style(ui.Style { clip_children: true, radius })
+    v.stack("pane", ui.Box { style: clip, ..ui.Box.fixed(w, h) }) { mut v => v.image_styled("pic", size, g.through, at) }
+}
+
+/// The lit edge of a pane, drawn over what's on it.
+pub fn draw_rim<M>(g: Glass, w: f32, h: f32, radius: f32, light: bool, mut v: ui.View<M>) {
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let rim = ui.GlassRim { width: 1.0, glow_spread: 5.0, glow: 0.0, sheen: 1.0, corner: 1.0 }
+    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(white.with_alpha((if light { 0.5 } else { 0.03 }) + (if light { 0.35 } else { 0.13 }) * g.shine)), border_w: 1.0, radius, glass: .Surface, glass_rim: .Some(rim) })
+    v.rect("rim", ui.Box { style, ..ui.Box.fixed(w, h) })
+}
+
+/// Round corners for the upper or the lower part of a pane, for what's solid on it. Without glass there are none.
+pub fn Palette.corners(p: Palette, upper: bool) -> Option<ui.CornerRadii> {
+    if p.glass is .None { return .None }
+    .Some(if upper { ui.CornerRadii { tl: ROUND, tr: ROUND, br: 0.0, bl: 0.0 } } else { ui.CornerRadii { tl: 0.0, tr: 0.0, br: ROUND, bl: ROUND } })
+}

@@ -9,6 +9,8 @@ pub struct Around {
     /// The open project's name, when there's one to go back to.
     pub back: str = ""
     pub settings: settings.Settings
+    /// How strong the glass is, from 0 to 100.
+    pub glass: u64 = 0
     pub themes: Vec<str> = []
     /// Every panel by id, with its name and its slot.
     pub places: Vec<(str, str, settings.Slot)> = []
@@ -24,15 +26,23 @@ const PROJECT_H: f32 = 50.0
 
 fn press(run: str, arg: str) -> Msg { .Act { run: run.clone(), arg: arg.clone(), confirm: "" } }
 
-pub fn Home.draw(h: Home, a: Around, p: look.Palette, w: f32, tall: f32, mut v: ui.View<Msg>) {
-    let base = v.style(ui.Style { bg: .Some(p.code_bg), clip_children: true })
+/// Where the list on the left and the page are, in the room below the menu bar.
+pub fn places(w: f32, tall: f32, gap: f32) -> (ui.Rect, ui.Rect) {
+    (ui.Rect.new(gap, gap, RAIL_W - gap, tall - gap * 2.0), ui.Rect.new(RAIL_W + gap, gap, w - RAIL_W - gap * 2.0, tall - gap * 2.0))
+}
+
+/// `gap` is the room between panes of glass, or nothing without glass.
+pub fn Home.draw(h: Home, a: Around, p: look.Palette, w: f32, tall: f32, gap: f32, mut v: ui.View<Msg>) {
     let f = p.on_rail()
-    let rail = v.style(ui.Style { bg: .Some(f.side_bg), clip_children: true })
-    let page_w = w - RAIL_W
+    let p = p.on_glass()
+    let base = v.style(ui.Style { bg: if p.sees { .None } else { .Some(p.code_bg) }, clip_children: true })
+    let rail = v.style(ui.Style { bg: .Some(f.ground()), clip_children: true })
+    let (left, right) = places(w, tall, gap)
+    let (page_w, tall) = (right.w, right.h)
     let room = page_w - 96.0
     let wide = if room > 640.0 { 640.0 } else { room }
-    v.row("home", ui.Box { style: base, ..ui.Box.fixed(w, tall) }) { mut v =>
-        v.col("rail", ui.Box { style: rail, pad: ui.Insets { left: 12.0, top: 44.0, right: 12.0, bottom: 16.0 }, gap: 2.0, ..ui.Box.fixed(RAIL_W, tall) }) { mut v =>
+    v.row("home", ui.Box { style: base, pad: ui.Insets { left: left.x, top: left.y, right: 0.0, bottom: 0.0 }, gap, ..ui.Box.fixed(w, tall + gap * 2.0) }) { mut v =>
+        v.col("rail", ui.Box { style: rail, pad: ui.Insets { left: 12.0, top: 44.0 - gap, right: 12.0, bottom: 16.0 }, gap: 2.0, ..ui.Box.fixed(left.w, tall) }) { mut v =>
             v.row("name", ui.Box { align: .Center, gap: 11.0, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 26.0 } }) { mut v =>
                 look.draw_slice(mut v, "slice", 40.0, look.CELLS, look.SliceInk.logo())
                 look.draw_name(mut v, 20.0, f.text)
@@ -46,7 +56,7 @@ pub fn Home.draw(h: Home, a: Around, p: look.Palette, w: f32, tall: f32, mut v: 
         }
         v.stack("page-box", ui.Box { style: base, ..ui.Box.fixed(page_w, tall) }) { mut v =>
             // The picture only shows where the window leaves room beside the page.
-            if !(h.page is .Settings | .Keys) && page_w > 1000.0 && tall > 560.0 {
+            if !p.sees && !(h.page is .Settings | .Keys) && page_w > 1000.0 && tall > 560.0 {
                 v.row("art", ui.Box { pad: ui.Insets { left: page_w - 330.0, top: tall - 430.0, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(page_w, tall) }) { mut v =>
                     look.draw_slice(mut v, "slice", 620.0, look.CELLS_ART, look.SliceInk.art(p.light))
                 }
@@ -206,6 +216,25 @@ fn page_settings(a: Around, h: Home, p: look.Palette, w: f32, tall: f32, mut v: 
             look.push_button(p, "less", "Smaller", false, press("settings.set", "font_size=${size - 1}"), mut v)
             v.row("n", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center }) { mut v => v.text("t", "$size", name) }
             look.push_button(p, "more", "Larger", false, press("settings.set", "font_size=${size + 1}"), mut v)
+        }
+        v.row("glass", line) { mut v =>
+            v.text("l", "Glass", name)
+            v.text("d", "Panels let what's behind them through", soft)
+            v.space()
+            look.slider(p, "s", a.glass, 170.0, |n: u64| -> Msg { press("settings.set", "glass=$n") }, mut v)
+            v.row("n", ui.Box { w: .Fixed { pt: 44.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .End }) { mut v => v.text("t", if a.glass == 0 { "Off" } else { "${a.glass}%" }, name) }
+        }
+        if a.glass > 0 {
+            v.row("flow", line) { mut v =>
+                v.text("l", "Moving blood", name)
+                v.text("d", if p.still { "Holds still while animation is off" } else { "Cells drift by behind the glass" }, soft)
+                v.space()
+                let box = look.choices_box(p, mut v)
+                v.row("c", box) { mut v =>
+                    look.choice(p, "on", "On", a.settings.flow, press("settings.set", "flow=on"), mut v)
+                    look.choice(p, "off", "Off", !a.settings.flow, press("settings.set", "flow=off"), mut v)
+                }
+            }
         }
         v.row("animate", line) { mut v =>
             v.text("l", "Animation", name)

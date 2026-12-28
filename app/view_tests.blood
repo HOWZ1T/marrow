@@ -104,7 +104,7 @@ test "the finder hears the keyboard, picks by click, and closes on a press outsi
         assert !r.held.app.desk.editor.docs[0].buf.is_dirty()
 
         r.send(.Key { key: .Char { ch: 'p' }, mods: ui.Mods { cmd: true } })
-        let box = ui.key("root").child("finder").child("veil").child("finder")
+        let box = ui.key("root").child("finder").child("veil").child("finder").child("list")
         r.click(box.child("query"), 60.0, 15.0)
         assert r.held.app.finder is .Some(_)
         r.click(box.index(0), 60.0, 10.0)

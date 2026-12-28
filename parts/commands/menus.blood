@@ -90,7 +90,7 @@ pub fn menu_letter(list: Vec<Menu>, key: ui.KeyIn, mods: ui.Mods) -> Option<u64>
 // ---- drawing ----
 
 /// Where each title starts, and how wide it is.
-fn title_places(list: Vec<Menu>, mut v: ui.View<MenuMsg>) -> Vec<(f32, f32)> {
+fn title_places<M>(list: Vec<Menu>, mut v: ui.View<M>) -> Vec<(f32, f32)> {
     let out: Vec<(f32, f32)> = []
     let x: f32 = 6.0
     for m in list {
@@ -107,8 +107,9 @@ fn title_at(places: Vec<(f32, f32)>, x: f32) -> Option<u64> {
 }
 
 pub fn draw_menubar(list: Vec<Menu>, at: Option<MenuAt>, p: look.Palette, width: f32, mut v: ui.View<MenuMsg>) {
+    let p = p.on_glass()
     let places = title_places(list, mut v)
-    let base = v.style(ui.Style { bg: .Some(p.side_bg), hover_bg: .Some(p.side_bg), pressed_bg: .Some(p.side_bg), clip_children: true })
+    let base = v.style(ui.Style { bg: .Some(p.ground()), hover_bg: .Some(p.ground()), pressed_bg: .Some(p.ground()), clip_children: true })
     let open: Option<u64> = if at is .Some(m) { .Some(m.menu) } else { .None }
     let font = ui.Font { line_height: 22.0, trim_line_height: false, ..look.face(MENU_FONT) }
     v.stack("menubar", ui.Box { style: base, ..ui.Box.fixed(width, MENU_H) }) { mut v =>
@@ -116,12 +117,12 @@ pub fn draw_menubar(list: Vec<Menu>, at: Option<MenuAt>, p: look.Palette, width:
             if open == .Some(i) { look.round(mut v, places[i].0, 4.0, places[i].1, 22.0, p.line, 5.0) }
             look.put(mut v, list[i].title, places[i].0 + 10.0, 4.0, places[i].1, 22.0, if open == .Some(i) { p.text } else { p.muted }, font)
         }
-        look.fill(mut v, 0.0, MENU_H - 1.0, width, 1.0, p.line)
+        if !p.sees { look.fill(mut v, 0.0, MENU_H - 1.0, width, 1.0, p.line) }
     }
     v.on_input({ move e => if e.kind is .Down { button: .Left, .. } && title_at(places, e.x) is .Some(i) { .Send(MenuMsg.Open(.Some(i))) } else { .Pass } })
 }
 
-fn menu_width(m: Menu, mut v: ui.View<MenuMsg>) -> f32 {
+fn menu_width<M>(m: Menu, mut v: ui.View<M>) -> f32 {
     let label: f32 = 0.0
     let keys: f32 = 0.0
     for i in m.items {
@@ -134,17 +135,27 @@ fn menu_width(m: Menu, mut v: ui.View<MenuMsg>) -> f32 {
 /// A command can have several keys. A menu has room for the first.
 fn first_key(keys: str) -> str { keys.split(" ")[0].clone() }
 
+/// Where the open menu is, and how large.
+pub fn menu_place<M>(list: Vec<Menu>, at: MenuAt, width: f32, mut v: ui.View<M>) -> ui.Rect {
+    if at.menu >= list.len() { return ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+    let places = title_places(list, mut v)
+    let w = menu_width(list[at.menu], mut v)
+    let tall: f32 = 10.0
+    for i in list[at.menu].items { tall += MENU_ROW + (if i.gap { MENU_GAP } else { 0.0 }) }
+    ui.Rect.new(look.clamp_f(places[at.menu].0, 0.0, std.num.max(width - w - 6.0, 0.0)), MENU_H - 2.0, w, tall)
+}
+
 /// The open menu, over everything, with a sheet below it that catches presses elsewhere.
 pub fn draw_menu(list: Vec<Menu>, at: MenuAt, p: look.Palette, width: f32, mut v: ui.View<MenuMsg>) {
     if at.menu >= list.len() { return }
     let places = title_places(list, mut v)
     let m: view Menu = list[at.menu]
-    let w = menu_width(m, mut v)
-    let x = look.clamp_f(places[at.menu].0, 0.0, std.num.max(width - w - 6.0, 0.0))
-    let tall: f32 = 10.0
-    for i in m.items { tall += MENU_ROW + (if i.gap { MENU_GAP } else { 0.0 }) }
+    let place = menu_place(list, at, width, mut v)
+    let (x, w, tall) = (place.x, place.w, place.h)
+    let solid = p
+    let p = solid.on_glass()
     let veil = v.style(ui.Style { overlay: true })
-    let box = v.style(ui.Style { overlay: true, bg: .Some(p.raised), border: .Some(p.line), border_w: 1.0, radius: 8.0, shadow_blur: 22.0, shadow_dy: 8.0, shadow_alpha: 0.26, clip_children: true })
+    let box = v.style(ui.Style { overlay: true, bg: .Some(solid.raised), border: .Some(p.line), border_w: if p.sees { 0.0 } else { 1.0 }, radius: 8.0, shadow_blur: 22.0, shadow_dy: 8.0, shadow_alpha: 0.26, clip_children: true })
     let on = v.style(ui.Style { bg: .Some(p.select), radius: 5.0, clip_children: true })
     let live = v.style(ui.Style { hover_bg: .Some(p.select), radius: 5.0, clip_children: true })
     let dead = v.style(ui.Style { clip_children: true })
@@ -152,7 +163,9 @@ pub fn draw_menu(list: Vec<Menu>, at: MenuAt, p: look.Palette, width: f32, mut v
     let off = look.ink(mut v, p.faint, look.face(MENU_FONT))
     let keys = look.ink(mut v, p.muted, look.mono(11.5))
     v.col("menu-veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: x, top: MENU_H - 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.col("menu", ui.Box { style: box, pad: ui.Insets.all(5.0), ..ui.Box.fixed(w, tall) }) { mut v =>
+        v.stack("menu", ui.Box { style: box, ..ui.Box.fixed(w, tall) }) { mut v =>
+            if p.glass is .Some(g) { look.draw_pane(g, x, place.y, w, tall, 8.0, mut v) }
+        v.col("rows", ui.Box { pad: ui.Insets.all(5.0), ..ui.Box.fixed(w, tall) }) { mut v =>
             for i in 0..m.items.len() {
                 let it: view MenuItem = m.items[i]
                 if it.gap {
@@ -165,6 +178,8 @@ pub fn draw_menu(list: Vec<Menu>, at: MenuAt, p: look.Palette, width: f32, mut v
                     if !it.keys.is_empty() { v.text("k", first_key(it.keys), keys) }
                 }
             }
+        }
+            if p.glass is .Some(g) { look.draw_rim(g, w, tall, 8.0, p.light, mut v) }
         }
         v.on_input({ move e => if e.kind is .Down { .. } { .Take } else { .Pass } })
     }

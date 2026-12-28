@@ -37,3 +37,26 @@ test "columns and cells agree, tabs and wide characters included" {
     assert col_of(line, 8) == line.len()
     assert col_of(line, 99) == line.len()
 }
+
+test "text reads well on any glass, whatever drifts by and whichever theme is on" {
+    let some = ui.ImageId.none()
+    for light in [false, true] {
+        for clear in [0.3f32, 0.62, 0.74] {
+            let p = if light { Palette.light() } else { Palette.dark() }
+            // The brightest and the darkest there is, as the painter's own test has them.
+            let bright = ui.Color.from_rgb(if light { 0xfff6f0 } else { 0xba364c }, 1.0)
+            let dark = ui.Color.from_rgb(if light { 0xdc707a } else { 0x16060a }, 1.0)
+            p.glass = .Some(Glass { through: some, w: 100.0, h: 100.0, bright, dark, clear, shine: 1.0 })
+            let g = p.on_glass()
+            let ground = p.side_bg.mix_srgb(if light { dark } else { bright }, clear)
+            for ink in [g.text, g.muted, g.faint, g.accent, g.good, g.bad, g.warn, g.kind, g.call, g.number] { assert contrast(ink, ground) >= 4.5 }
+            let f = p.on_field()
+            let less = std.num.min(clear * field_clear(light), 1.0)
+            let ground = p.field.mix_srgb(bright, less)
+            for ink in [f.text, f.muted, f.good, f.bad, f.warn] { assert contrast(ink, ground) >= 4.5 }
+            assert p.on_glass().sees && !p.sees
+        }
+    }
+    let plain = Palette.dark()
+    assert plain.on_glass() .text == plain.text && !plain.on_glass().sees
+}

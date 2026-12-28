@@ -1,0 +1,104 @@
+namespace glass
+
+test "cells stay in the stream, at any size, for as long as it runs" {
+    let s = Stream.new(900.0, 600.0)
+    let n = s.cells.len()
+    for _ in 0..2000 { s.step(0.1) }
+    assert s.cells.len() == n
+    for c in s.cells { assert c.x >= -c.r - 1.0 && c.x <= 900.0 + c.r + 20.0 && c.y >= -c.r - 1.0 && c.y <= 600.0 + c.r + 1.0 }
+    s.fit(1800.0, 1200.0)
+    assert s.cells.len() > n
+    s.fit(300.0, 200.0)
+    assert s.cells.len() < n
+    for c in s.cells { assert c.x < 300.0 + c.r }
+}
+
+test "cells move on, and near ones are painted last" {
+    let s = Stream.new(1000.0, 700.0)
+    let before: Vec<f32> = s.cells.map { c => c.x }
+    s.step(0.1)
+    let on: u64 = 0
+    for i in 0..before.len() { if s.cells[i].x > before[i] { on += 1 } }
+    assert on * 10 > before.len() * 9
+    for i in 1..s.cells.len() { assert s.cells[i].depth.at() >= s.cells[i - 1].depth.at() }
+}
+
+/// The pictures of a small window with one pane in it, after a while.
+fn painted(strength: f32, light: bool, seconds: u64) -> Painter {
+    let s = Stream.new(420.0, 300.0)
+    for _ in 0..(seconds * 4) { s.step(0.2) }
+    let p = Painter.new()
+    p.fit(420.0, 300.0)
+    p.paint(s, if light { Paints.bright() } else { Paints.dark() })
+    p.glaze([Pane { x: 60.0, y: 50.0, w: 300.0, h: 200.0, round: 10.0, tint: tint_of(light), clear: 1.0 }], Sort.of(strength, light), light)
+    p
+}
+
+fn tint_of(light: bool) -> Rgb { if light { Rgb.hex(0xf6ede1) } else { Rgb.hex(0x141011) } }
+
+fn Painter.at(p: Painter, x: f32, y: f32) -> Rgb {
+    let i = ((y * p.scale).to_u64() * p.w + (x * p.scale).to_u64()) * 4
+    Rgb { r: p.through[i].to_f32(), g: p.through[i + 1].to_f32(), b: p.through[i + 2].to_f32() }
+}
+
+test "nothing behind the glass is ever brighter, or darker, than the text expects" {
+    for light in [false, true] {
+        let paints = if light { Paints.bright() } else { Paints.dark() }
+        let sort = Sort.of(1.0, light)
+        let (bright, dark) = paints.range()
+        let limit = tint_of(light).mix(if light { dark } else { bright }, sort.clear).brightness()
+        for k in 1..16u64 {
+            let p = painted(1.0, light, k * 9)
+            // Text keeps this far from a pane's edge, where the light is.
+            let y: f32 = 58.0
+            while y < 242.0 {
+                let x: f32 = 68.0
+                while x < 352.0 {
+                    let got = p.at(x, y).brightness()
+                    if light { assert got > limit - 0.02 } else { assert got < limit + 0.01 }
+                    x += 6.0
+                }
+                y += 6.0
+            }
+        }
+    }
+}
+
+test "stronger glass lets more through, and none lets nothing move the picture" {
+    let faint = painted(0.05, false, 20)
+    let strong = painted(1.0, false, 20)
+    let (a, b): (f32, f32) = (0.0, 0.0)
+    let tint = tint_of(false)
+    for x in 0..40u64 {
+        a += faint.at(80.0 + x.to_f32() * 6.0, 150.0).r - tint.r
+        b += strong.at(80.0 + x.to_f32() * 6.0, 150.0).r - tint.r
+    }
+    assert b > a
+    assert Sort.of(0.0, false).shift == 0.0
+}
+
+test "a pane may stick out of the window, or be too small to see" {
+    let p = Painter.new()
+    p.fit(300.0, 200.0)
+    p.paint(Stream.new(300.0, 200.0), Paints.dark())
+    let tint = tint_of(false)
+    p.glaze([
+        Pane { x: -20.0, y: -20.0, w: 340.0, h: 50.0, round: 0.0, tint, clear: 1.0 }
+        Pane { x: 280.0, y: 180.0, w: 200.0, h: 200.0, round: 10.0, tint, clear: 1.0 }
+        Pane { x: 400.0, y: 20.0, w: 50.0, h: 50.0, round: 10.0, tint, clear: 1.0, over: true }
+        Pane { x: 40.0, y: 50.0, w: 1.0, h: 1.0, round: 10.0, tint, clear: 1.0 }
+        Pane { x: 40.0, y: 60.0, w: 14.0, h: 90.0, round: 10.0, tint, clear: 1.0 }
+    ], Sort.of(1.0, false), false)
+    p.fit(4000.0, 30.0)
+    p.paint(Stream.new(4000.0, 30.0), Paints.dark())
+    p.glaze([Pane { x: 0.0, y: 0.0, w: 4000.0, h: 30.0, round: 0.0, tint, clear: 1.0 }], Sort.of(1.0, false), false)
+    assert p.through.len() == p.w * p.h * 4
+}
+
+test "the pictures stay small on a large screen" {
+    let p = Painter.new()
+    for (w, h) in [(800.0f32, 500.0f32), (1920.0, 1080.0), (3840.0, 2160.0)] {
+        p.fit(w, h)
+        assert p.w * p.h <= 150_500
+    }
+}

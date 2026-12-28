@@ -15,6 +15,9 @@ pub fn Slot.named(name: str) -> Option<Slot> {
     }
 }
 
+/// How strong the glass is until someone says otherwise.
+pub const GLASS: u64 = 60
+
 @derive(std.Json)
 pub struct Settings {
     /// `system`, `light`, `dark`, or a theme that a plugin brings.
@@ -28,6 +31,11 @@ pub struct Settings {
     pub autosave: bool = true
     /// Let things move while something goes on. Off, or when the system asks for less animation, they hold still.
     pub animate: bool = true
+    /// How strongly the window looks like glass, from 0, which is off, to 100. Without a number it's `GLASS`, unless the
+    /// system asks for solid windows.
+    pub glass: Option<u64> = .None
+    /// Whether the blood behind the glass moves.
+    pub flow: bool = true
     /// The set of shortcuts in use, by name. Empty means the one in `keys`.
     pub profile: str = ""
     pub profiles: Map<str, Map<str, str>> = Map.new()

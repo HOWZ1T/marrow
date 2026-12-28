@@ -16,6 +16,7 @@ pub fn draw_grip(p: look.Palette, split: Split, long: f32, foot: f32, mut v: ui.
     let size = if upright { ui.Box.fixed(GRIP, long) } else { ui.Box.fixed(long, GRIP) }
     let hot = v.style(ui.Style { hover_bg: .Some(p.hover) })
     v.stack(key, ui.Box { style: hot, ..size }) { mut v =>
+        if p.glass is .Some(_) { return }
         if upright { look.fill(mut v, 2.0, 0.0, 1.0, long, p.line) } else { look.fill(mut v, 0.0, 2.0, long, 1.0, p.line) }
     }
     let window = v.vp()
@@ -42,6 +43,8 @@ fn window_of(count: u64, top: f32, height: f32) -> (u64, u64) {
 /// The panels in one slot: the front one, under a title or under tabs when there are several. The shell fills in a
 /// panel of its `own`, in the room below the title.
 pub fn Panels.draw_slot(s: Panels, by: look.Scroller, p: look.Palette, ids: Vec<u64>, width: f32, height: f32, tabs: bool, mut v: ui.View<Msg>) {
+    let solid = p
+    let p = solid.on_glass()
     let k = s.front_of(ids)
     let below = !s.list[k].own && s.crowded(ids, k, width)
     v.row("head", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: HEAD_H }, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
@@ -67,7 +70,7 @@ pub fn Panels.draw_slot(s: Panels, by: look.Scroller, p: look.Palette, ids: Vec<
         draw_field(p, s.list[k], f, s.typing == s.list[k].id, width, mut v)
         list_h -= FIELD_H
     }
-    if s.list[k].page.is_empty() { draw_rows(s, by, p, k, width, list_h, mut v) } else { draw_page_panel(by, s.list[k], p, width, list_h, mut v) }
+    if s.list[k].page.is_empty() { draw_rows(s, by, p, k, width, list_h, mut v) } else { draw_page_panel(by, s.list[k], solid, width, list_h, mut v) }
 }
 
 /// About how wide words are in a panel's head.

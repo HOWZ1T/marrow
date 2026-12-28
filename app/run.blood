@@ -12,7 +12,7 @@ pub enum Cmd {
     Edit(editor.Edit)
     Paste
     ToggleSide, TogglePanel, NextProblem
-    RunChecks, ToggleTheme, FollowTheme, Reload, OpenSettings, ReloadPlugins, Quit
+    RunChecks, ToggleTheme, FollowTheme, ToggleGlass, ToggleFlow, Reload, OpenSettings, ReloadPlugins, Quit
     ShowProjects, NewProject, BrowseFolder, ShowSettings
     ShowKeys
 }
@@ -50,6 +50,8 @@ fn built() -> Vec<Built> {
         Built { cmd: .Edit(.Copy), id: "edit.copy", label: "Copy", keys: "Ctrl+C" }
         Built { cmd: .Paste, id: "edit.paste", label: "Paste", keys: "Ctrl+V" }
         Built { cmd: .CloseTab, id: "file.close", label: "Close tab", keys: "Ctrl+W" }
+        Built { cmd: .ToggleGlass, id: "view.glass", label: "Turn the glass on or off", keys: "" }
+        Built { cmd: .ToggleFlow, id: "view.flow", label: "Let the blood behind the glass move or rest", keys: "" }
         Built { cmd: .NextTab, id: "view.next-tab", label: "Next tab", keys: "Ctrl+Tab" }
         Built { cmd: .PrevTab, id: "view.previous-tab", label: "Previous tab", keys: "Ctrl+Shift+Tab" }
         Built { cmd: .Reload, id: "file.reload", label: "Reload files from disk", keys: "" }
@@ -239,6 +241,12 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
             use_theme(mut a, next, mut asks)
         }
         .FollowTheme => use_theme(mut a, "system", mut asks)
+        .ToggleGlass => {
+            let level = a.glass_level()
+            if level > 0 { a.glass_kept = level }
+            a.set_setting("glass=${if level > 0 { 0 } else { a.glass_kept }}", mut asks)
+        }
+        .ToggleFlow => a.set_setting(if a.settings.flow { "flow=off" } else { "flow=on" }, mut asks)
         .NextProblem => next_problem(mut a)
         .Save => if a.save() {
             asks.push(.Check)

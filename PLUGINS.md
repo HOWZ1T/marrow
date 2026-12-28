@@ -38,7 +38,8 @@ it applies it.
 - **`shell`** is the program for new terminals, with any arguments, such as `pwsh.exe -NoLogo`.
 - **`off`** leaves plugins off, by name. Even `git`.
 
-`autosave` is `true` unless you change it. `keys` holds the Default profile's changes. Named profiles are in
+`autosave` is `true` unless you change it. `glass` is how strong the window's glass is, from 0 for none to 100, and `flow`
+is whether the blood behind it moves. `keys` holds the Default profile's changes. Named profiles are in
 `profiles`, and `profile` says which one is in use. File, Shortcuts changes all of these for you.
 
 ## Plugins
@@ -232,12 +233,12 @@ one, so they don't suit keys.
 - **Edit:** `edit.undo`, `edit.redo`, `edit.cut`, `edit.copy`, `edit.paste`, `edit.comment`,
   `edit.line-up`, `edit.line-down`, `edit.select-line`, `edit.select-all`, `edit.next-match`,
   `edit.cursor-above`, `edit.cursor-below`
-- **View:** `view.side`, `view.bottom`, `view.theme`, `view.light`, `view.system`, `view.next-tab`,
-  `view.previous-tab`, `theme.use` (name), `show.` and a panel's id, `panel.type` (panel)
+- **View:** `view.side`, `view.bottom`, `view.theme`, `view.light`, `view.system`, `view.glass`, `view.flow`,
+  `view.next-tab`, `view.previous-tab`, `theme.use` (name), `show.` and a panel's id, `panel.type` (panel)
 - **Projects:** `project.recent`, `project.new`, `project.browse`, `project.open` (path),
   `project.forget` (path)
 - **Settings:** `settings.show`, `settings.open` (the file), `settings.set` with one of `theme=dark`,
-  `font_size=15`, `panel.git=right` or `plugin.todos=off`
+  `font_size=15`, `glass=60`, `flow=off`, `panel.git=right` or `plugin.todos=off`
 - **Terminal:** `terminal.show`, `terminal.new`, `terminal.next`, `terminal.close`, `terminal.open` (folder), `terminal.run`
   (a command to type in a new one)
 - **The rest:** `check.run`, `plugins.reload`, `plugins.start` (name),

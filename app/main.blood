@@ -380,6 +380,7 @@ fn open_app(o: Options, config: str) -> App needs { std.sys.Fs, std.sys.FsSys, s
     a.apply_theme()
     if a.theme == "system" { a.light = system_is_light() }
     a.still = system_is_still()
+    a.solid = system_is_solid()
     if full.is_empty() {
         a.go_home(.Projects)
         if !asked.is_empty() { a.complain("There's nothing at ${words.short_path(a.user, asked)}") }
@@ -405,11 +406,18 @@ fn live(mut a: App, crew: Mutex<Crews>) -> bool needs { std.sys.Fs, std.sys.Proc
     let focused = true
     crew.with { mut cs => cs.list[0].sync(mut a) }
     let room = Mutex.new(a.desk.terms.room)
+    // Only drawing knows where every pane is.
+    let seen = Mutex.new((Vec.new<glass.Pane>(), 0.0f32, 0.0f32))
+    let back = Backdrop {}
     loop {
         let host = r.window_handle(ui.app.MAIN)
-        r.set_idle_wait_ms(crew.with({ mut c => if c.has_shells() { 12 } else if c.busy() { 40 } else { 500 } }))
+        r.set_idle_wait_ms(crew.with({ mut c => if c.has_shells() { 12 } else if a.flows() { 30 } else if c.busy() { 40 } else { 500 } }))
         let more = r.next(mut a, shell, { _, s, mut v =>
             if terminal_room(s, mut v) is .Some(now) { room.with { mut g => g = now } }
+            if s.glass_level() > 0 {
+                let now = (panes(s, mut v), v.width(), v.height())
+                seen.with { mut g => g = move now }
+            }
             draw(s, mut v)
         }, { mut s, move m, mut cmds => on(mut s, move m, mut cmds, crew, host) })
         if r.has_open_error(ui.app.MAIN) { opened = false }
@@ -425,9 +433,14 @@ fn live(mut a: App, crew: Mutex<Crews>) -> bool needs { std.sys.Fs, std.sys.Proc
             a.focused = focused
         }
         if a.desk.terms.fit(room.with({ mut g => g })) { r.invalidate(ui.app.MAIN) }
+        let (list, w, h) = seen.with({ mut g => (g.0.clone(), g.1, g.2) })
+        let moved = false
+        let _ = r.with_window(ui.app.MAIN, { mut sh => moved = back.turn(mut a, mut sh, list, w, h, std.time.wall_ns()) })
+        if moved { r.invalidate(ui.app.MAIN) }
         if crew.with({ mut cs => round(mut a, mut cs, host) }) { r.invalidate(ui.app.MAIN) }
     }
     let _ = Mutex.into_inner(move room)
+    let _ = Mutex.into_inner(move seen)
     r.close()
     opened
 }
@@ -449,6 +462,20 @@ fn capture(mut a: App, crew: Mutex<Crews>, path: str) -> bool needs { std.sys.Fs
     if !sh.is_open() { return false }
     let scene = ui.Scene.open<Msg>(512, 1280.0, 820.0)
     scene.prefer(.Instant)
+    if a.glass_level() > 0 {
+        let back = Backdrop {}
+        // Only a drawing says where the panes are, and they move once there's glass. So the second time it's right.
+        for _ in 0..2u64 {
+            let seen = Mutex.new(Vec.new<glass.Pane>())
+            let _ = scene.step_host_with(a, mut sh, { s, mut v =>
+                let now = panes(s, mut v)
+                seen.with { mut g => g = move now }
+                draw(s, mut v)
+            })
+            let _ = back.turn(mut a, mut sh, Mutex.into_inner(move seen), 1280.0, 820.0, 0)
+            scene.invalidate()
+        }
+    }
     let kind = scene.step_host_with(a, mut sh, draw)
     if !(kind is .Idle) { let _ = sh.present_offscreen(mut scene, kind, false) }
     let ok = sh.screenshot(path)

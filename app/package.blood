@@ -24,6 +24,7 @@ Package {
         Dep { name: "pty", allow_ffi: true }
         Dep { name: "vt" }
         Dep { name: "words", source: .Path { path: "../parts/words" } }
+        Dep { name: "glass", source: .Path { path: "../parts/glass" } }
         Dep { name: "look", source: .Path { path: "../parts/look" } }
         Dep { name: "pageview", source: .Path { path: "../parts/pageview" } }
         Dep { name: "outline", source: .Path { path: "../libs/outline" } }

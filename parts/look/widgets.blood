@@ -9,7 +9,7 @@ fn page_title<M>(p: Palette, text: str, mut v: ui.View<M>) {
 /// A button. The main one on a page is filled.
 fn push_button<M>(p: Palette, key: str, label: str, main: bool, move msg: M, mut v: ui.View<M>) {
     let fill = if main { p.accent } else { p.raised }
-    let style = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(ui.Color.over_srgb(fill, p.text, 0.1)), border: .Some(if main { p.accent } else { p.line }), border_w: 1.0, radius: 6.0 })
+    let style = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(if p.sees && !main { fill.scale_alpha(1.0).with_alpha(std.num.min(fill.a * 2.0, 0.75)) } else { ui.Color.over_srgb(fill, p.text, 0.1) }), border: .Some(if main { p.accent } else { p.line }), border_w: 1.0, radius: 6.0 })
     let text = ink(mut v, if main { p.code_bg } else { p.text }, face(13.5))
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style }) { mut v =>
         v.on_click(move msg)
@@ -140,4 +140,22 @@ pub fn bar_button<M>(p: Palette, i: u64, icon: str, label: str, on: bool, move m
         v.on_click(move msg)
         v.text("l", label, style_l)
     }
+}
+
+/// A slider from 0 to 100, in steps of 5. `tell` makes the message for a new value.
+pub fn slider<M>(p: Palette, key: str, value: u64, width: f32, tell: |u64| -> M, mut v: ui.View<M>) {
+    let knob: f32 = 16.0
+    let at = (width - knob) * std.num.min(value, 100).to_f32() / 100.0
+    v.stack(key, ui.Box.fixed(width, 34.0)) { mut v =>
+        round(mut v, 0.0, 15.0, width, 4.0, p.line, 2.0)
+        round(mut v, 0.0, 15.0, at + knob / 2.0, 4.0, p.accent, 2.0)
+        round(mut v, at, 9.0, knob, knob, p.accent, knob / 2.0)
+        round(mut v, at + 5.0, 14.0, knob - 10.0, knob - 10.0, p.code_bg, (knob - 10.0) / 2.0)
+    }
+    v.on_drag({ e =>
+        if e.kind is .Cancel { return .None }
+        let part = clamp_f((e.x - e.rect.x - knob / 2.0) / (width - knob), 0.0, 1.0)
+        let next = (part * 20.0 + 0.5).to_u64() * 5
+        if next == value { .None } else { .Some(tell(next)) }
+    })
 }

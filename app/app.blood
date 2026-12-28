@@ -61,6 +61,13 @@ pub struct App {
     light: bool = false
     /// The system is set to keep animation down.
     still: bool = false
+    /// The system is set to keep windows solid.
+    solid: bool = false
+    /// The glass, once the window has painted what's behind it.
+    glass: Option<look.Glass> = .None
+    /// How strong it was before it was turned off.
+    glass_kept: u64 = settings.GLASS
+    blood: ui.ImageId = ui.ImageId.none()
     /// `system`, `light`, `dark` or a theme's name.
     theme: str = "system"
     themes: Vec<settings.ThemeDef> = []
@@ -101,9 +108,19 @@ fn own_panels() -> Vec<panels.Panel> {
     ]
 }
 
+/// How strong the glass is, from 0 to 100.
+pub fn App.glass_level(a: App) -> u64 { std.num.min(a.settings.glass ?? (if a.solid { 0 } else { settings.GLASS }), 100) }
+
+/// Whether the blood behind the glass moves now. It rests while another window is in front.
+pub fn App.flows(a: App) -> bool { a.glass_level() > 0 && a.settings.flow && !a.still && a.focused }
+
+/// The room around and between panes, where the blood shows by itself.
+fn App.gap(a: App) -> f32 { if a.glass is .Some(_) { 6.0 } else { 0.0 } }
+
 pub fn App.palette(a: App) -> look.Palette {
     let p = if a.light { look.Palette.light() } else { look.Palette.dark() }
     p.still = a.still || !a.settings.animate
+    p.glass = a.glass
     for t in a.themes { if t.name == a.theme { p.paint(t.colors) } }
     p.paint(a.settings.colors)
     p
@@ -325,7 +342,8 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
         .Menu(m) => a.on_menu(move m, mut asks, Extent {})
         .Find(m) => a.on_finder(move m, mut asks, Extent {})
         .Scroll(m) => if a.scroller.update(move m) is .Some(to) { a.shift(to) }
-        .Panels(.Resize { split: .Side, to }) => a.desk.panels.update(.Resize { split: .Side, to: to - a.strip_w() })
+        .Panels(.Resize { split: .Side, to }) => a.desk.panels.update(.Resize { split: .Side, to: to - a.side_x() })
+        .Panels(.Resize { split: .Right, to }) => a.desk.panels.update(.Resize { split: .Right, to: to - a.gap() })
         .Panels(m) => a.desk.panels.update(move m)
         .Terminal(m) => a.on_terminal(move m, mut asks)
         .CloseAt(i) => {

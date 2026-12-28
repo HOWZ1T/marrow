@@ -107,7 +107,7 @@ fn App.ask_create(mut a: App, mut asks: Vec<Ask>) needs { std.sys.Fs } {
 
 /// Commands that make sense while the start screen is up.
 fn works_at_home(run: str) -> bool {
-    run.starts_with("project.") || run.starts_with("settings.") || run.starts_with("keys.") || run.starts_with("app.") || run == "view.theme" || run == "view.light" || run == "view.system"
+    run.starts_with("project.") || run.starts_with("settings.") || run.starts_with("keys.") || run.starts_with("app.") || run == "view.theme" || run == "view.light" || run == "view.system" || run == "view.glass" || run == "view.flow"
 }
 
 fn home_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut asks: Vec<Ask>) needs { std.sys.Fs } {
@@ -188,7 +188,7 @@ fn App.around(a: App) -> start.Around {
     }
     start.Around {
         user: a.user.clone(), file: settings_path(a.config), back: if a.desk.project.root.is_empty() { "" } else { a.desk.project.name.clone() }
-        settings: a.settings.clone(), themes: a.themes.map { t => t.name.clone() }, places: settings.placeable(have, a.settings.layout)
+        settings: a.settings.clone(), glass: a.glass_level(), themes: a.themes.map { t => t.name.clone() }, places: settings.placeable(have, a.settings.layout)
         plugins: move addons, commands: a.desk.commands.clone()
     }
 }

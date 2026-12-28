@@ -9,6 +9,9 @@ pub struct Palette {
     light: bool
     /// Whether things that move should hold still.
     still: bool = false
+    /// The glass the window is made of, if any, and whether what's drawn lies on it.
+    glass: Option<Glass> = .None
+    sees: bool = false
     /// The brand's dark red, behind the status bar.
     field: ui.Color
     /// Behind the start screen's rail.
@@ -61,7 +64,7 @@ fn Palette.on_field(p: Palette) -> Palette {
     q.good = rgb(0xb9dfa8)
     q.bad = rgb(0xffb27d)
     q.warn = rgb(0xf3d98a)
-    q
+    q.over_glass(field_clear(p.light))
 }
 
 /// The start screen's rail: bone in light mode, marrow in dark.
@@ -73,7 +76,7 @@ fn Palette.on_rail(p: Palette) -> Palette {
     q.hover = rgb(0xeddfcd)
     q.text = rgb(0x4a0d17)
     q.muted = rgb(0x6d3a3f)
-    q
+    q.on_glass()
 }
 
 /// The names a theme or the settings can give colors to.

@@ -56,7 +56,8 @@ fn draw_tools(t: Tools, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
 }
 
 pub fn Editor.draw_tabs(e: Editor, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
-    let bar = v.style(ui.Style { bg: .Some(p.side_bg), clip_children: true })
+    let p = p.on_glass()
+    let bar = v.style(ui.Style { bg: .Some(p.ground()), clip_children: true, radii: p.corners(true) })
     let on = v.style(ui.Style { bg: .Some(p.code_bg), clip_children: true })
     let off = v.style(ui.Style { hover_bg: .Some(p.hover), clip_children: true })
     let shut = v.style(ui.Style { hover_bg: .Some(p.line), radius: 4.0 })
@@ -118,7 +119,7 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
         draw_page_tab(e, near, s, p, width, height, ext, mut v)
         return
     }
-    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
+    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true, radii: p.corners(false) })
     // The last line can come up to the top, but a file that fits stays put.
     let end = if lines.to_f32() * t.line > height { (lines - 1).to_f32() * t.line } else { 0.0 }
     let bar = look.Bar.of(width, height, end)
@@ -202,7 +203,7 @@ fn box_buttons(f: marrow_plugin.Field) -> Vec<page.Span> {
 
 /// The page in the front tab. It takes the code view's place, and the keyboard with it.
 fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width: f32, height: f32, base_ext: Extent, mut v: ui.View<Msg>) {
-    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
+    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true, radii: p.corners(false) })
     let d: view Doc = e.docs[e.active]
     let foot: Option<pageview.Box> = if d.field is .Some(f) { .Some(pageview.lay_box(d.buf, box_buttons(f), width, height, mut v)) } else { .None }
     let room = if foot is .Some(b) { height - b.height } else { height }

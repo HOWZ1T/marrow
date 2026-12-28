@@ -1,0 +1,64 @@
+/// What's behind the window's glass: it keeps the stream moving, paints its two pictures, and hands them to the window.
+namespace marrow
+
+/// The blood moves this many times a second. It's slow and soft, so more would only cost more.
+const BEAT_NS: i64 = 27_000_000
+
+struct Backdrop {
+    stream: glass.Stream = glass.Stream {}
+    painter: glass.Painter = glass.Painter.new()
+    /// Where the panes were when they were last painted, and what else the pictures depend on.
+    was: Vec<glass.Pane> = []
+    level: u64 = 0
+    light: bool = false
+    /// The window holds each picture twice, and shows one while the other is replaced. That's also how it knows that something changed.
+    open: [ui.ImageId; 2] = [ui.ImageId.none(), ui.ImageId.none()]
+    through: [ui.ImageId; 2] = [ui.ImageId.none(), ui.ImageId.none()]
+    side: u64 = 0
+    last: i64 = 0
+}
+
+/// Paint what's behind the panes again if it's time or if they changed. Returns whether the window has to draw.
+fn Backdrop.turn(mut b: Backdrop, mut a: App, mut sh: ui.Window, panes: Vec<glass.Pane>, w: f32, h: f32, now: i64) -> bool needs { ui.WindowHost } {
+    let level = a.glass_level()
+    if level == 0 || !(w > 1.0) || !(h > 1.0) {
+        b.last = 0
+        b.level = 0
+        if a.glass is .None { return false }
+        a.glass = .None
+        for id in b.open { sh.release_image(id) }
+        for id in b.through { sh.release_image(id) }
+        b.open = [ui.ImageId.none(), ui.ImageId.none()]
+        b.through = [ui.ImageId.none(), ui.ImageId.none()]
+        return true
+    }
+    let due = a.flows() && now - b.last >= BEAT_NS
+    if !due && b.level == level && b.light == a.light && b.was == panes { return false }
+    let paints = if a.light { glass.Paints.bright() } else { glass.Paints.dark() }
+    b.stream.fit(w, h)
+    b.painter.fit(w, h)
+    if a.flows() {
+        if b.last > 0 { b.stream.step((now - b.last).to_f32() / 1.0e9) }
+        b.last = now
+    } else { b.last = 0 }
+    let sort = glass.Sort.of(level.to_f32() / 100.0, a.light)
+    b.painter.paint(b.stream, paints)
+    b.painter.glaze(panes, sort, a.light)
+    b.was = panes.clone()
+    b.level = level
+    b.light = a.light
+    b.side = 1 - b.side
+    b.open[b.side] = sh.replace_image(b.open[b.side], b.painter.open, b.painter.w, b.painter.h)
+    b.through[b.side] = sh.replace_image(b.through[b.side], b.painter.through, b.painter.w, b.painter.h)
+    if b.open[b.side].is_none() || b.through[b.side].is_none() {
+        // Without pictures there's no glass, and the window stays solid.
+        a.glass = .None
+        return true
+    }
+    let (bright, dark) = paints.range()
+    a.blood = b.open[b.side]
+    a.glass = .Some(look.Glass { through: b.through[b.side], w, h, bright: solid(bright), dark: solid(dark), clear: sort.clear, shine: sort.shine / 0.6 })
+    true
+}
+
+fn solid(c: glass.Rgb) -> ui.Color { ui.Color.srgb(c.r.to_u8(), c.g.to_u8(), c.b.to_u8(), 1.0) }

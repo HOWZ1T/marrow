@@ -1,0 +1,155 @@
+/// The cells, and how they move: a slow stream with a pulse, faster in the middle than along the walls, as in a vessel.
+namespace glass
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Red, White, Platelet }
+
+/// How far away a cell is. The far ones are small, slow and dim, and the near ones large and out of focus.
+@derive(Copy, Eq, Show)
+pub enum Depth { Far, Middle, Near }
+
+fn Depth.at(d: Depth) -> u64 { match d { .Far => 0, .Middle => 1, .Near => 2 } }
+
+@derive(Copy)
+pub struct Cell {
+    kind: Kind
+    depth: Depth
+    x: f32
+    y: f32
+    /// Its radius, in points.
+    r: f32
+    /// Which way it lies, and how far it has tipped over, in radians.
+    turn: f32
+    tip: f32
+    turning: f32
+    tipping: f32
+    /// How it strays from the stream.
+    stray: f32
+    push_x: f32 = 0.0
+    push_y: f32 = 0.0
+}
+
+/// The stream behind a window `w` by `h` points large.
+pub struct Stream {
+    pub cells: Vec<Cell> = []
+    w: f32 = 0.0
+    h: f32 = 0.0
+    /// Seconds since it began.
+    pub time: f32 = 0.0
+    seed: u64 = 0x5eed_b100_du64
+}
+
+fn Stream.next(mut s: Stream) -> f32 {
+    // xorshift: plain, quick and the same every time.
+    let x = s.seed
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    s.seed = x
+    (x >> 40).to_f32() / 16777216.0
+}
+
+fn Stream.between(mut s: Stream, lo: f32, hi: f32) -> f32 { lo + (hi - lo) * s.next() }
+
+pub fn Stream.new(w: f32, h: f32) -> Stream {
+    let s = Stream {}
+    s.fit(w, h)
+    s
+}
+
+/// About one cell for this many square points.
+const ROOM: f32 = 14_000.0
+
+/// Take a window of another size. Cells that are still in sight stay where they are.
+pub fn Stream.fit(mut s: Stream, w: f32, h: f32) {
+    if w == s.w && h == s.h { return }
+    let (old_w, old_h) = (s.w, s.h)
+    s.w = w
+    s.h = h
+    let want = std.num.min(std.num.max((w * h / ROOM).to_u64(), 24), 140)
+    s.cells.retain { c => c.x < w + c.r && c.y < h + c.r }
+    if s.cells.len() > want { s.cells.truncate(want) }
+    while s.cells.len() < want {
+        let c = s.fresh()
+        c.x = s.between(-c.r, w + c.r)
+        c.y = s.between(-c.r * 0.4, h + c.r * 0.4)
+        // In a window that grew, the new ones belong in the new part.
+        if old_w > 0.0 && c.x < old_w && c.y < old_h {
+            if w - old_w > h - old_h { c.x = s.between(old_w, w + c.r) } else { c.y = s.between(old_h, h + c.r * 0.4) }
+        }
+        s.cells.push(c)
+    }
+    // Far ones first, so that the near ones pass in front.
+    s.cells.sort_by_key { c => c.depth.at() }
+}
+
+fn Stream.fresh(mut s: Stream) -> Cell {
+    let n = s.next()
+    let kind: Kind = if n < 0.045 { .White } else if n < 0.15 { .Platelet } else { .Red }
+    let d = s.next()
+    let depth: Depth = if d < 0.42 { .Far } else if d < 0.86 { .Middle } else { .Near }
+    let size = match depth { .Far => s.between(17.0, 24.0), .Middle => s.between(32.0, 44.0), .Near => s.between(66.0, 92.0) }
+    let r = match kind { .Red => size, .White => size * 1.3, .Platelet => size * 0.3 }
+    Cell {
+        kind, depth, x: -r, y: s.between(-r * 0.4, s.h + r * 0.4), r
+        turn: s.between(0.0, 6.2832), tip: s.between(0.0, 6.2832)
+        turning: s.between(-0.16, 0.16), tipping: s.between(0.08, 0.34), stray: s.between(0.0, 6.2832)
+    }
+}
+
+/// How strongly the heart pushes at a moment, from 0 to 1: a quick rise, and a slow fall.
+fn pulse(time: f32) -> f32 {
+    let t = time / 1.5
+    let part = t - std.f32.floor(t)
+    if part < 0.16 { std.f32.sin(part / 0.16 * 1.5708) } else { let left = 1.0 - (part - 0.16) / 0.84; left * left }
+}
+
+/// Points per second, in the middle of the stream.
+const PACE: f32 = 17.0
+
+/// Move on by `dt` seconds.
+pub fn Stream.step(mut s: Stream, dt: f32) {
+    let dt = std.num.min(dt, 0.2)
+    s.time += dt
+    // Kept small, so that the sines stay exact after days.
+    if s.time > 36_000.0 { s.time -= 36_000.0 }
+    let push = 0.82 + 0.5 * pulse(s.time)
+    let n = s.cells.len()
+    // Cells at the same depth keep out of each other's way.
+    for i in 0..n {
+        for j in (i + 1)..n {
+            if s.cells[j].depth != s.cells[i].depth { break }
+            let dx = s.cells[j].x - s.cells[i].x
+            let dy = s.cells[j].y - s.cells[i].y
+            let near = (s.cells[i].r + s.cells[j].r) * 0.92
+            let far2 = dx * dx + dy * dy
+            if far2 >= near * near || far2 < 0.01 { continue }
+            let far = std.f32.sqrt(far2)
+            let by = (near - far) / near * 26.0 * dt / far
+            s.cells[i].push_x -= dx * by
+            s.cells[i].push_y -= dy * by
+            s.cells[j].push_x += dx * by
+            s.cells[j].push_y += dy * by
+        }
+    }
+    let (w, h, time) = (s.w, s.h, s.time)
+    for i in 0..n {
+        let c = s.cells[i]
+        let pace = match c.depth { .Far => 0.62f32, .Middle => 1.0, .Near => 1.7 }
+        let off = c.y / std.num.max(h, 1.0) * 2.0 - 1.0
+        let fast = PACE * pace * push * (1.0 - 0.45 * std.num.min(off * off, 1.0))
+        c.x += fast * dt + c.push_x
+        c.y += std.f32.sin(c.x / 210.0 + time * 0.12 + c.stray) * 5.0 * pace * dt + c.push_y
+        c.push_x = c.push_x * 0.82
+        c.push_y = c.push_y * 0.82
+        c.turn += c.turning * dt
+        c.tip += c.tipping * (0.6 + 0.6 * push) * dt
+        if c.x - c.r > w {
+            c.x = -c.r
+            c.y = s.between(-c.r * 0.4, h + c.r * 0.4)
+        }
+        if c.y < -c.r { c.y = -c.r }
+        if c.y > h + c.r { c.y = h + c.r }
+        s.cells[i] = c
+    }
+}

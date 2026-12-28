@@ -14,6 +14,7 @@ Nothing right now.
 
 How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
+- [ ] **Drag to pick lines.** In a review, press on a line and drag over others to say what a note is about.
 - [ ] **Contract first.** The agent proposes signatures, access and test names. You approve those before it writes code.
 - [ ] **Finish.** A summary, a commit of the accepted pieces, and going back to before any round.
 
@@ -65,6 +66,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Liquid glass.** Panels of glass over drifting blood cells, which they blur, and bend at their edges. Settings says how strong
+  the glass is, and whether the blood moves. Code stays on a solid ground, and text on glass stays readable. `done/glass`
 - [x] **Send now.** A message that waits for an agent can go into the turn it's working on, without stopping it. `done/send-now`
 - [x] **Fix it yourself.** Edit a change in the agent's copy. The agent hears what you changed with your next message, and Marrow
   points out when it undoes that, and can put yours back. `done/fix-it`
