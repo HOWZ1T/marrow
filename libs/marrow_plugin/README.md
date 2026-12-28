@@ -17,4 +17,4 @@ pub fn main() needs { std.sys.Stdio } {
 In `package.blood`, give it `caps: [.Stdio]`, which is how it talks to Marrow. `wire.blood` lists every event
 and every request, and Marrow's `PLUGINS.md` explains them.
 
-Version 0.1.0 of the bank matches Marrow 0.2.
+`v0.2.0` of the bank matches Marrow as of December 2026.

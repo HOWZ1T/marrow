@@ -1,7 +1,7 @@
 /// `marrow_plugin`: what a Marrow plugin and the editor say to each other, and a loop to say it with.
 Package {
     name: "marrow_plugin"
-    version: "0.2.0"
+    version: "0.3.0"
     caps: [.Stdio]
     deps: [Dep { name: "page" }]
 }
