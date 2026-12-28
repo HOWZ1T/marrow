@@ -1,0 +1,7 @@
+/// `lsp`: the editor's side of the Language Server Protocol, as far as finding definitions and describing names.
+Package {
+    name: "lsp"
+    version: "0.1.0"
+    caps: []
+    deps: []
+}

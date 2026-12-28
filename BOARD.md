@@ -25,7 +25,6 @@ Nothing right now.
 
 - [ ] **Folding.** Fold any scope away: a function, a block, a test, a type or a run of comments. An arrow beside its first line,
   a mark where lines are hidden, and shortcuts to fold one, everything inside it, or the whole file.
-- [ ] **Go to definition and find usages**, across files. `blood show --callers` can answer the second.
 - [ ] **Rename across files**, checked by the compiler.
 - [ ] **New, rename, move and delete files**, from the file tree and the File menu.
 - [ ] **Docs where you need them.** A function's doc comment shown as formatted text: when you point at its name, and in place
@@ -58,6 +57,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Go to definition and find usages.** `F12` or `Ctrl` and a press goes to where a name is defined, in any file, and `Shift+F12` lists
+  every place that uses it. `Alt+Left` goes back. Definitions of Blood's own open to read. `done/go-to`
 - [x] **Finish.** A page that sums a proposal up, a commit of only what you accepted, even when your own changes are in the same files,
   and a way back to before anything you said to the agent. `done/finish`
 - [x] **Contract first.** The agent proposes signatures, access and test names, as Blood code that checks. You agree before it writes

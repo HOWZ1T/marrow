@@ -25,7 +25,7 @@ fn built() -> Vec<Built> {
         Built { cmd: .Save, id: "file.save", label: "Save", keys: "Ctrl+S" }
         Built { cmd: .FindFile, id: "find.file", label: "Go to file", keys: "Ctrl+P" }
         Built { cmd: .FindCommand, id: "find.command", label: "", keys: "Ctrl+Shift+P F1" }
-        Built { cmd: .FindSymbol, id: "find.definition", label: "Go to definition in this file", keys: "Ctrl+Shift+O" }
+        Built { cmd: .FindSymbol, id: "find.definition", label: "Go to a definition in this file", keys: "Ctrl+Shift+O" }
         Built { cmd: .Search, id: "find.text", label: "Find in this file", keys: "Ctrl+F" }
         Built { cmd: .NextHit, id: "find.next", label: "Find next", keys: "F3" }
         Built { cmd: .PrevHit, id: "find.previous", label: "Find previous", keys: "Shift+F3" }
@@ -102,6 +102,11 @@ pub fn App.wire(mut a: App) {
     }
     for c in TERMINAL { out.push(commands.Command { id: c.0.clone(), label: c.1.clone(), keys: c.2.clone() }) }
     for c in LAUNCH { out.push(commands.Command { id: c.0.clone(), label: c.1.clone(), keys: c.2.clone() }) }
+    for c in SEEKING {
+        // On a Mac those keys move by words.
+        let keys: str = if c.2.starts_with("Alt+") && std.os.target() is .MacOs { "" } else { c.2.clone() }
+        out.push(commands.Command { id: c.0.clone(), label: c.1.clone(), keys: move keys })
+    }
     for c in DESKS { out.push(commands.Command { id: c.0.clone(), label: c.1.clone(), keys: c.2.clone() }) }
     for n in 1..10u64 { out.push(commands.Command { id: "project.$n", label: "Go to project $n", keys: "Alt+$n" }) }
     for c in a.desk.plugin_commands { out.push(c.clone()) }
@@ -118,7 +123,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             return
         }
     }
-    if a.launch_act(run, arg, mut asks) || a.desk_act(run, arg, mut asks) || a.home_act(run, arg, mut asks) || a.terminal_act(run, arg, mut asks) { return }
+    if a.launch_act(run, arg, mut asks) || a.seek_act(run) || a.desk_act(run, arg, mut asks) || a.home_act(run, arg, mut asks) || a.terminal_act(run, arg, mut asks) { return }
     if run.starts_with("show.") {
         a.desk.panels.show(mut a.settings.layout, run[5..run.len()].clone())
         return
@@ -153,6 +158,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
         }
         "go.place" => {
             let (file, line, col) = project.read_place(arg)
+            a.mark_place()
             go_to(mut a, file, line, col)
         }
         "go.test" => go_to_test(mut a, arg)

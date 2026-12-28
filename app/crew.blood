@@ -38,14 +38,16 @@ linear struct Crew {
     workers: Vec<Worker>
     helpers: Vec<Helper>
     shells: Vec<Shell>
+    guide: Option<Guide>
+    hunt: job.Job
 }
 
 /// A plugin that sends or ignores more than this in one go is broken.
 const TOO_MUCH: u64 = 32_000_000
 
-fn Crew.new(desk: u64) -> Crew { Crew { desk, job: .None, out: std.bytes.Bytes.new(), workers: Vec.new_linear<Worker>(), helpers: Vec.new_linear<Helper>(), shells: Vec.new_linear<Shell>() } }
+fn Crew.new(desk: u64) -> Crew { Crew { desk, job: .None, out: std.bytes.Bytes.new(), workers: Vec.new_linear<Worker>(), helpers: Vec.new_linear<Helper>(), shells: Vec.new_linear<Shell>(), guide: .None, hunt: job.Job.new() } }
 
-fn Crew.busy(c: Crew) -> bool { c.workers.len() > 0 || (c.job is .Some(_)) }
+fn Crew.busy(c: Crew) -> bool { c.workers.len() > 0 || (c.job is .Some(_)) || (c.guide is .Some(_)) || c.hunt.busy() }
 
 fn put_job(mut c: Crew, move next: Option<std.sys.IoChild>) needs { std.sys.Process } {
     let old = std.mem.replace(mut c.job, move next)
@@ -345,7 +347,16 @@ fn last_words(mut child: std.sys.IoChild) -> str {
 fn Crew.close(move c: Crew) needs { std.sys.Process, pty.PtySys, std.os.Libc } {
     while c.shells.len() > 0 { c.end_shell(0) }
     while c.helpers.len() > 0 { c.end_helper(0) }
-    let Crew { desk: _, job, out: _, workers, helpers, shells } = move c
+    put_guide(mut c, .None)
+    let Crew { desk: _, job: work, out: _, workers, helpers, shells, guide, hunt } = move c
+    job.Job.close(move hunt)
+    match move guide {
+        .Some(g) => {
+            let Guide { child, reader: _, outbox: _, told: _, used: _ } = move g
+            child.abort()
+        }
+        .None => {}
+    }
     Vec.drain_with(move helpers) { move h =>
         let Helper { child, plugin: _, id: _, inbox: _, outbox: _, err: _ } = move h
         child.abort()
@@ -354,7 +365,7 @@ fn Crew.close(move c: Crew) needs { std.sys.Process, pty.PtySys, std.os.Libc } {
         let Shell { id: _, pty: p } = move s
         let _ = pty.Pty.kill_and_close(move p)
     }
-    match move job {
+    match move work {
         .Some(k) => k.abort()
         .None => {}
     }

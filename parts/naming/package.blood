@@ -1,0 +1,9 @@
+/// `naming`: the names in Blood code: which one is where, what it could mean, and how to give it another.
+Package {
+    name: "naming"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "outline", source: .Path { path: "../../libs/outline" } }
+    ]
+}

@@ -1,0 +1,69 @@
+namespace naming
+
+priv fn says(words: Vec<Word>) -> str {
+    let out: str = ""
+    for w in words { out.push("${if w.dot { "." } else { "" }}${w.text}${if w.short { "!" } else if w.label { ":" } else { "" }} ") }
+    out
+}
+
+test "names are told from comments, quotes, letters and numbers" {
+    assert says(read(["let a = b.c + 0xff + 1u64 // d"])) == "let a b .c "
+    assert says(read(["x('a', '\\'', '\u{e9}') y"])) == "x y "
+    assert says(read([r#"f("no \" $yes ${g("in $deep", { h })} no") + i"#])) == "f yes g deep h i "
+    assert says(read([r##"r"no $x" + r#"no"# + r#test.run(1..n)"##])) == "test .run n "
+    assert says(read(["let s = \"\"\"", r"no $yes", "no\"\"\" + z"])) == "let s yes z "
+    assert says(read(["\"never closed", "next"])) == "next "
+}
+
+test "a field on its own in a type's braces stands for its value too" {
+    assert says(read(["Line { price, qty: n, ..old }"])) == "Line price! qty: n old "
+    assert says(read(["match z { .Far { miles } => miles }"])) == "match z .Far miles! miles "
+    assert says(read(["Line {", "    price", "    qty: 1", "}"])) == "Line price! qty: "
+    assert says(read(["if x { y } else { LIMIT }"])) == "if x y else LIMIT "
+    let lines = ["let l = Line { price, qty: price }", "price + l.price"]
+    let spots = read(lines).filter { w => w.text == "price" && !w.dot && !w.label }
+    assert renamed(lines, spots, "cost") == ["let l = Line { price: cost, qty: cost }", "cost + l.price"]
+}
+
+test "the name at a caret, and all of it" {
+    let words = read(["let x = std.num.max(f().y, z)"])
+    assert at(words, 0, 17) is .Some(i) && words[i].text == "max" && path_to(words, i) == "std.num.max"
+    assert at(words, 0, 19) is .Some(j) && words[j].text == "max"
+    assert at(words, 0, 25) is .Some(k) && path_to(words, k) == ".y"
+    assert at(words, 0, 7) is .None
+}
+
+const SHOP: [str; 14] = [
+    "namespace shop"
+    ""
+    "/// A line of total."
+    "pub struct Line { pub price: u64, qty: Zone }"
+    ""
+    "pub enum Zone {"
+    "    Home"
+    "    Far { miles: u64 }"
+    "}"
+    ""
+    "pub fn Line.total(l: Line) -> u64 {"
+    "    l.price"
+    "}"
+    "const LIMITS: [u64; 2] = [1, 2]"
+]
+
+priv fn guessed(name: str, dot: bool) -> Vec<str> { guesses(name, dot, SHOP).map { g => "${g.name} ${g.line}:${g.col}" } }
+
+test "definitions, fields and variants by name" {
+    let words = read(SHOP)
+    let defs = outline.read(SHOP)
+    let k = at(words, 10, 14) ?? 0
+    assert words[k].text == "total" && defined_by(defs, SHOP, words[k]) is .Some(d) && full_name(defs[d]) == "shop.Line.total" && extent(defs, SHOP, d) == (10, 12)
+    // The type in a method's name is a use of the type.
+    assert defined_by(defs, SHOP, words[k - 1]) is .None
+    assert guessed("total", true) == ["Line.total 10:12"]
+    assert guessed("price", true) == ["Line.price 3:22"] && guessed("price", false) == []
+    assert guessed("Zone", true) == ["Zone 5:9"] && guessed("Home", true) == ["Zone.Home 6:4"] && guessed("Far", true) == ["Zone.Far 7:4"]
+    let some = read(["total() + shop.total() + l.total() + Line.total(l) + Line { total: 1 }"])
+    assert candidates(some, "shop.total", false, 0, 0).map { w => w.from } == [0, 15]
+    assert candidates(some, "shop.Line.total", true, 0, 0).map { w => w.from } == [15, 27, 42]
+    assert trouble_with("a b") != "" && trouble_with("2a") != "" && trouble_with("let") != "" && trouble_with("total_2") == ""
+}

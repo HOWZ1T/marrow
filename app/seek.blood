@@ -1,0 +1,455 @@
+/// Finding what a name means: where it's defined, and who uses it.
+///
+/// `blood`'s language server says where the name at a place is defined, and `blood show --callers` which definitions use one.
+/// Neither lists the exact places, so those come from reading the code (`parts/naming`), and where a name alone can't tell,
+/// the server is asked about each. All of that takes a moment, so it goes in steps: each one asks something, and the answer
+/// comes in between frames, by way of `guide.blood`.
+namespace marrow
+
+@derive(Copy, Eq)
+pub enum Want { Definition, Usages }
+
+/// A question for the language server about the name at a place. The answer comes with the same `id`.
+pub struct Question { id: u64, path: str, line: u64, col: u64 }
+
+/// A definition: its file, where its name is, and what the compiler calls it. A local name has no such name.
+pub struct Target { path: str, line: u64, col: u64, name: str, method: bool = false }
+
+/// A place that may use the definition. Until it's been asked about, `sure` is empty.
+pub struct Maybe { path: str, word: naming.Word, id: u64 = 0, sure: Option<bool> = .None }
+
+@derive(Copy, Eq)
+pub enum Stage { Defining, Showing, Calling, Sifting }
+
+/// A search that's going on.
+pub struct Seek {
+    want: Want
+    stage: Stage = .Defining
+    path: str
+    word: naming.Word
+    /// The name with everything before its dots.
+    full: str
+    target: Option<Target> = .None
+    maybe: Vec<Maybe> = []
+    /// What to try `blood show` with.
+    tries: Vec<str> = []
+    /// The question it waits for, and when it was asked, in beats.
+    id: u64 = 0
+    since: u64 = 0
+}
+
+/// A place to go back to.
+pub struct Mark { path: str, line: u64, col: u64 }
+
+/// How long to wait for an answer, in seconds. A large project takes a while the first time.
+const PATIENCE: u64 = 90
+
+/// How the IDE's own commands for this are called, with their keys.
+const SEEKING: [(str, str, str); 4] = [
+    ("go.definition", "Go to definition", "F12")
+    ("go.usages", "Find usages", "Shift+F12")
+    ("go.back", "Go back", "Alt+Left")
+    ("go.forward", "Go forward", "Alt+Right")
+]
+
+/// The commands about names. Returns false for one that isn't.
+fn App.seek_act(mut a: App, run: str) -> bool needs { std.sys.Fs } {
+    match run {
+        "go.definition" => a.seek(.Definition)
+        "go.usages" => a.seek(.Usages)
+        "go.back" => a.step_back(false)
+        "go.forward" => a.step_back(true)
+        _ => return false
+    }
+    true
+}
+
+/// The text of a file, with what isn't saved yet.
+fn App.text_of(a: App, path: str) -> Option<str> needs { std.sys.Fs } {
+    for d in a.desk.editor.docs { if d.path == path && !d.read_only { return .Some(d.buf.to_text()) } }
+    (try std.sys.Fs.read_text(path)).ok()
+}
+
+/// Look up the name at the cursor.
+fn App.seek(mut a: App, want: Want) needs { std.sys.Fs } {
+    if !a.desk.editor.has_doc() || a.desk.editor.on_page() || a.desk.editor.docs[a.desk.editor.active].read_only || a.desk.editor.docs[a.desk.editor.active].lang != "blood" {
+        a.desk.note = "Put the cursor on a name in Blood code first"
+        return
+    }
+    let _ = a.save_all()
+    let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
+    let head = d.buf.main().head
+    let words = naming.read(d.buf.lines)
+    let i = naming.at(words, head.line, head.col) ?? {
+        a.desk.note = "There's no name at the cursor"
+        return
+    }
+    if naming.is_keyword(words[i].text) {
+        a.desk.note = "${words[i].text} is a word of Blood's own"
+        return
+    }
+    let s = Seek { want, path: d.path.clone(), word: words[i].clone(), full: naming.path_to(words, i), since: a.beats }
+    if naming.defined_by(d.defs, d.buf.lines, words[i]) is .Some(k) {
+        // At a definition, the question can only be who uses it.
+        s.want = if want is .Definition { .Usages } else { want }
+        let t = target_at(d.path, d.defs[k], words[i])
+        a.desk.seek = .Some(move s)
+        a.find_callers(t)
+        return
+    }
+    s.id = a.ask_guide(s.path, s.word)
+    a.desk.note = "Looking for ${s.word.text}..."
+    a.desk.seek = .Some(move s)
+}
+
+fn target_at(path: str, d: outline.Def, w: naming.Word) -> Target { Target { path: path.clone(), line: w.line, col: w.from, name: naming.full_name(d), method: d.name.contains(".") } }
+
+fn App.ask_guide(mut a: App, path: str, w: naming.Word) -> u64 {
+    a.desk.asked_last += 1
+    a.desk.questions.push(Question { id: a.desk.asked_last, path: path.clone(), line: w.line, col: w.from })
+    a.desk.asked_last
+}
+
+/// Stop looking, and say why.
+fn App.give_up(mut a: App, why: str) {
+    a.desk.seek = .None
+    a.desk.questions.clear()
+    a.desk.hunt = .None
+    a.desk.note = why.clone()
+}
+
+/// The server says where the name in question `id` is defined.
+pub fn App.guided(mut a: App, id: u64, at: Option<lsp.Place>) needs { std.sys.Fs } {
+    let .Some(s) = std.mem.take(mut a.desk.seek) else { return }
+    s.since = a.beats
+    match s.stage {
+        .Defining if s.id == id => {
+            let place = if at is .Some(p) { a.exact(p) } else { Option<Target>.None }
+            a.desk.seek = .Some(move s)
+            if place is .Some(t) { a.found(t) } else { a.guess() }
+        }
+        .Sifting => {
+            let t = s.target.clone() ?? return
+            for k in 0..s.maybe.len() { if s.maybe[k].id == id { s.maybe[k].sure = .Some(if at is .Some(p) { p.path == t.path && p.line == t.line && a.same_name(p, t) } else { false }) } }
+            let left: u64 = 0
+            for m in s.maybe { if m.sure is .None { left += 1 } }
+            a.desk.seek = .Some(move s)
+            if left == 0 { a.finish() }
+        }
+        _ => a.desk.seek = .Some(move s)
+    }
+}
+
+/// Whether the place the server names is the target. For a method it points at the type's name before the dot.
+fn App.same_name(a: App, p: lsp.Place, t: Target) -> bool needs { std.sys.Fs } {
+    if t.method { return true }
+    let text = a.text_of(p.path) ?? return false
+    let lines = textbuf.split_lines(text)
+    p.line < lines.len() && lsp.col_in(lines[p.line], p.col) == t.col
+}
+
+/// The definition at a place the server named. For a field it names the type.
+fn App.exact(a: App, p: lsp.Place) -> Option<Target> needs { std.sys.Fs } {
+    let lines = textbuf.split_lines(a.text_of(p.path) ?? return .None)
+    if p.line >= lines.len() { return .None }
+    let col = lsp.col_in(lines[p.line], p.col)
+    let defs = outline.read(lines)
+    for d in defs {
+        if d.line != p.line { continue }
+        let at = naming.site(d, lines[p.line]) ?? continue
+        let w = naming.Word { text: naming.last_of(d.name), line: p.line, from: at }
+        if col <= at + w.text.len() && col + d.name.len() >= at { return .Some(target_at(p.path, d, w)) }
+    }
+    .Some(Target { path: p.path.clone(), line: p.line, col, name: "" })
+}
+
+/// The server knows the definition.
+fn App.found(mut a: App, t: Target) needs { std.sys.Fs } {
+    let s = a.desk.seek.clone() ?? return
+    if !t.name.is_empty() && naming.last_of(t.name) != s.word.text {
+        // It named the type of a field or a variant. The member is somewhere in there.
+        let lines = textbuf.split_lines(a.text_of(t.path) ?? "")
+        for one in naming.guesses(s.word.text, true, lines) {
+            let g = one.clone()
+            if g.member && g.name.starts_with("${naming.last_of(t.name)}.") { return a.found_member(Target { path: t.path.clone(), line: g.line, col: g.col, name: g.name }) }
+        }
+    }
+    if s.want is .Definition { a.arrive(t.path, t.line, t.col) } else if t.name.is_empty() { a.local_uses(t) } else { a.find_callers(t) }
+}
+
+fn App.found_member(mut a: App, t: Target) needs { std.sys.Fs } {
+    let s = a.desk.seek.clone() ?? return
+    if s.want is .Definition { a.arrive(t.path, t.line, t.col) } else { a.by_name(t) }
+}
+
+/// The server doesn't know. Go by the name, in the whole project.
+fn App.guess(mut a: App) needs { std.sys.Fs } {
+    let s = a.desk.seek.clone() ?? return
+    let all: Vec<(str, naming.Guess)> = []
+    for rel in all_files(a.desk.project.root) {
+        if !rel.ends_with(".blood") { continue }
+        let path = std.path.join(a.desk.project.root, rel)
+        let text = a.text_of(path) ?? continue
+        if !text.contains(s.word.text) { continue }
+        for g in naming.guesses(s.word.text, s.word.dot || s.word.label || s.word.short, textbuf.split_lines(text)) { all.push((path.clone(), g.clone())) }
+    }
+    // A name without a dot can't be a method, and one with something before it ends the same way.
+    all.retain { g => s.word.dot || g.1.member || !g.1.name.contains(".") }
+    if !s.word.dot || s.full.starts_with(".") || !(all.any { g => g.1.name == s.full }) {} else { all.retain { g => g.1.name == s.full } }
+    if all.len() == 1 {
+        let (path, g) = (all[0].0.clone(), all[0].1.clone())
+        if g.member { return a.found_member(Target { path, line: g.line, col: g.col, name: g.name }) }
+        if s.want is .Definition { return a.arrive(path, g.line, g.col) }
+        let lines = textbuf.split_lines(a.text_of(path) ?? "")
+        for d in outline.read(lines) { if d.line == g.line && d.name == g.name { return a.find_callers(target_at(path, d, naming.Word { text: s.word.text.clone(), line: g.line, from: g.col })) } }
+    }
+    if all.len() > 1 {
+        if s.want is .Usages { return a.by_name(Target { path: s.path.clone(), line: s.word.line, col: s.word.from, name: s.word.text.clone() }) }
+        a.desk.seek = .None
+        a.desk.note = ""
+        a.choose_place(all)
+        return
+    }
+    if !(s.want is .Definition) { return a.local_uses(Target { path: s.path.clone(), line: s.word.line, col: s.word.from, name: "" }) }
+    // Not of this project, so it's Blood's own or another package's.
+    let tries: Vec<str> = []
+    if !s.full.starts_with(".") {
+        tries.push(s.full.clone())
+        if !s.word.dot { tries.push("std.${s.full}") }
+    }
+    if tries.is_empty() { return a.give_up("Blood doesn't say where ${s.word.text} comes from") }
+    let next = s
+    next.stage = .Showing
+    a.desk.hunt = .Some(["show", tries[0].clone(), "--json"])
+    next.tries = tries[1..tries.len()].to_vec()
+    a.desk.seek = .Some(next)
+}
+
+@derive(std.Json)
+struct Shown { name: str = "", text: str = "" }
+
+/// `blood show` is done.
+pub fn App.hunted(mut a: App, report: str) needs { std.sys.Fs } {
+    let s = a.desk.seek.clone() ?? return
+    s.since = a.beats
+    if s.stage is .Showing {
+        if (try std.json.decode<Shown>(report)).ok() is .Some(r) && !r.text.is_empty() {
+            a.mark_place()
+            a.desk.seek = .None
+            a.desk.note = ""
+            let path = "show:source:${r.name}"
+            if a.desk.editor.front(path) { return }
+            let d = editor.Doc.open(path, r.text)
+            d.name = r.name.clone()
+            d.lang = "blood"
+            d.read_only = true
+            d.marks.clear()
+            d.buf.dirty_from = .Some(0)
+            d.refresh()
+            a.desk.editor.add(move d)
+            return
+        }
+        if s.tries.is_empty() { return a.give_up("Blood doesn't say where ${s.word.text} comes from") }
+        a.desk.hunt = .Some(["show", s.tries[0].clone(), "--json"])
+        s.tries = s.tries[1..s.tries.len()].to_vec()
+        a.desk.seek = .Some(s)
+        return
+    }
+    if !(s.stage is .Calling) { return }
+    let t = s.target.clone() ?? return
+    let list: Vec<Maybe> = []
+    if naming.read_callers(report) is .Some(callers) {
+        // Read each file once, whatever uses the name in it.
+        let paths: Vec<str> = [t.path.clone()]
+        for c in callers { if a.resolve(c.file) is .Some(p) && !paths.contains(p) { paths.push(p) } }
+        for path in paths {
+            let lines = textbuf.split_lines(a.text_of(path) ?? continue)
+            let (words, defs) = (naming.read(lines), outline.read(lines))
+            let spans: Vec<(u64, u64)> = []
+            // It can use itself, which nobody mentions.
+            if path == t.path { for i in 0..defs.len() { if defs[i].line == t.line { spans.push(naming.extent(defs, lines, i)) } } }
+            for c in callers { if a.resolve(c.file) == .Some(path.clone()) && caller_at(defs, lines, c.line) is .Some(i) { spans.push(naming.extent(defs, lines, i)) } }
+            for (from, to) in spans { for w in naming.candidates(words, t.name, t.method, from, to) { add_maybe(mut list, path, w) } }
+        }
+    } else {
+        // It only answers when the project checks. Then every file may have some.
+        a.everywhere(t.name, t.method, mut list)
+    }
+    a.sift(t, list, t.method)
+}
+
+/// The definition that a report means. It gives the first line, comments above it included.
+fn caller_at(defs: Vec<outline.Def>, lines: [str], line: u64) -> Option<u64> {
+    let row = words.less_one(line)
+    if outline.def_at(defs, row) is .Some(i) && defs[i].kind is .Impl && naming.extent(defs, lines, i).1 >= row { return .Some(i) }
+    for i in 0..defs.len() { if defs[i].line >= row { return .Some(i) } }
+    .None
+}
+
+fn add_maybe(mut list: Vec<Maybe>, path: str, w: naming.Word) { if !(list.any { m => m.path == path && m.word.line == w.line && m.word.from == w.from }) { list.push(Maybe { path: path.clone(), word: w.clone() }) } }
+
+/// Every place in the project with this name.
+fn App.everywhere(a: App, full: str, method: bool, mut list: Vec<Maybe>) needs { std.sys.Fs } {
+    for rel in all_files(a.desk.project.root) {
+        if !rel.ends_with(".blood") { continue }
+        let path = std.path.join(a.desk.project.root, rel)
+        let text = a.text_of(path) ?? continue
+        if !text.contains(naming.last_of(full)) { continue }
+        for w in naming.candidates(naming.read(textbuf.split_lines(text)), full, method, 0, 100_000_000) { add_maybe(mut list, path, w) }
+    }
+}
+
+/// Ask who uses a definition.
+fn App.find_callers(mut a: App, t: Target) {
+    let s = a.desk.seek.clone() ?? return
+    s.stage = .Calling
+    a.desk.note = "Looking for uses of ${naming.last_of(t.name)}..."
+    a.desk.hunt = .Some(["show", t.name.clone(), "--callers", "--kind", "all", "--json"])
+    s.target = .Some(t.clone())
+    a.desk.seek = .Some(s)
+}
+
+/// The uses of a local name are all in the definition around it.
+fn App.local_uses(mut a: App, t: Target) needs { std.sys.Fs } {
+    let s = a.desk.seek.clone() ?? return
+    let lines = textbuf.split_lines(a.text_of(t.path) ?? "")
+    let defs = outline.read(lines)
+    let i = outline.def_at(defs, t.line) ?? return a.give_up("Blood doesn't say what ${s.word.text} is")
+    let (from, to) = naming.extent(defs, lines, i)
+    let list: Vec<Maybe> = []
+    for w in naming.candidates(naming.read(lines), s.word.text, false, from, to) { add_maybe(mut list, t.path, w) }
+    a.sift(t, list, true)
+}
+
+/// Fields and variants: neither the server nor `blood show` follows those, so it's every place with that name.
+fn App.by_name(mut a: App, t: Target) needs { std.sys.Fs } {
+    let s = a.desk.seek.clone() ?? return
+    let list: Vec<Maybe> = []
+    for rel in all_files(a.desk.project.root) {
+        if !rel.ends_with(".blood") { continue }
+        let path = std.path.join(a.desk.project.root, rel)
+        let text = a.text_of(path) ?? continue
+        if !text.contains(s.word.text) { continue }
+        for w in naming.read(textbuf.split_lines(text)) { if w.text == s.word.text && (w.dot || w.label || w.short || (path == t.path && w.line == t.line)) { add_maybe(mut list, path, w) } }
+    }
+    a.sift(t, list, false)
+    if a.desk.note.is_empty() { a.desk.note = "Going by the name ${s.word.text} alone, so some of these can be another type's" }
+}
+
+/// With `ask`, have the server say about each place whether it's the one.
+fn App.sift(mut a: App, t: Target, list: Vec<Maybe>, ask: bool) needs { std.sys.Fs } {
+    let s = a.desk.seek.clone() ?? return
+    s.stage = .Sifting
+    s.since = a.beats
+    s.target = .Some(t.clone())
+    s.maybe = list.clone()
+    let left: u64 = 0
+    for k in 0..s.maybe.len() {
+        let own = s.maybe[k].path == t.path && s.maybe[k].word.line == t.line && s.maybe[k].word.from == t.col
+        if !ask || own { s.maybe[k].sure = .Some(true) } else {
+            s.maybe[k].id = a.ask_guide(s.maybe[k].path, s.maybe[k].word)
+            left += 1
+        }
+    }
+    a.desk.seek = .Some(s)
+    if left == 0 { a.finish() }
+}
+
+/// Every place is known.
+fn App.finish(mut a: App) needs { std.sys.Fs } {
+    let .Some(s) = std.mem.take(mut a.desk.seek) else { return }
+    s.maybe.retain { m => m.sure == .Some(true) }
+    s.maybe.sort_by { x, y => x.path.cmp(y.path).then(x.word.line.cmp(y.word.line)).then(x.word.from.cmp(y.word.from)) }
+    a.show_usages(s)
+}
+
+/// List the places in the Usages panel, by file.
+fn App.show_usages(mut a: App, s: Seek) needs { std.sys.Fs } {
+    let t = s.target.clone() ?? return
+    let rows: Vec<marrow_plugin.Row> = []
+    let last: str = ""
+    let lines: Vec<str> = []
+    let uses: u64 = 0
+    for m in s.maybe {
+        if m.path != last {
+            last = m.path.clone()
+            lines = textbuf.split_lines(a.text_of(last) ?? "")
+            let n: u64 = 0
+            for o in s.maybe { if o.path == last { n += 1 } }
+            rows.push(marrow_plugin.Row { id: last.clone(), text: a.short_of(last), detail: "$n", heading: true })
+        }
+        let own = m.path == t.path && m.word.line == t.line && m.word.from == t.col
+        if !own { uses += 1 }
+        let line = if m.word.line < lines.len() { lines[m.word.line].trim().clone() } else { "" }
+        rows.push(marrow_plugin.Row { text: words.shorten(line, 200), detail: if own { "${m.word.line + 1}, defined here" } else { "${m.word.line + 1}" }, indent: 1, icon: if own { "pencil" } else { "" }, tone: if own { "accent" } else { "" }, run: "go.place", arg: "${m.path}:${m.word.line + 1}:${m.word.from + 1}" })
+    }
+    let name = if t.name.is_empty() { s.word.text.clone() } else { t.name.clone() }
+    for k in 0..a.desk.panels.list.len() {
+        if a.desk.panels.list[k].id != "usages" { continue }
+        a.desk.panels.list[k].rows = rows.clone()
+        a.desk.panels.list[k].badge = "$uses"
+        a.desk.panels.list[k].top = 0.0
+        a.desk.panels.list[k].empty = "Nothing uses $name"
+    }
+    a.desk.note = if uses == 0 { "Nothing uses $name" } else { "" }
+    if rows.is_empty() { return }
+    a.desk.panels.reveal(mut a.settings.layout, "usages")
+    a.desk.panels.typing = ""
+}
+
+/// A path as it's best shown: from the project's folder.
+fn App.short_of(a: App, path: str) -> str { if path.starts_with("${a.desk.project.root}/") { path[(a.desk.project.root.len() + 1)..path.len()].clone() } else { path.clone() } }
+
+/// Several definitions have the name, so let the user pick.
+fn App.choose_place(mut a: App, all: Vec<(str, naming.Guess)>) {
+    a.desk.places = all.map { g => "${g.0}:${g.1.line + 1}:${g.1.col + 1}" }
+    let items = all.map { g => g.1.name.clone() }
+    let more = all.map { g =>
+        let (icon, tone) = project.icon_of(g.1.kind, .None)
+        commands.Extra { icon, tone, keys: "${a.short_of(g.0)}:${g.1.line + 1}" }
+    }
+    a.finder = .Some(commands.Finder.new(.Places, move items, move more))
+}
+
+/// Go to what was looked for.
+fn App.arrive(mut a: App, path: str, line: u64, col: u64) needs { std.sys.Fs } {
+    a.desk.seek = .None
+    a.desk.note = ""
+    a.mark_place()
+    if a.open_file(path) { a.desk.editor.go(line, col) }
+}
+
+/// It takes too long, or the server went away.
+pub fn App.tire(mut a: App) {
+    let s = a.desk.seek.clone() ?? return
+    if a.beats > s.since + PATIENCE { a.give_up("Blood took too long to find ${s.word.text}") }
+}
+
+// ---- back and forth ----
+
+fn App.here(a: App) -> Option<Mark> {
+    if !a.desk.editor.has_doc() || a.desk.editor.on_page() { return .None }
+    let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
+    let p = d.buf.main().head
+    .Some(Mark { path: d.path.clone(), line: p.line, col: p.col })
+}
+
+/// Remember this place before going to another.
+fn App.mark_place(mut a: App) {
+    let m = a.here() ?? return
+    if a.desk.back.len() > 0 { let b: view Mark = a.desk.back[a.desk.back.len() - 1]
+        if b.path == m.path && b.line == m.line { return }
+    }
+    a.desk.back.push(m)
+    if a.desk.back.len() > 100 { let _ = try a.desk.back.remove(0) }
+    a.desk.ahead.clear()
+}
+
+fn App.step_back(mut a: App, forward: bool) needs { std.sys.Fs } {
+    let to = (if forward { (try a.desk.ahead.pop()).ok() } else { (try a.desk.back.pop()).ok() }) ?? {
+        a.desk.note = if forward { "There's nowhere to go forward to" } else { "There's nowhere to go back to" }
+        return
+    }
+    if a.here() is .Some(m) { if forward { a.desk.back.push(m) } else { a.desk.ahead.push(m) } }
+    if a.desk.editor.front(to.path) || a.open_file(to.path) { a.desk.editor.go(to.line, to.col) }
+}

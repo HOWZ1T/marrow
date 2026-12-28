@@ -36,6 +36,17 @@ pub struct Desk {
     /// What to do with the program once it's picked: `run`, `build` or nothing.
     job: str = ""
 
+    /// The name that's being looked up, and what to ask about it: the language server by question, or `blood` by its arguments.
+    seek: Option<Seek> = .None
+    questions: Vec<Question> = []
+    asked_last: u64 = 0
+    hunt: Option<Vec<str>> = .None
+    /// Where each choice goes when a name could mean several things.
+    places: Vec<str> = []
+    /// Places to go back to, and forward.
+    back: Vec<Mark> = []
+    ahead: Vec<Mark> = []
+
     /// The first check has been asked for.
     started: bool = false
     /// The check at work was asked for by the user, not by saving.

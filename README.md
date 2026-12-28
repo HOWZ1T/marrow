@@ -31,6 +31,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Files** on the left, with the open file's **definitions** below them, grouped by type. Each type has
   its own symbol, and a test's symbol shows how it last went.
 - **Code** in the middle: highlighting, several cursors, undo, find, comment, move lines.
+- **Follow names.** `F12`, or `Ctrl` and a press, goes from a name to its definition, in any file, and `Alt+Left` goes back.
+  `Shift+F12` lists every place that uses it. A definition of Blood's own opens to read.
 - **Checks on save.** `blood check` runs in the background, then `blood test`. Errors show beside the
   line, and each test gets a green or orange mark.
 - **Git**: changes, diffs, staging, commits, pull and push, with bars beside changed lines.
@@ -101,6 +103,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 | Ctrl+P, Ctrl+Shift+P, Ctrl+Shift+O | Go to a file, a command, a definition in this file |
 | Ctrl+S, F5 | Save and check now, check without saving |
 | F8 | Go to the next problem |
+| F12, Shift+F12 | Go to the definition of the name at the cursor, or find its usages |
+| Alt+Left, Alt+Right | Go back, or forward again |
 | Alt+F, Alt+E and so on | Open a menu |
 | Shift and the wheel | Scroll sideways |
 | Middle button | Scroll the way the pointer moves: hold and move, or click, move and click again |
@@ -138,7 +142,7 @@ committed.
 | Folder | Holds |
 |---|---|
 | `app/` | The shell: it holds the state, passes messages around, and does everything with files and programs |
-| `parts/` | The modules, each with its own state, messages and view: `editor`, `panels`, `start`, `terminal`, `commands`, `project`, and `look` for the drawing they share |
+| `parts/` | The modules, each with its own state, messages and view: `editor`, `panels`, `start`, `terminal`, `commands`, `project`, `naming` for the names in code, and `look` for the drawing they share |
 | `libs/` | Libraries that don't need Marrow, also in [Blood Bank](https://github.com/HOWZ1T/bloodbank). `marrow_plugin` is what plugins are written with |
 | `plugins/markdown/` | The Markdown preview. Built in and run the same way as Git |
 | `plugins/coverage/` | Test coverage: a marked copy of the project, a stand-in for the C compiler, and the panel |

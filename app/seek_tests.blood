@@ -1,0 +1,136 @@
+/// Going to definitions and finding usages, with the answers of `blood` played by the test.
+namespace marrow
+
+priv const LINE: str = "namespace shop\n\npub struct Line { pub price: u64, pub qty: u64 = 1 }\n\npub fn Line.total(l: Line) -> u64 { l.price * l.qty }\n\npub fn cost(line: Line) -> u64 {\n    let base = line.total()\n    base + line.price\n}\n"
+priv const USE: str = "namespace shop\n\nfn cost_of_two() -> u64 {\n    let v = [1, 2]\n    cost(Line { price: v.len() }) + shop.cost(Line { price: 2 })\n}\n"
+
+priv fn line_shop() -> App needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/p")?
+    std.sys.write_text("/p/line.blood", LINE)?
+    std.sys.write_text("/p/use.blood", USE)?
+    let a = App.open("/p", "p")
+    let _ = a.open_file("/p/line.blood")
+    a
+}
+
+/// Put the cursor somewhere and run a command.
+priv fn App.at_run(mut a: App, line: u64, col: u64, run: str) needs { std.sys.Fs } {
+    a.desk.editor.go(line, col)
+    let asks: Vec<Ask> = []
+    a.act(run, "", .None, mut asks, Extent {})
+}
+
+/// The server's answer to the first question that waits.
+priv fn App.hear(mut a: App, path: str, line: u64, col: u64) needs { std.sys.Fs } {
+    let q = a.desk.questions[0].id
+    let _ = try a.desk.questions.remove(0)
+    a.guided(q, if path.is_empty() { .None } else { .Some(lsp.Place { path: path.clone(), line, col }) })
+}
+
+priv fn App.usages(a: App) -> Vec<str> {
+    for p in a.desk.panels.list { if p.id == "usages" { return p.rows.map { r => if r.heading { "${r.text}:" } else { "${r.arg.replace("/p/", "")}" } } } }
+    []
+}
+
+priv fn App.spot(a: App) -> str { if a.here() is .Some(m) { "${words.leaf(m.path)} ${m.line}:${m.col}" } else { "" } }
+
+test "a name leads to its definition, and back again" {
+    provide { std.sys.MemFs } {
+        let a = line_shop()?
+        // `Line` in the signature of `cost`.
+        a.at_run(6, 20, "go.definition")
+        assert a.desk.questions.len() == 1 && a.desk.questions[0].line == 6 && a.desk.questions[0].col == 18
+        a.hear("/p/line.blood", 2, 11)
+        assert a.spot() == "line.blood 2:11" && a.desk.seek is .None && a.desk.note.is_empty()
+        a.at_run(2, 11, "go.back")
+        assert a.spot() == "line.blood 6:20"
+        a.at_run(6, 20, "go.forward")
+        assert a.spot() == "line.blood 2:11"
+        // The server doesn't know fields, so it goes by the name.
+        a.at_run(8, 18, "go.definition")
+        a.hear("", 0, 0)
+        assert a.spot() == "line.blood 2:22"
+        // For a label it names the type.
+        let _ = a.open_file("/p/use.blood")
+        a.at_run(4, 17, "go.definition")
+        a.hear("/p/line.blood", 2, 11)
+        assert a.spot() == "line.blood 2:22"
+    }
+}
+
+test "what isn't in the project is asked of blood" {
+    provide { std.sys.MemFs } {
+        let a = line_shop()?
+        let _ = a.open_file("/p/use.blood")
+        a.at_run(2, 23, "go.definition")
+        assert a.desk.questions.len() == 1
+        a.hear("", 0, 0)
+        assert a.desk.hunt == .Some(["show", "u64", "--json"])
+        a.hunted("{\"ok\":false}")
+        assert a.desk.hunt == .Some(["show", "std.u64", "--json"])
+        a.hunted("{\"ok\":true,\"name\":\"std.u64\",\"text\":\"pub type std.u64\"}")
+        assert a.desk.editor.docs[a.desk.editor.active].name == "std.u64" && a.desk.editor.docs[a.desk.editor.active].read_only
+        let _ = a.open_file("/p/use.blood")
+        // After a dot there's no telling what it belongs to.
+        a.at_run(4, 26, "go.definition")
+        a.hear("", 0, 0)
+        assert a.desk.hunt == .Some(["show", "v.len", "--json"])
+        a.hunted("{\"ok\":false}")
+        assert a.desk.note == "Blood doesn't say where len comes from"
+        a.at_run(2, 1, "go.definition")
+        assert a.desk.note == "fn is a word of Blood's own"
+    }
+}
+
+test "usages of a function come from the definitions that use it" {
+    provide { std.sys.MemFs } {
+        let a = line_shop()?
+        a.at_run(6, 8, "go.definition")
+        assert a.desk.hunt == .Some(["show", "shop.cost", "--callers", "--kind", "all", "--json"])
+        a.hunted("{\"callers\":[{\"name\":\"shop.cost_of_two\",\"kind\":\"fn\",\"file\":\"use.blood\",\"line\":3}]}")
+        assert a.usages() == ["line.blood:", "line.blood:7:8", "use.blood:", "use.blood:5:5", "use.blood:5:42"]
+        assert a.desk.panels.sees(a.settings.layout, "usages")
+    }
+}
+
+test "a method's uses are asked about one by one" {
+    provide { std.sys.MemFs } {
+        let a = line_shop()?
+        a.at_run(4, 14, "go.usages")
+        a.hunted("{\"callers\":[{\"name\":\"shop.cost\",\"kind\":\"fn\",\"file\":\"line.blood\",\"line\":7}]}")
+        assert a.desk.questions.len() == 1 && a.usages() == []
+        a.hear("/p/line.blood", 4, 7)
+        assert a.usages() == ["line.blood:", "line.blood:5:13", "line.blood:8:21"]
+        // One that turns out to be another's isn't listed.
+        a.at_run(4, 14, "go.usages")
+        a.hunted("{\"callers\":[{\"name\":\"shop.cost\",\"kind\":\"fn\",\"file\":\"line.blood\",\"line\":7}]}")
+        a.hear("", 0, 0)
+        assert a.usages() == ["line.blood:", "line.blood:5:13"]
+    }
+}
+
+test "a local name's uses are in its definition" {
+    provide { std.sys.MemFs } {
+        let a = line_shop()?
+        a.at_run(8, 5, "go.usages")
+        a.hear("/p/line.blood", 7, 8)
+        assert a.desk.questions.len() == 1
+        a.hear("/p/line.blood", 7, 8)
+        assert a.usages() == ["line.blood:", "line.blood:8:9", "line.blood:9:5"]
+        // The same from where it's declared.
+        a.at_run(7, 9, "go.usages")
+        a.hear("", 0, 0)
+        a.hear("/p/line.blood", 7, 8)
+        assert a.usages() == ["line.blood:", "line.blood:8:9", "line.blood:9:5"]
+    }
+}
+
+test "a field's uses go by its name" {
+    provide { std.sys.MemFs } {
+        let a = line_shop()?
+        a.at_run(8, 18, "go.usages")
+        a.hear("", 0, 0)
+        assert a.usages() == ["line.blood:", "line.blood:3:23", "line.blood:5:39", "line.blood:9:17", "use.blood:", "use.blood:5:17", "use.blood:5:54"]
+        assert a.desk.note.starts_with("Going by the name price alone")
+    }
+}

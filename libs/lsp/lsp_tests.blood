@@ -1,0 +1,35 @@
+namespace lsp
+
+test "messages arrive in pieces and come out whole" {
+    let a = "Content-Length: 38\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null}"
+    let b = "Content-Length: 143\r\nContent-Type: x\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"uri\":\"file:///C:/a%20b/c.blood\",\"range\":{\"start\":{\"line\":3,\"character\":7},\"end\":{\"line\":3,\"character\":12}}}}"
+    let all = "${a.replace("38", "${a.len() - 22}")}${b.replace("143", "${b.len() - b.find("{")?}")}"
+    let r = Reader {}
+    let got: Vec<Got> = []
+    for i in 0..all.len() { for m in r.take([all.byte(i)]) { got.push(m.clone()) } }
+    assert got.len() == 2 && r.waiting() == 0
+    assert got[0] is .Place { id: 1, at: .None }
+    assert got[1] is .Place { id: 2, at: .Some(p) } && p.path == "C:/a b/c.blood" && p.line == 3 && p.col == 7
+}
+
+test "a path survives the way there and back" {
+    for p in ["/p/a.blood", "/p/a b#c/\u{e9}.blood", "C:/Programming/Blood/x.blood"] { assert path_in(address(p)) == .Some(p.clone()) }
+    assert address("C:/p") == "file:///C:/p" && address("/p q") == "file:///p%20q"
+    assert path_in("https://x") is .None
+}
+
+test "columns count bytes here and UTF-16 there" {
+    let line = "a\u{e9}\u{1f600}b"
+    assert wide_col(line, 0) == 0 && wide_col(line, 3) == 2 && wide_col(line, 7) == 4 && wide_col(line, 8) == 5
+    for c in [0u64, 1, 3, 7, 8] { assert col_in(line, wide_col(line, c)) == c }
+}
+
+test "answers, questions and trouble" {
+    assert read("{\"id\":3,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"hi\"}}}") is .About { id: 3, text: "hi" }
+    assert read("{\"id\":4,\"error\":{\"code\":-1,\"message\":\"no\"}}") is .Refused { id: 4, message: "no" }
+    assert read("{\"id\":\"x\",\"method\":\"workspace/configuration\"}") is .Asks { id } && id == "\"x\""
+    assert read("{\"id\":1,\"result\":{\"capabilities\":{}}}") is .Done { id: 1 }
+    assert read("{\"method\":\"textDocument/publishDiagnostics\",\"params\":{}}") is .Other && read("nonsense") is .Other
+    let m = define(7, "/p/a.blood", 2, "\u{e9}x", 2)
+    assert m.starts_with("Content-Length: ") && m.ends_with("\"position\":{\"line\":2,\"character\":1}}}")
+}

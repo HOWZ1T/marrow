@@ -28,6 +28,9 @@ Package {
         Dep { name: "look", source: .Path { path: "../parts/look" } }
         Dep { name: "pageview", source: .Path { path: "../parts/pageview" } }
         Dep { name: "outline", source: .Path { path: "../libs/outline" } }
+        Dep { name: "job", source: .Path { path: "../libs/job" }, caps: [.Process] }
+        Dep { name: "lsp", source: .Path { path: "../libs/lsp" } }
+        Dep { name: "naming", source: .Path { path: "../parts/naming" } }
         Dep { name: "page", source: .Path { path: "../libs/page" } }
         Dep { name: "textbuf", source: .Path { path: "../libs/textbuf" } }
         Dep { name: "ui", allow_ffi: true }

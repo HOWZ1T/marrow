@@ -1,0 +1,293 @@
+/// The names in some code, read straight from its text. This knows comments and quotes, and the code inside quotes, but not
+/// what a name means. For that there's the compiler, and this finds what to ask it about.
+namespace naming
+
+/// A name, and where it is. Lines count from 0, and columns count bytes.
+@derive(Eq)
+pub struct Word {
+    pub text: str
+    pub line: u64
+    pub from: u64
+    /// It comes right after a dot.
+    pub dot: bool = false
+    /// It stands for a field and its value at once, such as `price` in `Line { price }`.
+    pub short: bool = false
+    /// A field that's given a value, such as `price` in `Line { price: 4 }`.
+    pub label: bool = false
+}
+
+pub fn Word.to(w: Word) -> u64 { w.from + w.text.len() }
+
+const KEYWORDS: [str; 44] = [
+    "as", "assert", "break", "catch", "const", "continue", "else", "enum", "extern", "fail", "fails", "false", "fn", "for", "from", "if", "impl"
+    "in", "is", "layer", "let", "linear", "loop", "match", "move", "mut", "namespace", "needs", "priv", "provide", "pub", "return"
+    "self", "service", "shareable", "struct", "test", "trait", "true", "try", "type", "view", "where", "while"
+]
+
+pub fn is_keyword(word: str) -> bool {
+    for k in KEYWORDS { if k == word { return true } }
+    false
+}
+
+/// Why a name can't be given to anything, or nothing.
+pub fn trouble_with(name: str) -> str {
+    if name.is_empty() { return "Write a name first" }
+    if name.byte(0) >= '0' && name.byte(0) <= '9' { return "A name can't start with a digit" }
+    for i in 0..name.len() { if !is_part(name.byte(i)) { return "A name is made of letters, digits and _" } }
+    if is_keyword(name) { return "$name means something to Blood already" }
+    ""
+}
+
+priv fn is_part(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' || c >= 128 }
+
+/// What the reader is in the middle of: code, with how many braces are open in it, or quotes.
+priv enum In { Code, Text, Long }
+
+/// Every name in the code, in order. What's in a comment or quoted isn't one, unless it's code inside the quotes.
+pub fn read(lines: [str]) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let deep: Vec<In> = [.Code]
+    // For each open brace: whether it belongs to a type, and how deep in quotes it is.
+    let braces: Vec<(bool, u64)> = []
+    // The last thing that isn't a space, and the last name.
+    let last: u8 = '{'
+    let word: str = ""
+    for n in 0..lines.len() {
+        let l: view str = lines[n]
+        let i: u64 = 0
+        // A quoted line ends with its line.
+        while deep.len() > 1 && deep[deep.len() - 1] is .Text { let _ = try deep.pop() }
+        while i < l.len() {
+            let c = l.byte(i)
+            match deep[deep.len() - 1] {
+                .Text | .Long => {
+                    let long = deep[deep.len() - 1] is .Long
+                    if c == '\\' { i += 2 }
+                    else if c == '"' && (!long || l[i..l.len()].starts_with("\"\"\"")) {
+                        let _ = try deep.pop()
+                        i += if long { 3 } else { 1 }
+                        last = '"'
+                    }
+                    else if c == '$' && i + 1 < l.len() && l.byte(i + 1) == '{' {
+                        deep.push(.Code)
+                        braces.push((false, deep.len()))
+                        last = '{'
+                        i += 2
+                    }
+                    else if c == '$' && i + 1 < l.len() && is_part(l.byte(i + 1)) && !(l.byte(i + 1) >= '0' && l.byte(i + 1) <= '9') {
+                        let to = i + 1
+                        while to < l.len() && is_part(l.byte(to)) { to += 1 }
+                        out.push(Word { text: l[(i + 1)..to].clone(), line: n, from: i + 1 })
+                        i = to
+                    }
+                    else { i += 1 }
+                }
+                .Code => {
+                    if c == '/' && i + 1 < l.len() && l.byte(i + 1) == '/' { break }
+                    if c == '"' {
+                        let long = l[i..l.len()].starts_with("\"\"\"")
+                        deep.push(if long { .Long } else { .Text })
+                        i += if long { 3 } else { 1 }
+                        continue
+                    }
+                    if c == '\'' {
+                        i = past_letter(l, i)
+                        last = c
+                        continue
+                    }
+                    if c >= '0' && c <= '9' {
+                        while i < l.len() && is_part(l.byte(i)) { i += 1 }
+                        last = '0'
+                        continue
+                    }
+                    if is_part(c) {
+                        let to = i
+                        while to < l.len() && is_part(l.byte(to)) { to += 1 }
+                        // `r"…"` and `r#"…"#` are quotes with nothing special in them, and `r#test` is the name `test`.
+                        if to - i == 1 && c == 'r' && to < l.len() && (l.byte(to) == '#' || l.byte(to) == '"') {
+                            let hashes: u64 = 0
+                            while to + hashes < l.len() && l.byte(to + hashes) == '#' { hashes += 1 }
+                            if to + hashes < l.len() && l.byte(to + hashes) == '"' {
+                                i = past_raw(l, to + hashes + 1, hashes)
+                                last = '"'
+                                continue
+                            }
+                            i = to + 1
+                            continue
+                        }
+                        let w = Word { text: l[i..to].clone(), line: n, from: i, dot: last == '.' && i > 0 && l.byte(i - 1) == '.' && !(i > 1 && l.byte(i - 2) == '.') }
+                        let next = next_byte(l, to)
+                        let typed = braces.len() > 0 && braces[braces.len() - 1].0
+                        if typed && !w.dot && (last == '{' || last == ',' || last == '\n') {
+                            w.short = next == ',' || next == '}' || next == '\n'
+                            w.label = next == ':'
+                        }
+                        word = w.text.clone()
+                        out.push(move w)
+                        i = to
+                        last = 'a'
+                        continue
+                    }
+                    if c == '{' { braces.push((last == 'a' && is_type(word), deep.len())) }
+                    if c == '}' {
+                        let top = (try braces.pop()).ok() ?? (false, 0)
+                        // This one ends the code inside the quotes.
+                        if deep.len() > 1 && top.1 == deep.len() && !(braces.any { b => b.1 == deep.len() }) { let _ = try deep.pop() }
+                    }
+                    if c != ' ' && c != '\t' { last = c }
+                    i += 1
+                }
+            }
+        }
+        if deep[deep.len() - 1] is .Code && last != '{' && last != ',' { last = '\n' }
+    }
+    out
+}
+
+/// Types and variants start with a capital and go on with small letters.
+priv fn is_type(word: str) -> bool {
+    if word.is_empty() || word.byte(0) < 'A' || word.byte(0) > 'Z' { return false }
+    word.len() == 1 || (word.len() > 1 && std.text.upper(word) != word)
+}
+
+/// The first thing after a place that isn't a space. At the end of the line, or before a comment, that's a line break.
+priv fn next_byte(l: str, from: u64) -> u8 {
+    let i = from
+    while i < l.len() && (l.byte(i) == ' ' || l.byte(i) == '\t') { i += 1 }
+    if i >= l.len() || l[i..l.len()].starts_with("//") { '\n' } else { l.byte(i) }
+}
+
+/// Past `'x'`, `'\n'` or `'é'`, or only past the first quote when it isn't one of those.
+priv fn past_letter(l: str, i: u64) -> u64 {
+    let from = i + 1
+    if from < l.len() && l.byte(from) == '\\' { from += 1 }
+    for k in (from + 1)..std.num.min(from + 12, l.len()) { if l.byte(k) == '\'' { return k + 1 } }
+    i + 1
+}
+
+priv fn past_raw(l: str, from: u64, hashes: u64) -> u64 {
+    let end: str = "\""
+    for _ in 0..hashes { end.push("#") }
+    let at = l[from..l.len()].find(end) ?? return l.len()
+    from + at + end.len()
+}
+
+/// The name at a place, or right before it, as a caret stands at the end of a word.
+pub fn at(list: Vec<Word>, line: u64, col: u64) -> Option<u64> {
+    for i in 0..list.len() { if list[i].line == line && list[i].from <= col && col <= list[i].to() && (col < list[i].to() || !(i + 1 < list.len() && list[i + 1].line == line && list[i + 1].from == col)) { return .Some(i) } }
+    .None
+}
+
+/// The whole of a dotted name up to one of its parts: `std.num.max` for its `max`.
+pub fn path_to(list: Vec<Word>, i: u64) -> str {
+    let from = i
+    while from > 0 && list[from].dot && list[from - 1].line == list[from].line && list[from - 1].to() + 1 == list[from].from { from -= 1 }
+    // A dot after something that isn't a name, such as `f().x`.
+    let out: str = if list[from].dot { "." } else { "" }
+    for k in from..(i + 1) {
+        if k > from { out.push(".") }
+        out.push(list[k].text)
+    }
+    out
+}
+
+// ---- definitions ----
+
+/// The last part of a definition's name: `total` for `Line.total`.
+pub fn last_of(name: str) -> str {
+    let cut = name.rfind(".") ?? return name.clone()
+    name[(cut + 1)..name.len()].clone()
+}
+
+/// How the compiler calls a definition.
+pub fn full_name(d: outline.Def) -> str { if d.space.is_empty() || d.name.starts_with("${d.space}.") { d.name.clone() } else { "${d.space}.${d.name}" } }
+
+/// Where a definition's own name is on its line. Tests and implementations have none.
+pub fn site(d: outline.Def, line: str) -> Option<u64> {
+    if d.kind is .Test | .Impl { return .None }
+    let at = line.find(d.name) ?? return .None
+    .Some(at + d.name.len() - last_of(d.name).len())
+}
+
+/// The definition whose own name is this word.
+pub fn defined_by(defs: Vec<outline.Def>, lines: [str], w: Word) -> Option<u64> {
+    for i in 0..defs.len() { if defs[i].line == w.line && last_of(defs[i].name) == w.text && site(defs[i], lines[w.line]) == .Some(w.from) { return .Some(i) } }
+    .None
+}
+
+/// The lines a definition takes, the last one included.
+pub fn extent(defs: Vec<outline.Def>, lines: [str], i: u64) -> (u64, u64) {
+    let last = outline.last_line(lines, defs[i].line)
+    // One without braces, such as a constant over several lines, goes on until the next.
+    if last == defs[i].line && !lines[last].trim_end().ends_with("}") && !lines[last].trim_end().ends_with(";") {
+        let next = if i + 1 < defs.len() { defs[i + 1].line } else { lines.len() }
+        while last + 1 < next && !lines[last + 1].trim().is_empty() && !lines[last + 1].starts_with("/") && !lines[last + 1].starts_with("@") { last += 1 }
+    }
+    (defs[i].line, last)
+}
+
+/// What a name could mean, going by names alone: definitions that end in it, and fields and variants.
+pub struct Guess { pub line: u64, pub col: u64, pub name: str, pub kind: outline.DefKind, pub member: bool = false }
+
+/// Look for a name in one file. `after` says that it came after a dot, so it's a method, a field or a variant, or a name in
+/// another package.
+pub fn guesses(name: str, after: bool, lines: [str]) -> Vec<Guess> {
+    let out: Vec<Guess> = []
+    let defs = outline.read(lines)
+    for i in 0..defs.len() {
+        let d: view outline.Def = defs[i]
+        if d.kind is .Test | .Impl { continue }
+        if last_of(d.name) == name && site(d, lines[d.line]) is .Some(col) { out.push(Guess { line: d.line, col, name: d.name.clone(), kind: d.kind }) }
+        if !after || !(d.kind is .Struct | .Enum) { continue }
+        let (from, to) = extent(defs, lines, i)
+        for w in read(lines[from..(to + 1)]) { if w.text == name && is_member(w, lines[from + w.line], w.line == 0, site(d, lines[d.line]) ?? 0) { out.push(Guess { line: from + w.line, col: w.from, name: "${d.name}.$name", kind: d.kind, member: true }) } }
+    }
+    out
+}
+
+/// Whether a name inside a type's braces is a field or a variant of it, and not the type of one.
+priv fn is_member(w: Word, line: str, head: bool, name_at: u64) -> bool {
+    if w.dot || (head && w.from <= name_at) { return false }
+    let before = line[0..w.from].trim_end().clone()
+    for m in ["pub", "priv", "linear"] { if before.ends_with(" $m") || before == m { before = before[0..(before.len() - m.len())].trim_end().clone() } }
+    before.is_empty() || before.ends_with("{") || before.ends_with(",") || before.ends_with(")")
+}
+
+// ---- who uses it ----
+
+@derive(std.Json)
+struct Callers { callers: Vec<Caller> = [] }
+
+/// A definition that uses another, as `blood show --callers --json` says it.
+@derive(std.Json)
+pub struct Caller { pub name: str = "", pub kind: str = "", pub file: str = "", pub line: u64 = 0 }
+
+/// The callers in a report, or nothing when it isn't one.
+pub fn read_callers(json: str) -> Option<Vec<Caller>> { if json.contains("\"callers\"") && (try std.json.decode<Callers>(json)).ok() is .Some(r) { .Some(r.callers.clone()) } else { .None } }
+
+/// The words in some lines that may be the definition with this full name: not a field's label, and after a dot only what's
+/// before it there too. A method always comes after a dot, whatever its value is called.
+pub fn candidates(list: Vec<Word>, full: str, method: bool, from: u64, to: u64) -> Vec<Word> {
+    let name = last_of(full)
+    let out: Vec<Word> = []
+    for i in 0..list.len() {
+        if list[i].text != name || list[i].line < from || list[i].line > to || list[i].label { continue }
+        if if method { list[i].dot } else { !list[i].dot || ".$full".ends_with(".${path_to(list, i)}") } { out.push(list[i].clone()) }
+    }
+    out
+}
+
+// ---- another name ----
+
+/// Some lines with another name at these words. One that stood for a field too now says which: `{ price }` becomes
+/// `{ price: cost }`.
+pub fn renamed(lines: [str], spots: Vec<Word>, name: str) -> Vec<str> {
+    let out: Vec<str> = lines.to_vec()
+    let order = spots.clone()
+    order.sort_by { a, b => b.line.cmp(a.line).then(b.from.cmp(a.from)) }
+    for w in order {
+        let l = out[w.line].clone()
+        out[w.line] = "${l[0..w.from]}${if w.short { "${w.text}: $name" } else { name.clone() }}${l[w.to()..l.len()]}"
+    }
+    out
+}

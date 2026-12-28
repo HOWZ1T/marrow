@@ -1,0 +1,135 @@
+/// `blood lsp`, which knows what names mean, and `blood show`, which knows who uses what. One of each for a project, started
+/// when there's something to ask.
+namespace marrow
+
+/// The language server. It must be ended, never dropped.
+linear struct Guide {
+    child: std.sys.IoChild
+    reader: lsp.Reader
+    outbox: std.bytes.Bytes
+    /// The files it was told about, with the version and the text it has.
+    told: Map<str, (u64, str)>
+    /// When it was last asked something, in beats.
+    used: u64
+}
+
+/// After this many seconds without a question the server ends. A large project takes a lot of memory.
+const DOZE: u64 = 600
+
+fn put_guide(mut c: Crew, move next: Option<Guide>) needs { std.sys.Process } {
+    let old = std.mem.replace(mut c.guide, move next)
+    match move old {
+        .Some(g) => {
+            let Guide { child, reader: _, outbox: _, told: _, used: _ } = move g
+            child.abort()
+        }
+        .None => {}
+    }
+}
+
+fn Guide.say(mut g: Guide, text: str) { g.outbox.push_str(text) }
+
+/// Start the server in the project's folder.
+fn start_guide(root: str, store: str) -> Option<Guide> needs { std.sys.Process } {
+    let cmd = std.sys.command("blood")
+    if !store.is_empty() { for w in ["--db", store.clone()] { std.sys.arg(mut cmd, w) } }
+    std.sys.arg(mut cmd, "lsp")
+    std.sys.in_dir(mut cmd, root)
+    let got = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })
+    match move got {
+        .Ok(child) => {
+            let g = Guide { child: move child, reader: lsp.Reader.new(), outbox: std.bytes.Bytes.new(), told: Map.new(), used: 0 }
+            // Requests count from 1, and this one is told from those by being 0.
+            g.say(lsp.hello(0, root))
+            g.say(lsp.ready())
+            .Some(move g)
+        }
+        .Err(_) => .None
+    }
+}
+
+/// Have the server know a file as it is now.
+fn Guide.learn(mut g: Guide, path: str, text: str) {
+    if g.told.get_view(path) is .Some(t) {
+        if t.1 == text { return }
+        let n = t.0 + 1
+        g.say(lsp.changed(path, n, text))
+        let _ = g.told.insert(path.clone(), (n, text.clone()))
+        return
+    }
+    g.say(lsp.opened(path, "blood", 1, text))
+    let _ = g.told.insert(path.clone(), (1, text.clone()))
+}
+
+/// Ask what waits to be asked, and take in answers. Returns whether anything on screen may have changed.
+fn Crew.ask_around(mut c: Crew, mut a: App) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let changed = false
+    if std.mem.take(mut a.desk.hunt) is .Some(args) { if !c.start_hunt(a.desk.project.root, args, a.safe_store()) { a.give_up("Can't run blood. Is it installed?") } }
+    if c.hunt.done() is .Some(report) {
+        a.hunted(report)
+        changed = true
+    }
+    let list = std.mem.take(mut a.desk.questions)
+    if !list.is_empty() && c.guide is .None {
+        let g = start_guide(a.desk.project.root, a.safe_store())
+        put_guide(mut c, move g)
+        if c.guide is .None {
+            a.give_up("Can't run blood. Is it installed?")
+            return true
+        }
+    }
+    let held = std.mem.replace(mut c.guide, .None)
+    let got: Vec<lsp.Got> = []
+    let gone = false
+    match move held {
+        .None => return changed
+        .Some(g) => {
+            if !list.is_empty() {
+                g.used = a.beats
+                // What it was told of before may have changed since.
+                for path in g.told.keys() { if a.text_of(path) is .Some(text) { g.learn(path, text) } }
+            }
+            for q in list {
+                let text = if g.told.get_view(q.path) is .Some(t) { t.1.clone() } else {
+                    let t = a.text_of(q.path) ?? ""
+                    g.learn(q.path, t)
+                    t
+                }
+                let lines = textbuf.split_lines(text)
+                g.say(lsp.define(q.id, q.path, q.line, if q.line < lines.len() { lines[q.line].clone() } else { "" }, q.col))
+            }
+            let bytes = std.bytes.Bytes.new()
+            let alive = send_some(mut g.child, mut g.outbox)
+            let ended = read_some(mut g.child, mut bytes)
+            got = g.reader.take(bytes.view_of())
+            for m in got { if m is .Asks { id } { g.say(lsp.cannot(id)) } }
+            gone = !alive || ended || g.reader.waiting() > TOO_MUCH || a.beats > g.used + DOZE
+            if gone {
+                let Guide { child, reader: _, outbox: _, told: _, used: _ } = move g
+                child.abort()
+            } else { put_guide(mut c, .Some(move g)) }
+        }
+    }
+    for m in got {
+        match m {
+            .Place { id, at } => a.guided(id, at)
+            .Refused { id, message: _ } | .Done { id } if id > 0 => a.guided(id, .None)
+            _ => continue
+        }
+        changed = true
+    }
+    if gone && a.desk.seek is .Some(s) && s.stage is .Defining | .Sifting {
+        a.give_up("Blood stopped while it was looking")
+        changed = true
+    }
+    if a.desk.seek is .Some(_) { a.tire() }
+    changed
+}
+
+fn Crew.start_hunt(mut c: Crew, root: str, args: Vec<str>, store: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("blood")
+    if !store.is_empty() { for w in ["--db", store.clone()] { std.sys.arg(mut cmd, w) } }
+    for w in args { std.sys.arg(mut cmd, w) }
+    std.sys.in_dir(mut cmd, root)
+    c.hunt.start(cmd)
+}

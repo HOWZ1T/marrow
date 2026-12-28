@@ -2,7 +2,7 @@
 namespace commands
 
 @derive(Copy, Eq)
-pub enum FinderKind { Files, Commands, Symbols, Themes, Programs }
+pub enum FinderKind { Files, Commands, Symbols, Themes, Programs, Places }
 
 /// What a list shows beside an item: a symbol, or the keys for it.
 pub struct Extra { pub icon: str = "", pub tone: str = "", pub keys: str = "" }
@@ -97,7 +97,7 @@ pub fn Finder.draw(f: Finder, p: look.Palette, width: f32, mut v: ui.View<Finder
     let name = look.ink(mut v, p.text, look.face(13.5))
     let soft = look.ink(mut v, p.muted, look.face(12.5))
     let keys = look.ink(mut v, p.muted, look.mono(12.0))
-    let hint: str = match f.kind { .Files => "Go to file", .Commands => "Run a command", .Symbols => "Go to definition", .Themes => "Choose a theme", .Programs => "Choose a program" }
+    let hint: str = match f.kind { .Files => "Go to file", .Commands => "Run a command", .Symbols => "Go to definition", .Themes => "Choose a theme", .Programs => "Choose a program", .Places => "Which one?" }
     v.col("veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: place.x, top: place.y, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.stack("finder", ui.Box { style: box, ..ui.Box.fixed(w, tall) }) { mut v =>
             if p.sees { look.draw_sheet(solid, .Popup, place, look.ROUND, false, mut v) }
@@ -119,7 +119,7 @@ pub fn Finder.draw(f: Finder, p: look.Palette, width: f32, mut v: ui.View<Finder
                         let more: view Extra = f.more[pick]
                         if !more.icon.is_empty() { look.draw_icon(mut v, "icon", more.icon, p.named(more.tone)) }
                         v.text("n", f.items[pick], name)
-                        if f.kind is .Commands {
+                        if f.kind is .Commands | .Places {
                             v.space()
                             v.text("k", more.keys, keys)
                         }

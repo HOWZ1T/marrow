@@ -1,0 +1,198 @@
+/// The editor's side of the Language Server Protocol (https://microsoft.github.io/language-server-protocol/): what to send a
+/// server, and what its messages mean. It neither starts a server nor waits for one. Whoever uses it does that.
+///
+/// Messages go both ways as bytes with a header before each. `Reader` puts together what arrives in pieces.
+///
+/// ```blood
+/// send(lsp.hello(1, "/p"))
+/// send(lsp.opened("/p/a.blood", "blood", 1, text))
+/// send(lsp.define(2, "/p/a.blood", text, lsp.Place { path: "", line: 3, col: 8 }))
+/// for m in reader.take(bytes) { if m is .Place { id: 2, at: .Some(p) } { open(p.path, p.line) } }
+/// ```
+///
+/// Lines count from 0, and columns count bytes, as in Blood's own text. The protocol counts in UTF-16, which this turns
+/// from and to, so a request needs the text of its file.
+namespace lsp
+
+pub struct Place { pub path: str, pub line: u64, pub col: u64 }
+
+/// A message from the server.
+pub enum Got {
+    /// The answer to `define`. `col` is still as the protocol counts it: `col_in` turns it into bytes of its line.
+    Place { id: u64, at: Option<Place> }
+    /// The answer to `describe`, as Markdown. Empty when there's nothing to say.
+    About { id: u64, text: str }
+    /// The server is ready, or has answered something else.
+    Done { id: u64 }
+    Refused { id: u64, message: str }
+    /// The server asks something. Send `cannot` with this id.
+    Asks { id: str }
+    /// Something it says by itself.
+    Other
+}
+
+priv fn q(text: str) -> str { std.json.encode(text) }
+
+/// A path as the address the protocol wants: `/p/a b.blood` is `file:///p/a%20b.blood`, and `C:/p` is `file:///C:/p`.
+pub fn address(path: str) -> str {
+    let out: str = if path.starts_with("/") { "file://" } else { "file:///" }
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if std.text.is_ascii_alnum(c) || c == '/' || c == '.' || c == '-' || c == '_' || c == '~' || c == ':' { out.push(path[i..(i + 1)]) } else {
+            let hex = "0123456789ABCDEF"
+            let (a, b) = ((c / 16).to_u64(), (c % 16).to_u64())
+            out.push("%${hex[a..(a + 1)]}${hex[b..(b + 1)]}")
+        }
+    }
+    out
+}
+
+priv fn hex_of(c: u8) -> Option<u8> { if c >= '0' && c <= '9' { .Some(c - '0') } else if c >= 'a' && c <= 'f' { .Some(c - 'a' + 10) } else if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None } }
+
+/// The path in an address, or nothing when it isn't a file's.
+pub fn path_in(uri: str) -> Option<str> {
+    if !uri.starts_with("file://") { return .None }
+    let rest: view str = uri[7..uri.len()]
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    while i < rest.len() {
+        let c = rest.byte(i)
+        if c == '%' && i + 2 < rest.len() && hex_of(rest.byte(i + 1)) is .Some(a) && hex_of(rest.byte(i + 2)) is .Some(b) {
+            bytes.push(a * 16 + b)
+            i += 3
+        } else {
+            bytes.push(c)
+            i += 1
+        }
+    }
+    let path = std.text.from_utf8_lossy(bytes)
+    // `/C:/p` is a drive.
+    if path.len() > 2 && path.byte(0) == '/' && path.byte(2) == ':' { path = path[1..path.len()].clone() }
+    .Some(path)
+}
+
+/// A column in bytes as one in UTF-16.
+pub fn wide_col(line: str, col: u64) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    for c in line.chars() {
+        if at >= col { break }
+        at += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+        n += if c >= 0x10000 { 2 } else { 1 }
+    }
+    n
+}
+
+/// A column in UTF-16 as one in bytes.
+pub fn col_in(line: str, wide: u64) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    for c in line.chars() {
+        if n >= wide { break }
+        at += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+        n += if c >= 0x10000 { 2 } else { 1 }
+    }
+    at
+}
+
+/// A message with its header.
+priv fn framed(body: str) -> str { "Content-Length: ${body.len()}\r\n\r\n$body" }
+
+priv fn request(id: u64, method: str, params: str) -> str { framed("{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${q(method)},\"params\":$params}") }
+
+priv fn tell(method: str, params: str) -> str { framed("{\"jsonrpc\":\"2.0\",\"method\":${q(method)},\"params\":$params}") }
+
+/// The first message. Once it's answered, `ready` has to follow.
+pub fn hello(id: u64, root: str) -> str { request(id, "initialize", "{\"processId\":null,\"rootUri\":${q(address(root))},\"capabilities\":{}}") }
+
+pub fn ready() -> str { tell("initialized", "{}") }
+
+/// A file is open, with this text. From then on the server goes by what it's told and not by the disk.
+pub fn opened(path: str, lang: str, version: u64, text: str) -> str { tell("textDocument/didOpen", "{\"textDocument\":{\"uri\":${q(address(path))},\"languageId\":${q(lang)},\"version\":$version,\"text\":${q(text)}}}") }
+
+pub fn changed(path: str, version: u64, text: str) -> str { tell("textDocument/didChange", "{\"textDocument\":{\"uri\":${q(address(path))},\"version\":$version},\"contentChanges\":[{\"text\":${q(text)}}]}") }
+
+/// The file is on disk as it was last told.
+pub fn saved(path: str) -> str { tell("textDocument/didSave", "{\"textDocument\":{\"uri\":${q(address(path))}}}") }
+
+pub fn closed(path: str) -> str { tell("textDocument/didClose", "{\"textDocument\":{\"uri\":${q(address(path))}}}") }
+
+/// `line` is the text of the line that's asked about, and `row` its number.
+priv fn about(path: str, row: u64, line: str, col: u64) -> str { "{\"textDocument\":{\"uri\":${q(address(path))}},\"position\":{\"line\":$row,\"character\":${wide_col(line, col)}}}" }
+
+/// Ask where the name at a place is defined.
+pub fn define(id: u64, path: str, row: u64, line: str, col: u64) -> str { request(id, "textDocument/definition", about(path, row, line, col)) }
+
+/// Ask what the name at a place is.
+pub fn describe(id: u64, path: str, row: u64, line: str, col: u64) -> str { request(id, "textDocument/hover", about(path, row, line, col)) }
+
+/// Say that this editor doesn't do what the server asks.
+pub fn cannot(id: str) -> str { framed("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"Not supported\"}}") }
+
+// ---- reading ----
+
+/// Bytes that have arrived, up to the end of the last whole message.
+pub struct Reader { priv held: Vec<u8> = [] }
+
+pub fn Reader.new() -> Reader { Reader {} }
+
+/// A header longer than this isn't one.
+const HEAD: u64 = 4096
+
+/// Take in what arrived, and give back every message that's whole. Nothing after something that isn't a message.
+pub fn Reader.take(mut r: Reader, bytes: [u8]) -> Vec<Got> {
+    for b in bytes { r.held.push(b) }
+    let out: Vec<Got> = []
+    let from: u64 = 0
+    loop {
+        let (body, size) = head_at(r.held, from) ?? break
+        if body + size > r.held.len() { break }
+        out.push(read(std.text.from_utf8_lossy(r.held[body..(body + size)])))
+        from = body + size
+    }
+    if from > 0 { r.held = r.held[from..r.held.len()].to_vec() }
+    out
+}
+
+/// How much is waiting for the rest of its message.
+pub fn Reader.waiting(r: Reader) -> u64 { r.held.len() }
+
+/// Where the message whose header starts at `from` has its body, and how long that is.
+priv fn head_at(b: Vec<u8>, from: u64) -> Option<(u64, u64)> {
+    let i = from
+    while i + 3 < b.len() && i < from + HEAD {
+        if b[i] == '\r' && b[i + 1] == '\n' && b[i + 2] == '\r' && b[i + 3] == '\n' {
+            let size: u64 = 0
+            for l in std.text.lower(std.text.from_utf8_lossy(b[from..i])).split("\r\n") { if l.starts_with("content-length:") { size = std.num.parse_u64(l[15..l.len()].trim()) ?? 0 } }
+            return .Some((i + 4, size))
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn at(v: std.json.Value, key: str) -> std.json.Value { if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null } }
+
+priv fn number(v: std.json.Value) -> u64 { v.as_u64() ?? 0 }
+
+/// What a message without its header means.
+pub fn read(body: str) -> Got {
+    let v = (try std.json.Value.parse(body)).ok() ?? return .Other
+    let id = at(v, "id")
+    if at(v, "method").as_str() is .Some(_) { return if id.is_null() { .Other } else { .Asks { id: id.encode() } } }
+    let n = id.as_u64() ?? return .Other
+    let bad = at(v, "error")
+    if !bad.is_null() { return .Refused { id: n, message: at(bad, "message").as_str() ?? "" } }
+    let r = at(v, "result")
+    // A definition can come alone or as the first of several.
+    let first = if r is .List { .. } { (try r.at(0)).ok() ?? std.json.Value.Null } else { r.clone() }
+    let uri = at(first, "uri").as_str() ?? at(first, "targetUri").as_str() ?? ""
+    if !uri.is_empty() {
+        let range = at(first, "targetSelectionRange")
+        let start = at(if range.is_null() { at(first, "range") } else { range }, "start")
+        return .Place { id: n, at: if path_in(uri) is .Some(p) { .Some(Place { path: p, line: number(at(start, "line")), col: number(at(start, "character")) }) } else { .None } }
+    }
+    let said = at(r, "contents")
+    if !said.is_null() { return .About { id: n, text: at(said, "value").as_str() ?? said.as_str() ?? "" } }
+    if r.is_null() || (r is .List { .. }) { .Place { id: n, at: .None } } else { .Done { id: n } }
+}

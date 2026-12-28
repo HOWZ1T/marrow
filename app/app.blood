@@ -102,6 +102,7 @@ fn own_panels() -> Vec<panels.Panel> {
         panels.Panel { id: "definitions", title: "Definitions", slot: .LeftBottom }
         panels.Panel { id: "problems", title: "Problems", slot: .Bottom }
         panels.Panel { id: "tests", title: "Tests", slot: .Bottom }
+        panels.Panel { id: "usages", title: "Usages", slot: .Hidden }
         panels.Panel { id: "terminal", title: "Terminal", slot: .Bottom, own: true }
         panels.Panel { id: "agents", title: "Agents", slot: .Bottom }
         panels.Panel { id: "plugins", title: "Plugins", slot: .Hidden }
@@ -337,7 +338,13 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
         .Text { text, ext } => type_into(mut a, text, ext)
         .Edit(m) => {
             if m is .Press { .. } | .BoxPress { .. } | .Touch | .Tab(_) { a.take_keys() }
+            // Ctrl and a press on a name goes to its definition.
+            let look_up = m is .Press { clicks: 1, mods, gutter: false, .. } && mods.cmd && !mods.shift && !mods.opt
             a.desk.editor.update(move m)
+            if look_up {
+                a.desk.editor.update(.Release)
+                a.seek(.Definition)
+            }
         }
         .Menu(m) => a.on_menu(move m, mut asks, Extent {})
         .Find(m) => a.on_finder(move m, mut asks, Extent {})

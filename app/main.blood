@@ -319,6 +319,7 @@ fn turn(mut a: App, mut c: Crew, now: i64, tick: bool, host: u64) -> bool needs 
     if c.pump(mut a, mut asks) { changed = true }
     a.desk.terms.paint(a.light)
     if c.serve(mut a) { changed = true }
+    if c.ask_around(mut a) { changed = true }
     if asks.len() > 0 { let _ = settle(mut a, mut c, asks, host) }
     if changed { a.rebuild() }
     changed
