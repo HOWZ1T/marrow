@@ -117,3 +117,16 @@ test "the pictures stay small on a large screen" {
         assert p.w * p.h <= 191_000
     }
 }
+
+test "a window can be made larger and smaller a point at a time" {
+    let s = Stream.new(1300.0, 820.0)
+    let p = Painter.new()
+    for i in 0..24u64 {
+        let more = i.to_f32() * 3.0
+        for size in [(1280.0f32 + more, 820.0f32), (1300.0f32, 820.0f32 - more), (400.0f32 + more, 300.0f32)] {
+            p.fit(size.0, size.1)
+            p.paint(s, Paints.dark())
+            p.glaze([Pane { x: 0.0, y: 0.0, w: size.0, h: size.1, round: 12.0, dense: true }], Sort.of(1.0, false))
+        }
+    }
+}
