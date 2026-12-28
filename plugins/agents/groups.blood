@@ -1,0 +1,126 @@
+/// Steps between two things an agent says, as one line. It says what they came to, or what goes on right now, and a press
+/// folds them out.
+namespace hemogen.agents
+
+/// Whether an item goes into a group: something done or thought, and not something said.
+fn is_quiet(i: Item) -> bool { i.kind == "step" || i.kind == "thinks" }
+
+/// Where the group ends that starts at `from`: one past its last item.
+fn group_end(items: Vec<Item>, from: u64) -> u64 {
+    let to = from
+    while to < items.len() && is_quiet(items[to]) { to += 1 }
+    to
+}
+
+/// How many of something, such as `3 files`.
+fn many(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+
+/// What some steps came to, in the order in which the first of each kind came.
+fn summary(list: Vec<Item>) -> str {
+    let kinds: Vec<str> = []
+    let files: Vec<(str, str)> = []
+    let count: Map<str, u64> = Map.new()
+    let plus: u64 = 0
+    let less: u64 = 0
+    for i in list {
+        if i.kind != "step" { continue }
+        let kind: str = if !i.kids.is_empty() { "kids" } else { match i.tool {
+            "read" | "search" | "execute" | "fetch" => i.tool.clone()
+            "edit" | "delete" | "move" => "edit"
+            _ => match i.text {
+                "Check the project" => "check"
+                "Run tests" => "test"
+                "Look in Blood's guide" => "guide"
+                "Read a definition" | "Find who uses it" => "search"
+                _ => if i.changes.is_empty() { "other" } else { "edit" }
+            }
+        } }
+        if !kinds.contains(kind) { kinds.push(kind.clone()) }
+        let n: u64 = 1
+        if kind == "kids" { n = i.kids.len() }
+        if kind == "read" || kind == "edit" {
+            // The same file twice is one file.
+            let paths: Vec<str> = i.changes.map { c => c.path.clone() }
+            if paths.is_empty() { paths.push(if i.path.is_empty() { i.text.clone() } else { i.path.clone() }) }
+            n = 0
+            for p in paths { if !(files.any { f => f.0 == kind && f.1 == p }) {
+                files.push((kind.clone(), p.clone()))
+                n += 1
+            } }
+            let (more, gone) = counts(i.changes)
+            plus += more
+            less += gone
+        }
+        let _ = count.insert(kind.clone(), (count.get(kind) ?? 0) + n)
+    }
+    let out: str = ""
+    for k in kinds {
+        let n = count.get(k) ?? 0
+        let part: str = match k {
+            "read" => "read ${many(n, "file")}"
+            "search" => if n == 1 { "searched once" } else { "searched $n times" }
+            "execute" => "ran ${many(n, "command")}"
+            "fetch" => "looked at ${many(n, "page")}"
+            "edit" => "edited ${many(n, "file")}${if plus + less > 0 { "  +$plus \u{2212}$less" } else { "" }}"
+            "kids" => "started ${many(n, "subagent")}"
+            "check" => "checked the project"
+            "test" => "ran tests"
+            "guide" => "looked in Blood's guide"
+            _ => if n == 1 && kinds.len() == 1 { "took 1 step" } else { "took ${many(n, if kinds.len() == 1 { "step" } else { "other step" })}" }
+        }
+        out.push(if out.is_empty() { part } else { ", $part" })
+    }
+    if out.is_empty() { "Thought about it" } else { words_up(out) }
+}
+
+fn words_up(text: str) -> str { if text.is_empty() || text.byte(0) < 97 || text.byte(0) > 122 { text.clone() } else { "${std.text.from_utf8_lossy([text.byte(0) - 32])}${text[1..text.len()]}" } }
+
+/// What goes on in a group right now: the step it's at, and how many subagents work. Empty when nothing does.
+fn going_on(a: Agent, t: Talk, list: Vec<Item>) -> str {
+    if !(t.state == "running" || t.state == "asks") || !(a.phase is .Working) { return "" }
+    let now: str = ""
+    let busy: u64 = 0
+    for i in list {
+        for c in i.kids { if a.rec.find(c) is .Some(n) && a.rec.talks[n].state == "running" { busy += 1 } }
+        if i.kids.is_empty() && i.kind == "step" && tone_of(i.status) == "call" { now = if i.text.is_empty() { a.short(i.path) } else { a.tidy(i.text) } }
+    }
+    let kids: str = if busy > 0 { "${many(busy, "subagent")} at work" } else { "" }
+    if now.is_empty() { kids } else if kids.is_empty() { one_line(now) } else { "${one_line(now)}, $kids" }
+}
+
+/// Show the group from `from` to just before `to`: its line, what failed in it, or all of it when it's folded out.
+fn group_of(a: Agent, k: u64, from: u64, to: u64, look: Look, mut out: Vec<page.Block>) {
+    let t: view Talk = a.rec.talks[k]
+    let shown: Vec<u64> = []
+    for i in from..to {
+        let it: view Item = t.items[i]
+        // A step that waits for leave shows with its question, and a thought that's going on has a line of its own.
+        if it.kind == "step" && (a.waits.any { w => w.step is .Some(s) && s.id == it.id && w.session == t.id }) { continue }
+        if it.kind == "thinks" && i + 1 == t.items.len() && t.state == "running" { continue }
+        shown.push(i)
+    }
+    if shown.len() < 2 {
+        for i in shown { item_of(a, k, i, look, mut out) }
+        return
+    }
+    let list = shown.map { i => t.items[i].clone() }
+    let key = "g$k.$from"
+    let open = look.open.contains(key)
+    let now = going_on(a, t, list)
+    let line: str = if now.is_empty() { summary(list) } else { now.clone() }
+    let steps = list.filter({ i => i.kind == "step" }).len()
+    let spans = line_of(line)
+    if !now.is_empty() && steps > 1 { spans.push(page.Span { text: "  \u{b7}  ${many(steps, "step")}" }) }
+    out.push(page.Block { kind: "step", mark: "layer", live: !now.is_empty(), tone: if now.is_empty() { "" } else { "call" }, spans: move spans, open: .Some(open), run: "agents.fold", arg: move key })
+    for i in shown {
+        // What didn't work stays in sight.
+        if !open && t.items[i].status != "failed" { continue }
+        let part: Vec<page.Block> = []
+        item_of(a, k, i, look, mut part)
+        for b in part {
+            let inner = b.clone()
+            inner.indent += 1
+            out.push(move inner)
+        }
+    }
+}

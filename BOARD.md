@@ -6,7 +6,6 @@ in the same commit that finishes it. That commit gets a tag, so any feature is a
 
 ## In progress
 
-- [ ] **Tool groups.** Steps between two things an agent says take one line, so that the conversation reads as one.
 - [ ] **Usage.** Plan limits, how full the conversation is, and what a task cost.
 
 ## Todo
@@ -46,6 +45,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Tool groups.** Steps between two things an agent says take one line, such as `Read 6 files, ran 2 commands`, which shows the current
+  step while it works and folds out. What didn't work stays in sight. `done/tool-groups`
 - [x] **Model, effort and permission mode.** Pick them in the box you write in, while an agent works or before it starts. A new task
   starts with what you used last, or with the defaults you choose in Settings. `done/agent-controls`
 - [x] **A better box for writing to agents.** It's the lower part of the tab now, as wide as the tab, and no longer floats over it. Long text

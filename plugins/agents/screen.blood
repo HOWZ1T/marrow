@@ -124,10 +124,21 @@ fn page_of(a: Agent, k: u64, look: Look, now: i64) -> Vec<page.Block> {
     let from: u64 = 0
     if t.items.len() > look.room {
         from = t.items.len() - look.room
+        // A group is always whole.
+        while from > 0 && is_quiet(t.items[from]) && is_quiet(t.items[from - 1]) { from -= 1 }
         out.push(page.Block { kind: "step", spans: [say("Show what came before")], mark: "back", run: "agents.more" })
     }
-    // A step that waits for leave shows with its question.
-    for i in from..t.items.len() { if !(t.items[i].kind == "step" && (a.waits.any { w => w.step is .Some(s) && s.id == t.items[i].id && w.session == t.id })) { item_of(a, k, i, look, mut out) } }
+    let i = from
+    while i < t.items.len() {
+        if !is_quiet(t.items[i]) {
+            item_of(a, k, i, look, mut out)
+            i += 1
+            continue
+        }
+        let end = group_end(t.items, i)
+        group_of(a, k, i, end, look, mut out)
+        i = end
+    }
     if k == 0 && a.rec.plan.len() > 0 && a.phase is .Working { plan_of(a, look, mut out) }
     for w in a.waits { if w.session == t.id || (k == 0 && a.rec.find(w.session) is .None) { wait_of(a, w, mut out) } }
     // Its subagents ask here too, so that nothing waits out of sight.

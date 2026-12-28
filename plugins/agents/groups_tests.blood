@@ -1,0 +1,50 @@
+namespace hemogen.agents
+
+priv fn done_step(id: str, tool: str, text: str, path: str) -> Item { Item { kind: "step", id: id.clone(), tool: tool.clone(), text: text.clone(), path: path.clone(), status: "completed" } }
+
+priv fn lines_in(a: Agent, look: Look) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in page_of(a, 0, look, 20) { if b.kind == "step" { out.push(page.plain(b.spans)) } }
+    // The first is who it is.
+    let _ = try out.remove(0)
+    out
+}
+
+test "steps come to one line that counts files once and names what was done" {
+    let list: Vec<Item> = [done_step("1", "read", "Read a", "/a"), done_step("2", "read", "Read a", "/a"), done_step("3", "read", "Read b", "/b"), done_step("4", "search", "?", ""), done_step("5", "execute", "ls", ""), done_step("6", "execute", "pwd", "")]
+    assert summary(list) == "Read 2 files, searched once, ran 2 commands"
+    let edit = done_step("7", "edit", "Edit a", "/a")
+    edit.changes = [Change { path: "/a", was: "x\ny", now: "x\nz\nw" }]
+    assert summary([edit.clone(), done_step("8", "other", "Check the project", ""), done_step("9", "other", "Run tests", "")]) == "Edited 1 file  +2 \u{2212}1, checked the project, ran tests"
+    let start = done_step("k", "other", "Start A, B", "")
+    start.kids = ["k#0", "k#1"]
+    assert summary([start.clone(), done_step("l", "other", "Do a thing", "")]) == "Started 2 subagents, took 1 other step"
+    assert summary([Item { kind: "thinks", text: "Hm" }, Item { kind: "thinks", text: "Hm" }]) == "Thought about it"
+}
+
+test "a group folds out, what failed stays in sight, and what's said parts one from the next" {
+    let a = started()
+    a.rec.talks[0].items = [Item { kind: "you", text: "Go" }, done_step("1", "read", "Read a", "/a"), done_step("2", "execute", "blood test", ""), done_step("3", "read", "Read b", "/b"), Item { kind: "says", text: "Now this." }, done_step("4", "read", "Read c", "/c")]
+    a.rec.talks[0].items[2].status = "failed"
+    a.phase = .Idle
+    a.rec.talks[0].state = "idle"
+    let look = Look { open: Set.new() }
+    // One step alone is itself.
+    assert lines_in(a, look) == ["Read 2 files, ran 1 command", "blood test  Didn't work", "Read c"]
+    let _ = look.open.insert("g0.1")
+    assert lines_in(a, look) == ["Read 2 files, ran 1 command", "Read a", "blood test  Didn't work", "Read b", "Read c"]
+}
+
+test "while it works, the line says what it's at" {
+    let a = started()
+    a.rec.talks[0].items = [Item { kind: "you", text: "Go" }, done_step("1", "read", "Read a", "/a"), done_step("2", "execute", "blood test", "")]
+    a.rec.talks[0].items[2].status = "in_progress"
+    let look = Look { open: Set.new() }
+    assert lines_in(a, look) == ["blood test  \u{b7}  2 steps"]
+    a.rec.talks.push(Talk { id: "k#0", parent: "s", name: "Tester", state: "running", quiet: true })
+    a.rec.talks[0].items[1].kids = ["k#0"]
+    assert lines_in(a, look)[0] == "blood test, 1 subagent at work  \u{b7}  2 steps"
+    // The one that waits for you shows with its question, and not in the group.
+    a.waits = [Wait { id: "1", session: "s", step: .Some(a.rec.talks[0].items[2].clone()) }]
+    assert !(lines_in(a, look).any { l => l.contains("2 steps") })
+}

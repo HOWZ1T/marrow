@@ -158,7 +158,7 @@ test "the page of any conversation can be drawn, with everything folded out" {
         news("s", "\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t\",\"title\":\"Edit `a`\",\"kind\":\"edit\",\"status\":\"completed\",\"content\":[{\"type\":\"diff\",\"path\":\"/c/p/a.blood\",\"oldText\":\"a\\nb\",\"newText\":\"a\\nc\"}]")
     ] { let _ = a.hear(l, 12) }
     let look = Look { open: Set.new() }
-    for i in 0..9u64 { let _ = look.open.insert("0.$i") }
+    for i in 0..9u64 { for k in ["0.$i", "g0.$i"] { let _ = look.open.insert(k.clone()) } }
     let all = page_of(a, 0, look, 20)
     assert all.any { b => b.kind == "diff" && b.lang == "blood" && b.lines.len() == 3 }
     assert all.any { b => b.kind == "step" && page.plain(b.spans).contains("+1") }

@@ -45,7 +45,9 @@ review: see [Several projects](agent-review.md#several-projects).
 
 - The box at the foot of the tab takes as much text as you like: `Shift+Enter` starts a new line, and longer text scrolls. Drag the
   line above it to make it taller, for every such box and the next time too. Two presses on that line fit it to its text again.
-- Each step shows as a line. One with an arrow folds out to show the change or the output.
+- Steps between two things the agent says take one line, such as `Read 6 files, ran 2 commands`. While it works, that line shows the step
+  it's at. Press it to see every step, and press one with an arrow to see the change or the output. A step that
+  didn't work stays in sight, and so does anything that waits for you.
 - **The model, the effort and the permission mode** are at the bottom left of the box. A change counts from there on, also while the
   agent works. A new task starts with what you used last, and you can change it in **New agent** before it starts. To
   always start with the same, use **Choose defaults** in **Settings**. A mode that lets the agent do anything without asking shows
