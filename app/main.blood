@@ -242,6 +242,8 @@ fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { st
                 }
             }
             .Project { .. } | .Create { .. } | .Go(_) | .Shut(_) | .OtherPlugins { .. } => a.later.push(ask.clone())
+            .Reveal(path) => reveal(path)
+            .Bin(path) => a.binned(path, to_bin(path))
             .Url(url) => ui.desktop.open_url(url) catch { _ => a.desk.note = "Can't open $url" }
             .Window(path) => if !open_window(path) { a.desk.note = "Can't open another window" }
             .Shell(id) => {

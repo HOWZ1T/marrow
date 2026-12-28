@@ -49,13 +49,17 @@ pub fn Panels.draw_slot(s: Panels, by: look.Scroller, p: look.Palette, ids: Vec<
     let below = !s.list[k].own && s.crowded(ids, k, width)
     v.row("head", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: HEAD_H }, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
         if ids.len() > 1 || tabs {
-            for i in ids { slot_tab(p, s.list[i], i == k, mut v) }
+            for i in ids {
+                slot_tab(p, s.list[i], i == k, mut v)
+                title_menu(i, mut v)
+            }
         } else {
             let title = look.ink(mut v, p.muted, look.strong(12.0))
             v.row("t", ui.Box { w: .Hug, gap: 7.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
                 v.text("t", s.list[k].title, title)
                 draw_badge(p, s.list[k], mut v)
             }
+            title_menu(k, mut v)
         }
         v.space()
         if !below { for i in 0..s.list[k].buttons.len() { plugin_button(p, s.list[k].buttons[i], s.list[k].owner, i, mut v) } }
@@ -72,6 +76,9 @@ pub fn Panels.draw_slot(s: Panels, by: look.Scroller, p: look.Palette, ids: Vec<
     }
     if s.list[k].page.is_empty() { draw_rows(s, by, p, k, width, list_h, mut v) } else { draw_page_panel(by, s.list[k], solid, width, list_h, mut v) }
 }
+
+/// A right press on the title that was just drawn.
+fn title_menu(i: u64, mut v: ui.View<Msg>) { v.on_input({ move e => if e.kind is .Down { button: .Right, .. } { .Send(Msg.Menu { panel: i, on: .Title, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } }) }
 
 /// About how wide words are in a panel's head.
 fn wide(text: str) -> f32 { text.len().to_f32() * 7.0 }
@@ -142,7 +149,13 @@ fn draw_rows(s: Panels, by: look.Scroller, p: look.Palette, k: u64, width: f32, 
         let (first, last) = window_of(count, std.f32.ceil(top), height)
         for i in first..last { draw_row(s.list[k], p, s.list[k].shown[i], arrows, mut v) }
     }
+    let first = window_of(count, std.f32.ceil(top), height).0
+    let rows: Vec<u64> = s.list[k].shown.clone()
     v.on_input({ move e =>
+        if e.kind is .Down { button: .Right, .. } {
+            let i = first + (std.num.max(e.y, 0.0) / ROW_H).to_u64()
+            return .Send(Msg.Menu { panel: k, on: if i < rows.len() { .Row(rows[i]) } else { .Nothing }, x: e.rect.x + e.x, y: e.rect.y + e.y })
+        }
         if by.hear(e, look.Scroll { what: id.clone(), bar, top: top * ROW_H, unit: ROW_H }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
             match e.kind {
                 .Wheel { dx: _, dy, precise: _ } => if end > 0.0 { .Send(Msg.Scroll(.To { what: id.clone(), top: look.clamp_f(top + dy / ROW_H, 0.0, end / ROW_H) })) } else { .Pass }

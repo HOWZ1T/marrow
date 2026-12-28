@@ -1,0 +1,173 @@
+/// What a right press offers, and what comes of it.
+namespace marrow
+
+priv fn labels(list: Vec<commands.MenuItem>) -> Vec<str> { list.map { i => "${if i.gap { "- " } else { "" }}${if i.off { "(${i.label})" } else { i.label.clone() }}" } }
+
+priv fn App.offered(a: App) -> Vec<str> { if a.context is .Some(c) { labels(c.items) } else { [] } }
+
+/// The last thing offered for a file in the tree.
+priv fn App.last_for(a: App, file: str) -> str needs { std.sys.Fs } {
+    let all = labels(a.offers_for(a.row("files", file)))
+    if all.is_empty() { "" } else { all[all.len() - 1].clone() }
+}
+
+/// Pick something from the menu that's open, by its label.
+priv fn App.pick(mut a: App, label: str) -> Vec<Ask> needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    let c = a.context ?? return []
+    let k: u64 = 999
+    for i in 0..c.items.len() { if c.items[i].label == label { k = i } }
+    update(mut a, .Context(.Pick { menu: 0, item: k }), mut asks)
+    asks
+}
+
+/// Type into the prompt that's open, or say yes to its question.
+priv fn App.answer(mut a: App, text: str) -> Vec<Ask> needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    if !text.is_empty() { update(mut a, .Text { text: text.clone(), ext: Extent {} }, mut asks) }
+    update(mut a, .Prompt(.Key { key: .Enter, mods: ui.Mods {} }), mut asks)
+    asks
+}
+
+priv fn App.right_on(mut a: App, move on: About) needs { std.sys.Fs } {
+    let asks: Vec<Ask> = []
+    update(mut a, .Right { on, x: 10.0, y: 10.0 }, mut asks)
+}
+
+/// The row of a panel, by its text.
+priv fn App.row(a: App, panel: str, text: str) -> About {
+    for k in 0..a.desk.panels.list.len() { if a.desk.panels.list[k].id == panel { for i in 0..a.desk.panels.list[k].rows.len() { if a.desk.panels.list[k].rows[i].text == text { return .Panel { panel: k, on: .Row(i) } } }
+        return .Panel { panel: k, on: .Nothing }
+    } }
+    .Terminal
+}
+
+test "code offers what fits the name and the definition under the pointer" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/a.blood", "namespace p\n\nfn total() -> u64 { 1 }\n\ntest \"it\" {\n    assert total() == 1\n}\n")?
+        let a = App.open("/p", "p")
+        let _ = a.open_file("/p/a.blood")
+        a.right_on(.Code { line: 5, cell: 13 })
+        assert a.offered() == ["Go to definition", "Find usages", "Rename total", "- Run this test", "- Cut", "Copy", "Paste", "- Comment or uncomment", "Select all"]
+        assert a.desk.editor.docs[0].buf.main().head == textbuf.Pos { line: 5, col: 13 }
+        // The keyboard works in it too, and skips nothing here.
+        let asks: Vec<Ask> = []
+        update(mut a, .Key { key: .Down, mods: ui.Mods {}, ext: Extent {} }, mut asks)
+        update(mut a, .Key { key: .Enter, mods: ui.Mods {}, ext: Extent {} }, mut asks)
+        assert a.context is .None && a.desk.questions.len() == 1
+        // A press in what's selected leaves it selected.
+        a.desk.editor.docs[0].buf.select_all()
+        a.right_on(.Code { line: 2, cell: 2 })
+        assert !a.desk.editor.docs[0].buf.main().is_empty()
+        a.right_on(.Code { line: 1, cell: 0 })
+        update(mut a, .Key { key: .Escape, mods: ui.Mods {}, ext: Extent {} }, mut asks)
+        assert a.context is .None
+    }
+}
+
+test "files are made, renamed, moved, copied and deleted from the tree, and tabs go along" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/src")?
+        std.sys.write_text("/p/package.blood", "Package {}\n")?
+        std.sys.write_text("/p/src/a.blood", "namespace shop\n\nfn a() {}\n")?
+        let a = App.open("/p", "p")
+        a.rebuild()
+        a.right_on(a.row("files", "src"))
+        assert a.offered()[0..5] == ["New file", "New folder", "- Cut", "Copy", "- Rename"]
+        let _ = a.pick("New file")
+        let _ = a.answer("a.blood")
+        assert a.prompt is .Some(p) && p.why == "There's something called a.blood there already"
+        a.prompt = .None
+        a.right_on(a.row("files", "src"))
+        let _ = a.pick("New file")
+        let _ = a.answer("deep/b.blood")
+        // It starts in the namespace of the files around it, and shows in the tree.
+        assert a.prompt is .None && std.sys.Fs.read_text("/p/src/deep/b.blood")? == "namespace shop\n\n" && a.desk.editor.docs[0].name == "b.blood" && a.desk.recheck
+        a.right_on(a.row("files", "b.blood"))
+        let _ = a.pick("Rename")
+        // Only the name before the dot is selected.
+        let _ = a.answer("c")
+        assert std.sys.Fs.read_text("/p/src/deep/c.blood")? == "namespace shop\n\n" && a.desk.editor.docs[0].path == "/p/src/deep/c.blood" && a.desk.editor.docs[0].name == "c.blood"
+        // Move its folder, and the tab still knows where it is.
+        a.right_on(a.row("files", "deep"))
+        let _ = a.pick("Cut")
+        a.right_on(a.row("files", "deep"))
+        let _ = a.pick("Paste deep")
+        assert a.desk.note == "A folder can't go into itself"
+        a.right_on(.Panel { panel: 0, on: .Nothing })
+        let _ = a.pick("Paste deep")
+        assert a.desk.editor.docs[0].path == "/p/deep/c.blood" && a.carried is .None && !(std.sys.Fs.exists("/p/src/deep")?)
+        a.right_on(.Tab(0))
+        let _ = a.pick("Show in the file tree")
+        // A copy beside the original gets a name of its own.
+        for want in ["c copy.blood", "c copy 2.blood"] {
+            a.right_on(a.row("files", "c.blood"))
+            let _ = a.pick("Copy")
+            a.right_on(a.row("files", "deep"))
+            let _ = a.pick("Paste c.blood")
+            assert std.sys.Fs.exists("/p/deep/$want")?
+        }
+        // Deleting asks first, then the system's bin. Without one it asks again.
+        a.right_on(a.row("files", "c.blood"))
+        assert a.pick("Delete").is_empty() && a.prompt is .Some(q) && q.title == "Delete c.blood?"
+        let asks = a.answer("")
+        assert asks.len() == 1 && asks[0] is .Bin("/p/deep/c.blood")
+        a.binned("/p/deep/c.blood", false)
+        assert a.prompt is .Some(q) && q.title == "Delete c.blood for good?"
+        let _ = a.answer("")
+        assert !(std.sys.Fs.exists("/p/deep/c.blood")?) && a.desk.editor.docs.is_empty() && a.desk.note == "Deleted c.blood"
+    }
+}
+
+test "a name that some system can't have is turned away everywhere" {
+    for n in ["", "..", "a:b", "con.txt", "COM1", "x.", "x ", "a?"] { assert !bad_name(n).is_empty() }
+    for n in ["a.blood", ".gitignore", "console.txt", "com10", "\u{e9}t\u{e9}.md"] { assert bad_name(n).is_empty() }
+    assert power_quote("C:\\it's \u{2019}x") == "'C:\\it''s \u{2019}\u{2019}x'"
+}
+
+test "tabs close one by one or together, and unsaved work stays open" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        for n in ["a", "b", "c", "d"] { std.sys.write_text("/p/$n.txt", n)? }
+        let a = App.open("/p", "p")
+        a.settings.autosave = false
+        for n in ["a", "b", "c", "d"] { let _ = a.open_file("/p/$n.txt") }
+        a.right_on(.Tab(1))
+        assert a.offered()[0..4] == ["Close", "Close the others", "Close those to the right", "Close all"]
+        let _ = a.pick("Close those to the right")
+        assert a.desk.editor.docs.map { d => d.name.clone() } == ["a.txt", "b.txt"]
+        a.desk.editor.docs[0].buf.insert("x", true)
+        a.desk.editor.docs[0].refresh()
+        a.right_on(.Tab(1))
+        let _ = a.pick("Close the others")
+        assert a.desk.editor.docs.len() == 2 && a.desk.note.starts_with("a.txt has unsaved changes")
+    }
+}
+
+test "plugins offer commands for files, and say what a row of theirs offers" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/a.blood", "")?
+        std.sys.write_text("/p/b.blood", "")?
+        std.sys.write_text("/p/c.md", "")?
+        let a = App.open("/p", "p")
+        a.desk.plugins.push(Plugin { name: "x", live: true })
+        let asks: Vec<Ask> = []
+        a.take(0, marrow_plugin.Act { verb: "command", id: "x.leave", title: "X: Leave out", offer: ["file", "folder"], lang: "blood", args: ["/p/b.blood"], text: "Count again" }, mut asks)
+        a.take(0, marrow_plugin.Act { verb: "panel", id: "x", title: "X", rows: [marrow_plugin.Row { text: "one", menu: [marrow_plugin.Button { label: "Drop", run: "x.drop", arg: "1", confirm: "It's gone then." }], buttons: [marrow_plugin.Button { label: "Drop", run: "x.drop" }, marrow_plugin.Button { label: "Look", run: "x.look" }] }] }, mut asks)
+        assert a.last_for("a.blood") == "- Leave out" && a.last_for("b.blood") == "- Count again" && a.last_for("c.md") == "Show in the file manager"
+        a.desk.outbox.clear()
+        a.right_on(a.row("files", "a.blood"))
+        let _ = a.pick("Leave out")
+        assert a.desk.outbox.len() == 1 && a.desk.outbox[0].1.contains("\"run\":\"x.leave\",\"arg\":\"/p/a.blood\"")
+        a.desk.outbox.clear()
+        a.right_on(a.row("x", "one"))
+        assert a.offered() == ["Drop", "Look"]
+        // One with a warning asks before it runs.
+        let _ = a.pick("Drop")
+        assert a.desk.outbox.is_empty() && a.prompt is .Some(q) && q.title == "Drop?" && q.hint == "It's gone then."
+        let _ = a.answer("")
+        assert a.desk.outbox.len() == 1 && a.desk.outbox[0].1.contains("\"run\":\"x.drop\",\"arg\":\"1\"")
+    }
+}

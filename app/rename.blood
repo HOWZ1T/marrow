@@ -134,11 +134,16 @@ fn App.on_prompt(mut a: App, move m: commands.PromptMsg, mut asks: Vec<Ask>) nee
 
 /// Do what a prompt was for. Returns why that can't be, or nothing.
 fn App.prompted(mut a: App, run: str, arg: str, text: str, mut asks: Vec<Ask>) -> str needs { std.sys.Fs } {
+    if run.starts_with("files.") { return a.file_named(run, arg, text, mut asks) }
     match run {
         "edit.rename-to" => {
             let why = naming.trouble_with(text)
             if why.is_empty() { a.seek_as(.Rename, text) }
             why
+        }
+        "@run" => {
+            if std.mem.take(mut a.desk.asked_for) is .Some((what, owner)) { a.act(what, arg, owner, mut asks, Extent {}) }
+            ""
         }
         _ => ""
     }

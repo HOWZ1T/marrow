@@ -84,6 +84,8 @@ pub struct Row {
     @std.Json(omit_empty: true) pub run: str = ""
     @std.Json(omit_empty: true) pub arg: str = ""
     @std.Json(omit_empty: true) pub buttons: Vec<Button> = []
+    /// What a right press on it offers.
+    @std.Json(omit_empty: true) pub menu: Vec<Button> = []
 }
 
 /// A text field: one line at the top of a panel, or a box below a tab's page, for as many lines as it takes. Enter sends
@@ -130,7 +132,7 @@ pub struct Mark {
 /// |---|---|---|
 /// | `panel` | adds or replaces a panel | `id`, `title`, `slot`, `rows`, `buttons`, `field`, `badge`, `tone`, `text` when it's empty |
 /// | `remove` | takes one of this plugin's panels away | `id` |
-/// | `command` | adds a command to the palette | `id`, `title`, `keys`, `menu` |
+/// | `command` | adds a command to the palette | `id`, `title`, `keys`, `menu`, and `offer` for the places where a right press offers it. There, `lang` keeps it to files that end in that, and for what's in `args` it's called `text` instead |
 /// | `work` | lists what's going on, such as agents at work, for every project's **Agents** panel. A row at the edge with a `warn` or `bad` dot waits for the user, and one with a `call` dot is at work. Rows from two plugins with the same `id` are one piece of work | `id`, `rows` |
 /// | `status` | sets an item in the status bar | `id`, `text`, `tone`, `run` |
 /// | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
@@ -187,6 +189,9 @@ pub struct Act {
     pub live: bool = false
     /// The menu a command goes in, such as `View`, or one of the plugin's own.
     @std.Json(omit_empty: true) pub menu: str = ""
+    /// Where a right press offers a command: `code`, `file`, `folder`, `tab`, `definition`, `test`, `problem` or `project`. Its
+    /// `arg` then says what was pressed: a full path, or the name of a definition or a test.
+    @std.Json(omit_empty: true) pub offer: Vec<str> = []
 }
 
 pub fn Act.encode(a: Act) -> str { std.json.encode(a) }

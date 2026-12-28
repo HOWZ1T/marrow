@@ -13,6 +13,9 @@ pub struct Extent {
     /// Where the caret goes from its row to the ones beside it, in the box below a page.
     above: textbuf.Pos = textbuf.Pos { line: 0, col: 0 }
     below: textbuf.Pos = textbuf.Pos { line: 0, col: 0 }
+    /// Where the line below the cursor begins to show, in the window.
+    x: f32 = 0.0
+    y: f32 = 0.0
 }
 
 /// Further down than any page goes.
@@ -65,6 +68,10 @@ pub enum Msg {
     Scroll(look.ScrollMsg)
     Tab(u64)
     CloseAt(u64)
+    /// A right press on a tab, on the code at a line and a cell, or on something a page can run. Places are in the window.
+    TabMenu { tab: u64, x: f32, y: f32 }
+    CodeMenu { line: u64, cell: u64, x: f32, y: f32 }
+    PageMenu { run: str, arg: str, x: f32, y: f32 }
     /// Run a command by name. `owner` is the plugin whose page or button it came from.
     /// One with a `confirm` text needs a second press.
     Act { run: str, arg: str, confirm: str, owner: Option<u64> }
@@ -89,6 +96,22 @@ pub fn Editor.has_doc(e: Editor) -> bool { e.active < e.docs.len() }
 pub fn Editor.on_page(e: Editor) -> bool { e.has_doc() && !e.docs[e.active].page.is_empty() }
 
 // ---- tabs ----
+
+/// A file has another path now. What plugins marked in it comes along.
+pub fn Editor.moved(mut e: Editor, i: u64, path: str) {
+    let old = e.docs[i].path.clone()
+    for k in 0..e.marks.len() { if e.marks[k].mark.path == old { e.marks[k].mark.path = path.clone() } }
+    e.tools.retain { t => t.path != old }
+    e.docs[i].path = path.clone()
+    e.docs[i].name = words.leaf(path)
+    if words.ext_of(e.docs[i].name) != e.docs[i].lang {
+        e.docs[i].lang = words.ext_of(e.docs[i].name)
+        e.docs[i].defs = []
+        e.docs[i].marks.clear()
+        e.docs[i].buf.dirty_from = .Some(0)
+        e.docs[i].refresh()
+    }
+}
 
 /// Bring an open file to the front. Returns false when it isn't open.
 pub fn Editor.front(mut e: Editor, path: str) -> bool {
@@ -169,6 +192,15 @@ pub fn Editor.update(mut e: Editor, move msg: Msg) {
         }
         _ => {}
     }
+}
+
+/// Put the cursor where a right press was, unless that's in what's selected.
+pub fn Editor.point_at(mut e: Editor, line: u64, cell: u64) {
+    if !e.has_doc() || e.on_page() { return }
+    let p = e.place_at(line, cell)
+    let c = e.docs[e.active].buf.main()
+    if !c.is_empty() && c.start() <= p && p <= c.end() { return }
+    e.docs[e.active].buf.set_caret(p)
 }
 
 /// Keep the page in front where it is, even if it was following its end.

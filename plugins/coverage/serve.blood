@@ -142,7 +142,11 @@ fn State.obey(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: job.J
             [s.panel(m)]
         }
         "coverage.leave" => {
-            if s.leave.contains(e.arg) { s.leave.retain { l => l != e.arg } } else { s.leave.push(e.arg.clone()) }
+            // The panel names a path in the project, and the file tree a full one. From the list of commands it's the file in front.
+            let what = (if e.arg.is_empty() { e.path.clone() } else { e.arg.clone() }).replace("\\", "/")
+            if what.starts_with("${s.root}/") { what = what[(s.root.len() + 1)..what.len()].clone() }
+            if what.is_empty() || what.starts_with("/") { return [note("Open a file of this project first")] }
+            if s.leave.contains(what) { s.leave.retain { l => l != what } } else { s.leave.push(what) }
             let out: Vec<marrow_plugin.Act> = []
             if !write_leave(s.root, s.leave) { out.push(note("Can't write marrow.json")) }
             // What's left out goes from the result at once. What's taken back in needs measuring.
@@ -182,12 +186,15 @@ fn State.next(s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> {
 
 /// Everything there is to show: the panel, and the marks in the file in front.
 fn State.all(mut s: State, m: Measure) -> Vec<marrow_plugin.Act> {
-    let out: Vec<marrow_plugin.Act> = [s.panel(m)]
+    let out: Vec<marrow_plugin.Act> = [s.panel(m), s.leaver()]
     for p in s.shaded { out.push(marrow_plugin.Act { verb: "marks", path: p.clone() }) }
     s.shaded.clear()
     out.append_move(s.mark())
     out
 }
+
+/// The command that leaves something out, or counts what's left out again.
+fn State.leaver(s: State) -> marrow_plugin.Act { marrow_plugin.Act { verb: "command", id: "coverage.leave", title: "Coverage: Leave out of coverage", menu: "", offer: ["file", "folder"], lang: "blood", args: s.leave.map { l => "${s.root}/$l" }, text: "Count in coverage again" } }
 
 /// Mark the file in front: a bar down every block, for what ran and what didn't, and shading on the exact code that
 /// didn't. Once per result, since from then on the editor keeps marks in place as lines come and go.

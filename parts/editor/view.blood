@@ -103,6 +103,7 @@ pub fn Editor.draw_tabs(e: Editor, p: look.Palette, width: f32, mut v: ui.View<M
                     }
                 }
             }
+            v.on_input({ move e => if e.kind is .Down { button: .Right, .. } { .Send(Msg.TabMenu { tab: i, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } })
         }
     }
         if tools is .Some(i) { draw_tools(e.tools[i], p, side, mut v) }
@@ -139,6 +140,10 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
             paint_runs(near.runs, top, t.line, height, p, mut v)
         } else { paint_welcome(near.hints, p, width, height, mut v) }
     }
+    let caret = if e.has_doc() {
+        let c = e.docs[e.active].buf.main().head
+        (gutter + (look.cell_of(e.docs[e.active].buf.lines[c.line], c.col).to_f32() - left) * cw, (c.line.to_f32() + 1.0 - top) * t.line)
+    } else { (0.0f32, 0.0f32) }
     v.on_input({ move i =>
         let x = i.x
         let y = i.y
@@ -148,9 +153,9 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
         let wide = if e.has_doc() && (i.kind is .Wheel { .. } | .Down { .. }) { std.num.max(longest(e.docs[e.active].buf.lines) + 4.0 - room, 0.0) } else { 0.0 }
         if s.hear(i, look.Scroll { what: "", bar, top: top * t.line, unit: t.line, wide, cell: cw }) is .Some(m) { .Send(Msg.Scroll(move m)) } else {
             match i.kind {
-                .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext })
+                .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext: Extent { x: i.rect.x + caret.0, y: i.rect.y + look.clamp_f(caret.1, 0.0, height), ..ext } })
                 .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
-                .Down { button, clicks } => if button is .Left && x < RUN_W && run_at(near.runs, line) is .Some(k) { .Send(Msg.Act { run: near.runs[k].run.clone(), arg: near.runs[k].arg.clone(), confirm: "", owner: .None }) } else if button is .Left { .Send(Msg.Press { line, cell, clicks, mods: i.mods, gutter: x < gutter - 10.0 }) } else { .Pass }
+                .Down { button, clicks } => if button is .Left && x < RUN_W && run_at(near.runs, line) is .Some(k) { .Send(Msg.Act { run: near.runs[k].run.clone(), arg: near.runs[k].arg.clone(), confirm: "", owner: .None }) } else if button is .Left { .Send(Msg.Press { line, cell, clicks, mods: i.mods, gutter: x < gutter - 10.0 }) } else if button is .Right { .Send(Msg.CodeMenu { line, cell, x: i.rect.x + x, y: i.rect.y + y }) } else { .Pass }
                 .Move => if e.selecting { .Send(Msg.DragTo { line, cell, ext }) } else { .Pass }
                 .Up { button: _ } | .Cancel => .Send(Msg.Release)
                 .Wheel { dx, dy, precise: _ } => {
@@ -262,7 +267,7 @@ fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width
         match i.kind {
             .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext })
             .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
-            .Down { button, clicks: _ } => if button is .Left && i.y < room && pageview.pick_at(l.hits, l.top, i.x, i.y) is .Some(k) { .Send(Msg.PickFrom(move k)) } else if button is .Left && i.y < room && pageview.hit_at(l.hits, i.x, i.y) is .Some(m) { .Send(press_on(move m, owner, l.top, if foot is .None && i.y > room - FOOT { i.y - (room - FOOT) } else { 0.0 }, d.follows)) } else if button is .Left { .Send(Msg.Touch) } else { .Take }
+            .Down { button, clicks: _ } => if button is .Left && i.y < room && pageview.pick_at(l.hits, l.top, i.x, i.y) is .Some(k) { .Send(Msg.PickFrom(move k)) } else if button is .Left && i.y < room && pageview.hit_at(l.hits, i.x, i.y) is .Some(m) { .Send(press_on(move m, owner, l.top, if foot is .None && i.y > room - FOOT { i.y - (room - FOOT) } else { 0.0 }, d.follows)) } else if button is .Left { .Send(Msg.Touch) } else if button is .Right && i.y < room && pageview.hit_at(l.hits, i.x, i.y) is .Some(.Run { run, arg, stays: _ }) { .Send(Msg.PageMenu { run, arg, x: i.rect.x + i.x, y: i.rect.y + i.y }) } else { .Take }
             .Wheel { dx: _, dy, precise: _ } => .Send(Msg.Scroll(at_end(.To { what: "", top: look.clamp_f(l.top + dy, 0.0, l.end) }, d.follows, l.end)))
             _ => .Pass
         }

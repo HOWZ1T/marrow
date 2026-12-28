@@ -1,0 +1,261 @@
+/// What you do with files in the tree: making, renaming, moving, copying and deleting them. Open tabs go along.
+namespace marrow
+
+/// A file or folder on its way to another place.
+pub struct Carried { path: str, cut: bool }
+
+fn App.offer_file(a: App, path: str, mut o: Offers) needs { std.sys.Fs } {
+    let top = path == a.desk.project.root
+    let dir = top || is_dir(path)
+    let home = if dir { path.clone() } else { words.folder_of(path) }
+    if !dir {
+        o.add(a, "go.file", path, "Open")
+        o.line()
+    }
+    o.add(a, "files.new", home, "New file")
+    o.add(a, "files.folder", home, "New folder")
+    o.line()
+    if !top {
+        o.add(a, "files.cut", path, "Cut")
+        o.add(a, "files.copy", path, "Copy")
+    }
+    if a.carried is .Some(c) { o.add(a, "files.paste", home, "Paste ${words.shorten(words.leaf(c.path), 24)}") }
+    if !top {
+        o.line()
+        o.add(a, "files.rename", path, "Rename")
+        o.add(a, "files.delete", path, "Delete")
+    }
+    o.line()
+    a.offer_path(path, dir, mut o)
+    if dir { o.add(a, "terminal.open", path, "Terminal here") }
+    if !top { o.plugins(a, if dir { "folder" } else { "file" }, path) }
+}
+
+fn is_dir(path: str) -> bool needs { std.sys.Fs } { if (try std.sys.Fs.lstat(path)).ok() is .Some(s) { s.kind is .Dir } else { false } }
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.lstat(path)).is_ok() }
+
+/// The commands about files. Returns false for one that isn't.
+fn App.file_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool needs { std.sys.Fs } {
+    let name = words.leaf(arg)
+    match run {
+        "files.new" | "files.folder" => {
+            let home = if arg.is_empty() { a.desk.project.root.clone() } else { arg.clone() }
+            let inside = if home == a.desk.project.root { "" } else { " in ${a.short_of(home)}" }
+            a.prompt = .Some(if run == "files.new" { commands.Prompt.new("New file$inside", "name.blood", "", 0, "files.make", home) } else { commands.Prompt.new("New folder$inside", "A name", "", 0, "files.make-folder", home) })
+        }
+        "files.rename" => {
+            let dot = if is_dir(arg) { name.len() } else { name.rfind(".") ?? name.len() }
+            a.prompt = .Some(commands.Prompt.new("Rename $name", "A new name", name, if dot == 0 { name.len() } else { dot }, "files.rename-to", arg))
+        }
+        "files.cut" | "files.copy" => {
+            a.carried = .Some(Carried { path: arg.clone(), cut: run == "files.cut" })
+            a.desk.note = "${if run == "files.cut" { "Cut" } else { "Copied" }} $name. Right-click a folder and paste it there."
+        }
+        "files.paste" => a.paste_file(arg)
+        "files.delete" => {
+            let bin: str = if std.os.target() is .Windows { "the Recycle Bin" } else { "the trash" }
+            let open = a.unsaved_in(arg)
+            a.prompt = .Some(commands.Prompt.sure("Delete $name?", "${if is_dir(arg) { "The folder and everything in it go" } else { "It goes" }} to $bin.${if open.is_empty() { "" } else { " $open has changes that aren't saved, and those are lost." }}", "Delete", "files.bin", arg))
+        }
+        "files.show" => asks.push(.Reveal(arg.clone()))
+        "files.reveal" => a.show_in_tree(arg)
+        _ => return false
+    }
+    true
+}
+
+/// The first open file with unsaved work at a path or in it.
+fn App.unsaved_in(a: App, path: str) -> str {
+    for d in a.desk.editor.docs { if !d.read_only && d.buf.is_dirty() && holds_path(path, d.path) { return d.name.clone() } }
+    ""
+}
+
+/// Whether a path is this one or below it.
+fn holds_path(top: str, path: str) -> bool { path == top || path.starts_with("$top/") }
+
+/// Why something can't be called this, or nothing. Names follow the strictest system, so that a project works on every one.
+pub fn bad_name(name: str) -> str {
+    if name.is_empty() { return "Write a name first" }
+    if name == "." || name == ".." { return "That's not a name" }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c < 32 || c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*' || c == '\\' || c == '/' { return "A name can't have < > : \" / \\ | ? or * in it" }
+    }
+    if name.ends_with(".") || name.ends_with(" ") { return "Windows doesn't allow a name that ends in a dot or a space" }
+    let stem = std.text.upper(name[0..(name.find(".") ?? name.len())])
+    for r in ["CON", "PRN", "AUX", "NUL"] { if stem == r { return "Windows keeps $stem for itself" } }
+    if stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.byte(3) >= '1' && stem.byte(3) <= '9' { return "Windows keeps $stem for itself" }
+    ""
+}
+
+/// A name was typed for one of the commands above. Returns why it can't be, or nothing.
+fn App.file_named(mut a: App, run: str, arg: str, text: str, mut asks: Vec<Ask>) -> str needs { std.sys.Fs } {
+    if run == "files.bin" {
+        asks.push(.Bin(arg.clone()))
+        return ""
+    }
+    if run == "files.destroy" {
+        let gone = if is_dir(arg) { (try std.sys.Fs.remove_tree(arg)).is_ok() } else { (try std.sys.Fs.remove(arg)).is_ok() }
+        if !gone { return "It can't be deleted. Another program may be using it." }
+        a.file_gone(arg)
+        return ""
+    }
+    // A new file can name the folders it goes in.
+    let parts = words.slashes(text).split("/")
+    if run == "files.rename-to" && parts.len() > 1 { return "A name can't have / in it. Cut and paste moves a file." }
+    for p in parts { if !bad_name(p).is_empty() { return bad_name(p) } }
+    match run {
+        "files.make" => {
+            let path = std.path.join(arg, words.slashes(text))
+            if is_there(path) { return "There's something called ${words.leaf(path)} there already" }
+            if (try std.sys.Fs.make_dir_all(words.folder_of(path))).is_err() || (try std.sys.write_text(path, first_text(path))).is_err() { return "It can't be written there" }
+            a.tree_changed(path)
+            if a.open_file(path) { a.desk.editor.go(2, 0) }
+            a.desk.recheck = path.ends_with(".blood")
+        }
+        "files.make-folder" => {
+            let path = std.path.join(arg, words.slashes(text))
+            if is_there(path) { return "There's something called ${words.leaf(path)} there already" }
+            if (try std.sys.Fs.make_dir_all(path)).is_err() { return "It can't be made there" }
+            a.tree_changed(std.path.join(path, "x"))
+        }
+        "files.rename-to" => {
+            let to = std.path.join(words.folder_of(arg), text)
+            if to == arg { return "" }
+            // Only the size of the letters may differ, which some systems take for the same name.
+            if is_there(to) && std.text.lower(to) != std.text.lower(arg) { return "There's something called $text there already" }
+            if (try std.sys.Fs.rename(arg, to)).is_err() { return "It can't be renamed. Another program may be using it." }
+            a.file_moved(arg, to)
+            a.desk.note = "${words.leaf(arg)} is called $text now"
+        }
+        _ => {}
+    }
+    ""
+}
+
+/// What a new Blood file starts with: the namespace of the files beside it.
+fn first_text(path: str) -> str needs { std.sys.Fs } {
+    if !path.ends_with(".blood") || words.leaf(path) == "package.blood" || words.leaf(path) == "workspace.blood" { return "" }
+    let home = words.folder_of(path)
+    // From the folder up, as far as the package goes.
+    for _ in 0..6u64 {
+        for e in std.sys.Fs.list(home) ?? [] {
+            if !(e.kind is .File) || !e.name.ends_with(".blood") { continue }
+            for l in textbuf.split_lines(std.sys.Fs.read_text(std.path.join(home, e.name)) ?? "") { if l.starts_with("namespace ") { return "${l.trim_end()}\n\n" } }
+        }
+        if is_there(std.path.join(home, "package.blood")) { break }
+        home = words.folder_of(home)
+    }
+    ""
+}
+
+/// Show a file in the tree, with the folders around it open.
+fn App.show_in_tree(mut a: App, path: str) needs { std.sys.Fs } {
+    a.tree_changed(path)
+    a.desk.panels.reveal(mut a.settings.layout, "files")
+    a.rebuild()
+    for k in 0..a.desk.panels.list.len() {
+        if a.desk.panels.list[k].id != "files" { continue }
+        for i in 0..a.desk.panels.list[k].shown.len() { if a.desk.panels.list[k].rows[a.desk.panels.list[k].shown[i]].id == path { a.desk.panels.list[k].top = (if i > 6 { i - 6 } else { 0 }).to_f32() } }
+    }
+}
+
+/// Read the tree again, and open the folders that lead to a path.
+fn App.tree_changed(mut a: App, path: str) needs { std.sys.Fs } {
+    refresh_tree(mut a.desk.project.tree, a.desk.project.root)
+    let i: u64 = 0
+    while i < a.desk.project.tree.len() {
+        if a.desk.project.tree[i].dir && !a.desk.project.tree[i].open && path.starts_with("${a.desk.project.tree[i].path}/") { toggle_dir(mut a.desk.project.tree, i) }
+        i += 1
+    }
+}
+
+/// A file or folder has another path now, and the tabs that show it go along.
+fn App.file_moved(mut a: App, from: str, to: str) needs { std.sys.Fs } {
+    for i in 0..a.desk.editor.docs.len() {
+        if a.desk.editor.docs[i].read_only || !holds_path(from, a.desk.editor.docs[i].path) { continue }
+        let old = a.desk.editor.docs[i].path.clone()
+        let new = "$to${old[from.len()..old.len()]}"
+        a.tell_all("closed", old)
+        a.desk.editor.moved(i, new)
+        a.tell_all("opened", new)
+    }
+    for i in 0..a.desk.back.len() { if holds_path(from, a.desk.back[i].path) { a.desk.back[i].path = "$to${a.desk.back[i].path[from.len()..a.desk.back[i].path.len()]}" } }
+    a.tree_changed(to)
+    a.desk.recheck = true
+}
+
+/// A file or folder is gone, and so are the tabs that showed it.
+fn App.file_gone(mut a: App, path: str) needs { std.sys.Fs } {
+    let i = a.desk.editor.docs.len()
+    while i > 0 {
+        i -= 1
+        if a.desk.editor.docs[i].read_only || !holds_path(path, a.desk.editor.docs[i].path) { continue }
+        let old = a.desk.editor.docs[i].path.clone()
+        a.tell_all("closed", old)
+        a.desk.editor.remove(i)
+    }
+    if a.carried is .Some(c) && holds_path(path, c.path) { a.carried = .None }
+    a.tree_changed(path)
+    a.desk.recheck = true
+    a.desk.note = "Deleted ${words.leaf(path)}"
+}
+
+/// The system was asked to put something in its bin. When it can't, that takes another question.
+fn App.binned(mut a: App, path: str, ok: bool) needs { std.sys.Fs } {
+    if ok && !is_there(path) { return a.file_gone(path) }
+    a.prompt = .Some(commands.Prompt.sure("Delete ${words.leaf(path)} for good?", "It can't go to ${if std.os.target() is .Windows { "the Recycle Bin" } else { "the trash" }} from here, so there's no way back.", "Delete for good", "files.destroy", path))
+}
+
+/// Put what was cut or copied in a folder.
+fn App.paste_file(mut a: App, home: str) needs { std.sys.Fs } {
+    let c = a.carried ?? return
+    let c = Carried { path: c.path.clone(), cut: c.cut }
+    let name = words.leaf(c.path)
+    if !is_there(c.path) {
+        a.carried = .None
+        a.desk.note = "$name isn't there any more"
+        return
+    }
+    if is_dir(c.path) && holds_path(c.path, home) {
+        a.desk.note = "A folder can't go into itself"
+        return
+    }
+    let to = std.path.join(home, name)
+    if c.cut {
+        if to == c.path { return }
+        if is_there(to) {
+            a.desk.note = "There's something called $name there already"
+            return
+        }
+        if (try std.sys.Fs.rename(c.path, to)).is_err() {
+            a.desk.note = "$name can't be moved. Another program may be using it, or it's on another drive."
+            return
+        }
+        a.carried = .None
+        a.file_moved(c.path, to)
+        a.desk.note = "Moved $name"
+        return
+    }
+    let dot = name.rfind(".") ?? 0
+    let (stem, end) = if !is_dir(c.path) && dot > 0 { (name[0..dot].clone(), name[dot..name.len()].clone()) } else { (name.clone(), "") }
+    let n: u64 = 1
+    while is_there(to) {
+        to = std.path.join(home, "$stem copy${if n > 1 { " $n" } else { "" }}$end")
+        n += 1
+    }
+    let left = copy_all(c.path, to)
+    a.tree_changed(to)
+    a.desk.recheck = true
+    a.desk.note = if left == 0 { "Copied to ${a.short_of(to)}" } else { "Copied to ${a.short_of(to)}, but ${if left == 1 { "1 file" } else { "$left files" }} couldn't be" }
+}
+
+/// Copy a file, or a folder with what's in it. Links stay behind. Returns how many files didn't make it.
+fn copy_all(from: str, to: str) -> u64 needs { std.sys.Fs } {
+    if !is_dir(from) { return if (try std.sys.Fs.copy_file(from, to)).is_ok() { 0 } else { 1 } }
+    if (try std.sys.Fs.make_dir_all(to)).is_err() { return 1 }
+    let left: u64 = 0
+    for e in std.sys.Fs.list(from) ?? [] { if e.kind is .Dir | .File { left += copy_all(std.path.join(from, e.name), std.path.join(to, e.name)) } else { left += 1 } }
+    left
+}

@@ -37,7 +37,7 @@ fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
                 ("markdown.preview", "Markdown: Preview", "")
                 ("markdown.tab", "Markdown: Open the preview in a tab", "")
             ]
-            for c in list { out.push(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Markdown" }) }
+            for c in list { out.push(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Markdown", offer: if c.0 == "markdown.split" || c.0 == "markdown.preview" || c.0 == "markdown.tab" { ["file", "tab"] } else { [] }, lang: "md" }) }
             if is_markdown(e.path) { for a in s.front(e.path) { out.push(a.clone()) } }
             out
         }

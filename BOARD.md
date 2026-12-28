@@ -12,10 +12,6 @@ Nothing right now.
 
 ### Next
 
-- [ ] **Right-click menus** that fit what's under the pointer, and that plugins can add to.
-  - In code: go to definition, find usages, rename, and the actions that fit there.
-  - In the file tree: new, rename, cut, copy, paste, delete, and leave out of coverage or count again.
-  - On tabs, definitions, problems, tests, proposals and projects: what you can do with each.
 - [ ] **Tooltips.** Rest the pointer on a button, a symbol, a tab or a mark in the margin, and a small note says what it does
   and which key does the same. Plugins can give their buttons one too.
 - [ ] **Tasks across projects.** One task that covers several projects, such as a library and the program that uses it. The
@@ -26,7 +22,6 @@ Nothing right now.
 - [ ] **Folding.** Fold any scope away: a function, a block, a test, a type or a run of comments. An arrow beside its first line,
   a mark where lines are hidden, and shortcuts to fold one, everything inside it, or the whole file.
 - [ ] **Rename fields and variants.** Blood's language server doesn't follow those, so it takes the compiler's complaints to find them.
-- [ ] **New, rename, move and delete files**, from the file tree and the File menu.
 - [ ] **Docs where you need them.** A function's doc comment shown as formatted text: when you point at its name, and in place
   of the raw comment lines above it if you like.
 - [ ] **Completion.** Names, fields and methods as you type, with their docs.
@@ -57,6 +52,9 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Right-click menus and file actions.** A right press on code, a file, a tab, a definition, a problem, a test, a project, an agent
+  or a panel's title offers what fits there, and plugins add to it. Files can be made, renamed, moved, copied, deleted to the
+  Recycle Bin, and left out of coverage from the tree. `done/right-click`
 - [x] **Rename across files.** `F2` gives a function, type, constant, method or local name another name everywhere it's used. The
   project is checked right after, and one command takes it all back. `done/rename`
 - [x] **Go to definition and find usages.** `F12` or `Ctrl` and a press goes to where a name is defined, in any file, and `Shift+F12` lists

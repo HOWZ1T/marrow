@@ -49,6 +49,8 @@ pub struct Desk {
     /// The last rename, to take back, and a check that something asked for between frames.
     renamed: Option<Renaming> = .None
     recheck: bool = false
+    /// What a question is about to run, and for which plugin.
+    asked_for: Option<(str, Option<u64>)> = .None
 
     /// The first check has been asked for.
     started: bool = false
@@ -95,6 +97,7 @@ pub fn App.desk_at(a: App, root: str) -> Option<u64> {
 pub fn App.bring(mut a: App, id: u64) needs { std.sys.Fs } {
     a.home = .None
     a.menu = .None
+    a.context = .None
     a.finder = .None
     a.prompt = .None
     if id == a.front { return }
@@ -273,9 +276,15 @@ fn work_of(d: Desk) -> Vec<marrow_plugin.Row> {
                 r.buttons[b].arg = "${d.id}:$k:$i:$b"
                 r.buttons[b].run = "work.press"
             }
+            for b in 0..r.menu.len() {
+                r.menu[b].arg = "${d.id}:$k:$i:$b:menu"
+                r.menu[b].run = "work.press"
+            }
             let same: Option<u64> = .None
             if r.indent == 0 && !r.id.is_empty() { for j in 0..before { if out[j].indent == 0 && out[j].id == r.id { same = .Some(j) } } }
             if same is .Some(j) {
+                // What both offer is in the menu, whoever waits.
+                for m in r.menu { out[j].menu.push(m.clone()) }
                 if !waits(r.dot) || out[j].dot == "call" { continue }
                 out[j].detail = if waits(out[j].dot) && !out[j].detail.is_empty() { "${out[j].detail}, ${r.detail}" } else { r.detail.clone() }
                 out[j].dot = if out[j].dot == "bad" { "bad" } else { r.dot.clone() }
@@ -327,9 +336,11 @@ fn App.open_work(mut a: App, arg: str, mut asks: Vec<Ask>) needs { std.sys.Fs } 
     let i = words.number(parts[2]) ?? return
     if k >= a.desk.work.len() || i >= a.desk.work[k].rows.len() { return }
     let (run, what, owner) = (a.desk.work[k].rows[i].run.clone(), a.desk.work[k].rows[i].arg.clone(), a.desk.work[k].owner)
-    if parts.len() > 3 && words.number(parts[3]) is .Some(b) && b < a.desk.work[k].rows[i].buttons.len() {
-        run = a.desk.work[k].rows[i].buttons[b].run.clone()
-        what = a.desk.work[k].rows[i].buttons[b].arg.clone()
+    if parts.len() > 3 && words.number(parts[3]) is .Some(b) {
+        let list = if parts.len() > 4 { a.desk.work[k].rows[i].menu.clone() } else { a.desk.work[k].rows[i].buttons.clone() }
+        if b >= list.len() { return }
+        run = list[b].run.clone()
+        what = list[b].arg.clone()
     }
     if !run.is_empty() { a.act(run, what, .Some(owner), mut asks, Extent {}) }
 }

@@ -52,6 +52,8 @@ pub enum Msg {
     Scroll(look.ScrollMsg)
     Tab(u64)
     Close(u64)
+    /// A right press that no program wants. The place is in the window.
+    Menu { x: f32, y: f32 }
 }
 
 /// Something only the shell can do.
@@ -252,7 +254,6 @@ pub fn Terms.update(mut t: Terms, move msg: Msg) -> Option<Wish> {
                 t.list[i].mouse(button, .Press, row, col, mods)
                 return .None
             }
-            if button is .Right { return .Some(Wish.Paste) }
             if !(button is .Left) { return .None }
             if mods.cmd && clicks < 2 && t.list[i].link_at(row, col) is .Some(w) { return .Some(w) }
             let at = t.list[i].point(row, col)
@@ -301,6 +302,12 @@ fn Term.mouse(mut t: Term, button: ui.Button, action: vt.MouseAction, row: u64, 
     let bytes = t.screen.encode_mouse(vt.MouseEvent { button: b, action, mods: held(mods), col, row })
     t.out.push_bytes(bytes.view_of())
 }
+
+/// Whether the program in front hears the mouse.
+pub fn Terms.hears_mouse(t: Terms) -> bool { if t.front() is .Some(i) { !(t.list[i].screen.modes().mouse_tracking is .None) } else { false } }
+
+/// What's selected in front, or nothing.
+pub fn Terms.picked(t: Terms) -> str { if t.front() is .Some(i) { if t.list[i].screen.selection() is .Some(_) { t.list[i].screen.selected_text() } else { "" } } else { "" } }
 
 /// How far down the oldest line the window starts.
 fn Term.top(t: Term) -> u64 { t.screen.scrollback_len() - t.screen.viewport_offset() }

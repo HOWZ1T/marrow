@@ -146,7 +146,7 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
     }
     match act.verb {
         "command" => {
-            let c = commands.Command { id: act.id.clone(), label: act.title.clone(), keys: act.keys.clone(), menu: act.menu.clone(), owner: .Some(i) }
+            let c = commands.Command { id: act.id.clone(), label: act.title.clone(), keys: act.keys.clone(), menu: act.menu.clone(), offer: act.offer.clone(), lang: act.lang.clone(), other: act.text.clone(), others: act.args.clone(), owner: .Some(i) }
             let at: Option<u64> = .None
             for k in 0..a.desk.plugin_commands.len() { if a.desk.plugin_commands[k].id == act.id { at = .Some(k) } }
             if at is .Some(k) { a.desk.plugin_commands[k] = move c } else {

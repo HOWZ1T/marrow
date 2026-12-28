@@ -179,6 +179,12 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             if s.at != e.arg { s.choose(e.arg) }
             s.both("show", "")
         }
+        "review.end" => {
+            if s.at != e.arg { s.choose(e.arg) }
+            s.screen.finishing = true
+            s.sum_up()
+            s.both("show", "top")
+        }
         "review.show" => {
             if s.open() is .None { return [note("Open a proposal in the Review panel first")] }
             // Asked for by name, a piece you've seen shows its code.
@@ -1174,7 +1180,7 @@ fn State.panel(s: State) -> marrow_plugin.Act {
     let rows: Vec<marrow_plugin.Row> = []
     for p in s.list {
         let on = p.id == s.at
-        rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), open: .Some(on), run: "review.open", arg: p.id.clone() })
+        rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), open: .Some(on), run: "review.open", arg: p.id.clone(), menu: menu_of(p) })
         if !on { continue }
         rows.push(marrow_plugin.Row { indent: 1, buttons: [
             marrow_plugin.Button { label: "Review", run: "review.show" }
@@ -1206,12 +1212,31 @@ fn summary_line(all: Vec<Piece>, looks: Vec<Look>) -> str {
     if left == 0 { "All ${count(all.len(), "change")} seen" } else if left == all.len() { count(left, "change") } else { "$left of ${count(all.len(), "change")} left to see" }
 }
 
+/// What there is to do with a proposal.
+fn menu_of(p: Proposal) -> Vec<marrow_plugin.Button> {
+    [
+        marrow_plugin.Button { label: "Review", run: "review.go", arg: p.id.clone() }
+        marrow_plugin.Button { label: "Finish", run: "review.end", arg: p.id.clone() }
+        marrow_plugin.Button { label: "Terminal in the copy", run: "terminal.open", arg: p.copy.clone() }
+        marrow_plugin.Button { label: "Open the copy as a project", run: "project.open", arg: p.copy.clone() }
+        marrow_plugin.Button { label: "Copy the copy's path", run: "clip.copy", arg: p.copy.clone() }
+        marrow_plugin.Button { label: "Delete", run: "review.delete", arg: p.id.clone(), confirm: "The proposal and its copy go, and that can't be undone. What you accepted stays." }
+    ]
+}
+
 fn piece_row(q: Piece, seen: bool) -> marrow_plugin.Row {
     let (mark, tone) = match q.what { .New => ("A", "good"), .Removed => ("D", "bad"), .Moved => ("R", "accent"), _ => ("M", "warn") }
     marrow_plugin.Row {
         text: q.name.clone(), detail: if q.path == q.name { "" } else { leaf(q.path) }
         mark: if seen { "\u{2713}" } else { mark.clone() }, tone: if seen { "faint" } else { tone.clone() }, indent: 1
         run: "review.show", arg: q.id.clone()
+        menu: if q.what is .Undone { [] } else { [
+            marrow_plugin.Button { label: "Show", run: "review.show", arg: q.id.clone() }
+            marrow_plugin.Button { label: "Accept", run: "review.accept", arg: q.id.clone() }
+            marrow_plugin.Button { label: "Reject", run: "review.reject", arg: q.id.clone() }
+            marrow_plugin.Button { label: "Note", run: "review.note", arg: q.id.clone() }
+            marrow_plugin.Button { label: if seen { "Mark as unseen" } else { "Mark as seen" }, run: "review.seen", arg: q.id.clone() }
+        ] }
     }
 }
 
@@ -1309,7 +1334,7 @@ fn State.work(s: State) -> marrow_plugin.Act {
             let (word, dot) = state_of(t)
             // Its agent is listed with the other project, so there's nothing to say here yet.
             if !p.part_of.is_empty() && t.all == 0 { continue }
-            rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), detail: move word, live: dot == "call", dot: move dot, run: "review.go", arg: p.id.clone(), buttons: [marrow_plugin.Button { label: "Review", run: "review.go", arg: p.id.clone() }] })
+            rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), detail: move word, live: dot == "call", dot: move dot, run: "review.go", arg: p.id.clone(), buttons: [marrow_plugin.Button { label: "Review", run: "review.go", arg: p.id.clone() }], menu: menu_of(p) })
         }
     }
     marrow_plugin.Act { verb: "work", id: "review", rows: move rows }

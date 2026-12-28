@@ -72,3 +72,47 @@ pub fn system_is_solid() -> bool needs { std.sys.Process } {
         }
     }
 }
+
+// ---- files ----
+
+/// Run a program of the system's and wait for it, a while at most. Returns whether it went well.
+fn system_does(line: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(line[0])
+    for i in 1..line.len() { std.sys.arg(mut cmd, line[i]) }
+    std.sys.timeout(mut cmd, 30_000_000_000)
+    let o = (try std.sys.Process.run_status(cmd)).ok() ?? return false
+    o.status == std.sys.Exit.Code { code: 0 }
+}
+
+/// A path in quotes for PowerShell, which takes several signs for a quote.
+pub fn power_quote(path: str) -> str {
+    let out: str = "'"
+    for c in path.chars() {
+        std.text.push_char(mut out, c)
+        if c == '\'' || (c >= 0x2018 && c <= 0x201b) { std.text.push_char(mut out, c) }
+    }
+    out.push("'")
+    out
+}
+
+/// Move a file or a folder to the system's bin. False when there's none, or it wouldn't go.
+fn to_bin(path: str) -> bool needs { std.sys.Process, std.sys.Fs } {
+    match std.os.target() {
+        .Windows => {
+            let what: str = if is_dir(path) { "DeleteDirectory" } else { "DeleteFile" }
+            system_does(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::$what(${power_quote(path.replace("/", "\\"))}, 'OnlyErrorDialogs', 'SendToRecycleBin')"])
+        }
+        .MacOs => system_does(["osascript", "-e", "on run argv", "-e", "tell application \"Finder\" to delete (POSIX file (item 1 of argv))", "-e", "end run", path.clone()])
+        _ => system_does(["gio", "trash", "--", path.clone()]) || system_does(["trash-put", "--", path.clone()])
+    }
+}
+
+/// Show a file in the system's file manager.
+fn reveal(path: str) needs { std.sys.Process } {
+    match std.os.target() {
+        // Explorer says it failed even when it didn't.
+        .Windows => { let _ = system_does(["explorer.exe", "/select,${path.replace("/", "\\")}"]) }
+        .MacOs => { let _ = system_does(["open", "-R", path.clone()]) }
+        _ => { let _ = system_does(["xdg-open", words.folder_of(path)]) }
+    }
+}

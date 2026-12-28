@@ -16,6 +16,8 @@ Marrow is Model, View, Update, in modules:
 Then:
 
 - Everything a user can press runs a command by name through `App.act` (`app/run.blood`). Add features there, not in a view.
+- What a right press offers (`app/context.blood`) is a list of commands with an `arg` for what was pressed. A module says where the press was
+  and no more. Something that can't be undone goes through `Prompt.sure`.
 - Menus and the palette (`app/offers.blood`) only list commands by name. Everything that scrolls uses `look.Scroller`.
 - Several projects can be open (`app/desks.blood`). What belongs to one is in its `Desk`, and `App.desk` is the one at hand.
   Code for one project uses `a.desk` and never asks which one it is. To act on another, `enter` it and `enter` back. Opening,

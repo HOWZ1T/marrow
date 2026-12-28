@@ -132,7 +132,7 @@ for line in sys.stdin:
 | `do` | Does | Fields |
 |---|---|---|
 | `panel` | adds or replaces a panel | `id`, `title`, `slot`, `rows`, `buttons`, `field`, `badge`, `tone`, and `text` to show when it's empty |
-| `command` | adds a command | `id`, `title`, `keys`, `menu` |
+| `command` | adds a command | `id`, `title`, `keys`, `menu`, and `offer` for the places where a right-click shows it. See below |
 | `work` | lists what's going on, such as agents at work, in the **Agents** panel of every open project. Pressing a row goes to this project first | `id`, `rows`. See below |
 | `status` | sets an item in the status bar, or removes it when `text` is empty | `id`, `text`, `tone`, `run` |
 | `marks` | replaces this plugin's marks on one file | `path`, `marks` |
@@ -159,7 +159,7 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
 `blood` does.
 
 - **A row** has `text`, `detail`, `icon`, `mark` (a letter or two), `dot` and `tone` for color,
-  `indent`, `open` for an arrow, `run` and `arg` for a click, and `buttons`. With `live: true` its dot moves: a `call` dot becomes a
+  `indent`, `open` for an arrow, `run` and `arg` for a click, `buttons`, and `menu`: more buttons, for a right-click. With `live: true` its dot moves: a `call` dot becomes a
   ring that turns, and any other calls for attention. With `heading: true` and an `id` it
   starts a group that folds.
 - **An icon** is a small symbol before the text: `struct`, `enum`, `type`, `trait`, `impl`, `service`,
@@ -169,6 +169,10 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
   press goes ahead.
 - **`menu`** puts a command in the menu bar: `File`, `Edit`, `View`, `Go`, `Run`, `Terminal`, `Help`, or a menu of your own. In a
   menu of your own, `Git: Commit` shows as `Commit`.
+- **`offer`** puts a command in right-click menus, for any of `code`, `file`, `folder`, `tab`, `definition`, `test`, `problem` and
+  `project`. Its `arg` is then what was pressed: the full path, the full name of the definition or test, or the problem's text.
+  With `lang`, it's only for files that end in that, such as `md`. For what's listed in `args` it's called `text` instead of its
+  title, such as `Count again`. Send the command again to change that list.
 - **A button** can have an `icon` in place of its label, and `on` when it's the choice in use.
 - **A field** has `hint` and `run`. Enter sends what's typed as `arg`. In a tab it's a box that grows with its text:
   Shift+Enter starts a new line, `label` names its button, `buttons` adds others, `text` is what it starts out with, and
@@ -228,10 +232,12 @@ the heading with that `id`.
 Any of these work in `keys`, in a row or button, and in a plugin's `run`. The ones with an argument need
 one, so they don't suit keys.
 
-- **Files:** `file.save`, `file.close`, `file.reload`, `files.toggle` (folder)
+- **Files:** `file.save`, `file.close`, `file.reload`, `files.toggle` (folder), `files.new` (folder), `files.folder` (folder),
+  `files.rename` (path), `files.delete` (path), `files.cut` (path), `files.copy` (path), `files.paste` (folder), `files.reveal`
+  (path, in the tree), `files.show` (path, in the system's file manager)
 - **Find:** `find.file`, `find.command`, `find.definition`, `find.text`, `find.next`, `find.previous`
-- **Go:** `go.problem`, `go.file` (path), `go.line` (line), `go.place` (`file:line:col`), `go.test` (name)
-- **Edit:** `edit.undo`, `edit.redo`, `edit.cut`, `edit.copy`, `edit.paste`, `edit.comment`,
+- **Go:** `go.definition`, `go.usages`, `go.back`, `go.forward`, `go.problem`, `go.file` (path), `go.line` (line), `go.place` (`file:line:col`), `go.test` (name)
+- **Edit:** `edit.undo`, `edit.redo`, `edit.cut`, `edit.copy`, `edit.paste`, `edit.rename`, `edit.rename-undo`, `edit.comment`,
   `edit.line-up`, `edit.line-down`, `edit.select-line`, `edit.select-all`, `edit.next-match`,
   `edit.cursor-above`, `edit.cursor-below`
 - **View:** `view.side`, `view.bottom`, `view.theme`, `view.light`, `view.system`, `view.glass`, `view.flow`,

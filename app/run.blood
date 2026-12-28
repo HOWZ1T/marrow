@@ -86,7 +86,10 @@ const LAUNCH: [(str, str, str); 7] = [
 ]
 
 /// Commands about the open projects, which `App.desk_act` runs. `project.1` to `project.9` go to one by its place.
-const DESKS: [(str, str, str); 3] = [
+const DESKS: [(str, str, str); 6] = [
+    ("files.new", "New file", "Ctrl+N")
+    ("files.folder", "New folder", "")
+    ("menu.here", "Show what fits at the cursor", "Shift+F10")
     ("project.close", "Close this project", "Ctrl+Shift+W")
     ("project.next", "Next project", "")
     ("project.previous", "Previous project", "")
@@ -123,12 +126,16 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             return
         }
     }
-    if a.launch_act(run, arg, mut asks) || a.seek_act(run) || a.desk_act(run, arg, mut asks) || a.home_act(run, arg, mut asks) || a.terminal_act(run, arg, mut asks) { return }
+    if a.launch_act(run, arg, mut asks) || a.seek_act(run) || a.context_act(run, arg, mut asks) || a.file_act(run, arg, mut asks) || a.desk_act(run, arg, mut asks) || a.home_act(run, arg, mut asks) || a.terminal_act(run, arg, mut asks) { return }
     if run.starts_with("show.") {
         a.desk.panels.show(mut a.settings.layout, run[5..run.len()].clone())
         return
     }
     match run {
+        "menu.here" => if a.desk.editor.has_doc() && !a.desk.editor.on_page() {
+            let items = a.offers_for(.Code { line: 0, cell: 0 })
+            a.context = .Some(commands.ContextAt { x: ext.edit.x, y: ext.edit.y, items: move items })
+        }
         "panel.reveal" => a.desk.panels.reveal(mut a.settings.layout, arg)
         "panel.fold" => a.desk.panels.fold(arg)
         "panel.type" => {

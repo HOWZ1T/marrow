@@ -9,6 +9,12 @@ pub struct Command {
     keys: str = ""
     /// The menu a plugin put it in.
     menu: str = ""
+    /// Where a right press offers it, and only for files that end in this.
+    offer: Vec<str> = []
+    lang: str = ""
+    /// What it's called in place of its label for some of the things it's about, such as `Count again`.
+    other: str = ""
+    others: Vec<str> = []
     owner: Option<u64> = .None
 }
 

@@ -16,6 +16,8 @@ pub struct MenuItem {
     off: bool = false
     /// A line above it.
     gap: bool = false
+    /// What to ask before it goes ahead, when it's something that can't be undone.
+    sure: str = ""
 }
 
 pub struct Menu { title: str, items: Vec<MenuItem> }
@@ -47,9 +49,20 @@ pub fn update_menu(mut at: Option<MenuAt>, list: Vec<Menu>, move msg: MenuMsg) -
     }
 }
 
+/// The next item that can be used, up or down. Where nothing can, there's none.
+fn next_item(items: Vec<MenuItem>, from: Option<u64>, down: bool) -> Option<u64> {
+    let n = items.len()
+    if n == 0 { return .None }
+    let at = from ?? (if down { n - 1 } else { 0 })
+    for _ in 0..n {
+        at = if down { (at + 1) % n } else { (at + n - 1) % n }
+        if !items[at].off { return .Some(at) }
+    }
+    from
+}
+
 fn menu_key(mut open: Option<MenuAt>, list: Vec<Menu>, key: ui.KeyIn) -> Option<(u64, u64)> {
     let .Some(m) = std.mem.take(mut open) else { return .None }
-    let n = list[m.menu].items.len()
     match key {
         .Escape => return .None
         .Left => {
@@ -60,17 +73,7 @@ fn menu_key(mut open: Option<MenuAt>, list: Vec<Menu>, key: ui.KeyIn) -> Option<
             m.menu = (m.menu + 1) % list.len()
             m.item = .None
         }
-        .Down | .Up => {
-            // Skip what can't be used. A menu where nothing can keeps no item.
-            let at = m.item ?? (if key is .Down { n - 1 } else { 0 })
-            for _ in 0..n {
-                at = if key is .Down { (at + 1) % n } else { (at + n - 1) % n }
-                if !list[m.menu].items[at].off {
-                    m.item = .Some(at)
-                    break
-                }
-            }
-        }
+        .Down | .Up => m.item = next_item(list[m.menu].items, m.item, key is .Down)
         .Enter | .Space => if m.item is .Some(i) { return .Some((m.menu, i)) }
         _ => {}
     }
@@ -122,14 +125,17 @@ pub fn draw_menubar(list: Vec<Menu>, at: Option<MenuAt>, p: look.Palette, width:
     v.on_input({ move e => if e.kind is .Down { button: .Left, .. } && title_at(places, e.x) is .Some(i) { .Send(MenuMsg.Open(.Some(i))) } else { .Pass } })
 }
 
-fn menu_width<M>(m: Menu, mut v: ui.View<M>) -> f32 {
+/// How large a list of items is.
+fn menu_size<M>(items: Vec<MenuItem>, mut v: ui.View<M>) -> (f32, f32) {
     let label: f32 = 0.0
     let keys: f32 = 0.0
-    for i in m.items {
+    let tall: f32 = 10.0
+    for i in items {
+        tall += MENU_ROW + (if i.gap { MENU_GAP } else { 0.0 })
         label = std.num.max(label, v.measure_text(i.label, look.face(MENU_FONT)))
         keys = std.num.max(keys, v.measure_text(first_key(i.keys), look.mono(11.5)))
     }
-    std.f32.ceil(label + keys) + (if keys > 0.0 { 66.0 } else { 40.0 })
+    (std.f32.ceil(label + keys) + (if keys > 0.0 { 66.0 } else { 40.0 }), tall)
 }
 
 /// A command can have several keys. A menu has room for the first.
@@ -139,22 +145,14 @@ fn first_key(keys: str) -> str { keys.split(" ")[0].clone() }
 pub fn menu_place<M>(list: Vec<Menu>, at: MenuAt, width: f32, mut v: ui.View<M>) -> ui.Rect {
     if at.menu >= list.len() { return ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
     let places = title_places(list, mut v)
-    let w = menu_width(list[at.menu], mut v)
-    let tall: f32 = 10.0
-    for i in list[at.menu].items { tall += MENU_ROW + (if i.gap { MENU_GAP } else { 0.0 }) }
+    let (w, tall) = menu_size(list[at.menu].items, mut v)
     ui.Rect.new(look.clamp_f(places[at.menu].0, 0.0, std.num.max(width - w - 6.0, 0.0)), MENU_H - 2.0, w, tall)
 }
 
-/// The open menu, over everything, with a sheet below it that catches presses elsewhere.
-pub fn draw_menu(list: Vec<Menu>, at: MenuAt, p: look.Palette, width: f32, mut v: ui.View<MenuMsg>) {
-    if at.menu >= list.len() { return }
-    let places = title_places(list, mut v)
-    let m: view Menu = list[at.menu]
-    let place = menu_place(list, at, width, mut v)
-    let (x, w, tall) = (place.x, place.w, place.h)
-    let solid = p
+/// The items of an open menu, on a sheet of their own.
+fn draw_items(items: Vec<MenuItem>, menu: u64, at: Option<u64>, place: ui.Rect, solid: look.Palette, mut v: ui.View<MenuMsg>) {
+    let (w, tall) = (place.w, place.h)
     let p = solid.on_sheet(.Popup)
-    let veil = v.style(ui.Style { overlay: true })
     let box = v.style(ui.Style { overlay: true, bg: .Some(solid.raised), border: .Some(p.line), border_w: if p.sees { 0.0 } else { 1.0 }, radius: if p.sees { 9.0 } else { 8.0 }, shadow_blur: 26.0, shadow_dy: 9.0, shadow_alpha: if p.sees && !p.light { 0.55 } else { 0.26 }, clip_children: true })
     let on = v.style(ui.Style { bg: .Some(p.select), radius: 5.0, clip_children: true })
     let live = v.style(ui.Style { hover_bg: .Some(p.select), radius: 5.0, clip_children: true })
@@ -162,27 +160,32 @@ pub fn draw_menu(list: Vec<Menu>, at: MenuAt, p: look.Palette, width: f32, mut v
     let name = look.ink(mut v, p.text, look.face(MENU_FONT))
     let off = look.ink(mut v, p.faint, look.face(MENU_FONT))
     let keys = look.ink(mut v, p.muted, look.mono(11.5))
-    v.col("menu-veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: x, top: MENU_H - 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.stack("menu", ui.Box { style: box, ..ui.Box.fixed(w, tall) }) { mut v =>
-            if p.sees { look.draw_sheet(solid, .Popup, place, 9.0, false, mut v) }
+    v.stack("menu", ui.Box { style: box, ..ui.Box.fixed(w, tall) }) { mut v =>
+        if p.sees { look.draw_sheet(solid, .Popup, place, 9.0, false, mut v) }
         v.col("rows", ui.Box { pad: ui.Insets.all(5.0), ..ui.Box.fixed(w, tall) }) { mut v =>
-            for i in 0..m.items.len() {
-                let it: view MenuItem = m.items[i]
-                if it.gap {
-                    v.stack("gap$i", ui.Box.fixed(w - 10.0, MENU_GAP)) { mut v => look.fill(mut v, 6.0, 5.0, w - 22.0, 1.0, p.line) }
-                }
-                v.row_ix(i, ui.Box { h: .Fixed { pt: MENU_ROW }, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: if it.off { dead } else if at.item == .Some(i) { on } else { live } }) { mut v =>
-                    if !it.off { v.on_click(.Pick { menu: at.menu, item: i }) }
+            for i in 0..items.len() {
+                let it: view MenuItem = items[i]
+                if it.gap { v.stack("gap$i", ui.Box.fixed(w - 10.0, MENU_GAP)) { mut v => look.fill(mut v, 6.0, 5.0, w - 22.0, 1.0, p.line) } }
+                v.row_ix(i, ui.Box { h: .Fixed { pt: MENU_ROW }, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: if it.off { dead } else if at == .Some(i) { on } else { live } }) { mut v =>
+                    if !it.off { v.on_click(.Pick { menu, item: i }) }
                     v.text("n", it.label, if it.off { off } else { name })
                     v.space()
                     if !it.keys.is_empty() { v.text("k", first_key(it.keys), keys) }
                 }
             }
         }
-            if p.sees { look.draw_rim(p, w, tall, 9.0, mut v) }
-        }
-        v.on_input({ move e => if e.kind is .Down { .. } { .Take } else { .Pass } })
+        if p.sees { look.draw_rim(p, w, tall, 9.0, mut v) }
     }
+    v.on_input({ move e => if e.kind is .Down { .. } { .Take } else { .Pass } })
+}
+
+/// The open menu, over everything, with a sheet below it that catches presses elsewhere.
+pub fn draw_menu(list: Vec<Menu>, at: MenuAt, p: look.Palette, width: f32, mut v: ui.View<MenuMsg>) {
+    if at.menu >= list.len() { return }
+    let places = title_places(list, mut v)
+    let place = menu_place(list, at, width, mut v)
+    let veil = v.style(ui.Style { overlay: true })
+    v.col("menu-veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: place.x, top: place.y, right: 0.0, bottom: 0.0 } }) { mut v => draw_items(list[at.menu].items, at.menu, at.item, place, p, mut v) }
     let menu = at.menu
     v.on_input({ move e =>
         let over: Option<u64> = if e.y < MENU_H { title_at(places, e.x) } else { .None }
@@ -191,6 +194,50 @@ pub fn draw_menu(list: Vec<Menu>, at: MenuAt, p: look.Palette, width: f32, mut v
             // With a menu open, the others open as the pointer passes over them.
             .Move => if over is .Some(i) && i != menu { .Send(MenuMsg.Open(.Some(i))) } else { .Pass }
             .Down { .. } => .Send(MenuMsg.Open(if over is .Some(i) && i != menu { .Some(i) } else { .None }))
+            .Wheel { .. } => .Take
+            _ => .Pass
+        }
+    })
+}
+
+// ---- where a right press opens one ----
+
+/// The menu that a right press opened, and what it offers there. `x` and `y` are in the window.
+pub struct ContextAt { pub x: f32, pub y: f32, pub items: Vec<MenuItem>, pub item: Option<u64> = .None }
+
+/// Take in one message. An answer is what was picked.
+pub fn update_context(mut at: Option<ContextAt>, move msg: MenuMsg) -> Option<MenuItem> {
+    let .Some(c) = std.mem.take(mut at) else { return .None }
+    match move msg {
+        .Open(_) => return .None
+        .Pick { menu: _, item } => return if item < c.items.len() && !c.items[item].off { .Some(c.items[item].clone()) } else { .None }
+        .Key { key, mods: _ } => match key {
+            .Escape => return .None
+            .Down | .Up => c.item = next_item(c.items, c.item, key is .Down)
+            .Enter | .Space => if c.item is .Some(i) { return .Some(c.items[i].clone()) }
+            _ => {}
+        }
+    }
+    at = .Some(move c)
+    .None
+}
+
+/// Where it goes: down and to the right of the pointer, or the other way where there's no room.
+pub fn context_place<M>(c: ContextAt, width: f32, height: f32, mut v: ui.View<M>) -> ui.Rect {
+    let (w, tall) = menu_size(c.items, mut v)
+    let x = if c.x + w + 6.0 > width { c.x - w } else { c.x }
+    let y = if c.y + tall + 6.0 > height { c.y - tall } else { c.y }
+    ui.Rect.new(std.num.max(x, 6.0), look.clamp_f(y, 6.0, std.num.max(height - tall - 6.0, 6.0)), w, tall)
+}
+
+pub fn draw_context(c: ContextAt, p: look.Palette, width: f32, height: f32, mut v: ui.View<MenuMsg>) {
+    let place = context_place(c, width, height, mut v)
+    let veil = v.style(ui.Style { overlay: true })
+    v.col("menu-veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: place.x, top: place.y, right: 0.0, bottom: 0.0 } }) { mut v => draw_items(c.items, 0, c.item, place, p, mut v) }
+    v.on_input({ move e =>
+        match e.kind {
+            .Key { key, repeat: _ } => .Send(MenuMsg.Key { key, mods: e.mods })
+            .Down { .. } => .Send(MenuMsg.Open(.None))
             .Wheel { .. } => .Take
             _ => .Pass
         }

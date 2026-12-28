@@ -68,6 +68,8 @@ pub fn read(lines: [str]) -> Vec<Word> {
                         i += if long { 3 } else { 1 }
                         last = '"'
                     }
+                    // Two of them stand for one, with nothing special about it.
+                    else if c == '$' && i + 1 < l.len() && l.byte(i + 1) == '$' { i += 2 }
                     else if c == '$' && i + 1 < l.len() && l.byte(i + 1) == '{' {
                         deep.push(.Code)
                         braces.push((false, deep.len()))

@@ -65,6 +65,7 @@ pub fn Terms.draw(t: Terms, by: look.Scroller, c: Cell, p: look.Palette, width: 
         by.paint("terminal", p, mut v)
     }
     let cols = one.shot.size.cols
+    let program = t.hears_mouse()
     let listens = t.selecting || (one.screen.modes().mouse_tracking is .Any | .Button)
     v.on_input({ move e =>
         let row = if e.y > PAD { ((e.y - PAD) / c.h).to_u64() } else { 0 }
@@ -76,6 +77,7 @@ pub fn Terms.draw(t: Terms, by: look.Scroller, c: Cell, p: look.Palette, width: 
             match e.kind {
                 .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: e.mods })
                 .Text { text } => .Send(Msg.Text { text: text.clone() })
+                .Down { button: .Right, .. } if !program || e.mods.shift => .Send(Msg.Menu { x: e.rect.x + e.x, y: e.rect.y + e.y })
                 .Down { button, clicks } => .Send(Msg.Press { row, col, button, clicks, mods: e.mods })
                 .Move => if listens { .Send(Msg.Drag { row, col, mods: e.mods }) } else { .Pass }
                 .Up { button } => .Send(Msg.Release { row, col, button, mods: e.mods })

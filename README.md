@@ -28,8 +28,11 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
   animation. If the system asks for solid windows, there's no glass until you turn it on.
 - **A start screen** with your recent projects, a form for a new one, and settings. Type to search the
   list, or type a folder's path to open it.
+- **Right-click** almost anything for what fits there: code, files, tabs, definitions, problems, tests, projects, agents and panel
+  titles. `Shift+F10` does it at the cursor. Plugins add their own.
 - **Files** on the left, with the open file's **definitions** below them, grouped by type. Each type has
-  its own symbol, and a test's symbol shows how it last went.
+  its own symbol, and a test's symbol shows how it last went. Right-click a file or a folder to make, rename, cut, copy, paste or
+  delete. Open tabs follow a file that moves, and what you delete goes to the Recycle Bin.
 - **Code** in the middle: highlighting, several cursors, undo, find, comment, move lines.
 - **Follow names.** `F12`, or `Ctrl` and a press, goes from a name to its definition, in any file, and `Alt+Left` goes back.
   `Shift+F12` lists every place that uses it. A definition of Blood's own opens to read. `F2` gives a name another name in every
@@ -105,6 +108,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 | Ctrl+S, F5 | Save and check now, check without saving |
 | F8 | Go to the next problem |
 | F12, Shift+F12 | Go to the definition of the name at the cursor, or find its usages |
+| Ctrl+N | New file |
+| Shift+F10 | Show what fits at the cursor, as a right-click does |
 | F2 | Rename what's at the cursor, everywhere |
 | Alt+Left, Alt+Right | Go back, or forward again |
 | Alt+F, Alt+E and so on | Open a menu |

@@ -22,6 +22,9 @@ pub enum Msg {
     Terminal(terminal.Msg)
     CloseAt(u64)
     Menu(commands.MenuMsg)
+    /// A right press on something, with its place in the window, and what's done in the menu that opens there.
+    Right { on: About, x: f32, y: f32 }
+    Context(commands.MenuMsg)
     Find(commands.FinderMsg)
     Prompt(commands.PromptMsg)
     /// Run a command by name. `owner` is the plugin whose panel it came from.
@@ -80,6 +83,9 @@ pub struct App {
     now: i64 = 0
 
     menu: Option<commands.MenuAt> = .None
+    context: Option<commands.ContextAt> = .None
+    /// A file or folder that was cut or copied in the tree.
+    carried: Option<Carried> = .None
     finder: Option<commands.Finder> = .None
     prompt: Option<commands.Prompt> = .None
     /// The last cut or copy, for when there's no window to ask.
@@ -135,6 +141,10 @@ pub enum Ask {
     ReadClip
     /// Open a web page in the browser.
     Url(str)
+    /// Show a file in the system's own file manager.
+    Reveal(str)
+    /// Move a file or a folder to the system's bin.
+    Bin(str)
     /// Open a folder in a window of its own.
     Window(str)
     Check
@@ -291,6 +301,10 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
         if got is .Some((c, chord)) { a.change_keys { mut keys => commands.rebind(mut keys, c, chord) } }
         return
     }
+    if a.context is .Some(_) {
+        a.on_context(.Key { key, mods }, mut asks, ext)
+        return
+    }
     if a.menu is .Some(_) {
         a.on_menu(.Key { key, mods }, mut asks, ext)
         return
@@ -362,6 +376,8 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
                 a.seek(.Definition)
             }
         }
+        .Right { on, x, y } => a.open_context(on, x, y)
+        .Context(m) => a.on_context(move m, mut asks, Extent {})
         .Menu(m) => a.on_menu(move m, mut asks, Extent {})
         .Prompt(m) => a.on_prompt(move m, mut asks)
         .Find(m) => a.on_finder(move m, mut asks, Extent {})

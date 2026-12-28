@@ -29,6 +29,7 @@ fn App.terminal_id(a: App) -> ui.Id {
 /// The node that should hold the keyboard. `ui` takes focus away from whatever an overlay covers,
 /// so an open finder has to listen for itself.
 pub fn focus_id(a: App) -> ui.Id {
+    if a.context is .Some(_) { return ui.key("root").child("context").child("menu-veil") }
     if a.menu is .Some(_) { return ui.key("root").child("menus").child("menu-veil") }
     if a.prompt is .Some(_) { return ui.key("root").child("prompt").child("veil") }
     if a.finder is .Some(_) { return ui.key("root").child("finder").child("veil") }
@@ -129,6 +130,7 @@ fn panes(a: App, mut v: ui.View<Msg>) -> Vec<glass.Pane> {
     for f in a.flats(w, h) { if f.radius > 0.0 { out.push(glass.Pane { dense: f.sheet is .Code, ..pane_at(f.at, f.radius, false) }) } }
     if a.prompt is .Some(f) { out.push(pane_at(f.place(w), look.ROUND, true)) }
     if a.finder is .Some(f) { out.push(pane_at(f.place(w), look.ROUND, true)) }
+    if a.context is .Some(c) { out.push(pane_at(commands.context_place(c, w, h, mut v), 9.0, true)) }
     if a.menu is .Some(at) { out.push(pane_at(commands.menu_place(a.menus(), at, w, mut v), 9.0, true)) }
     out
 }
@@ -218,7 +220,11 @@ fn draw_strip(a: App, p: look.Palette, height: f32, mut v: ui.View<Msg>) {
     v.stack("strip", ui.Box { style: clip, ..ui.Box.fixed(STRIP_W, height) }) { mut v =>
         if !p.sees { look.fill(mut v, STRIP_W - 1.0, 0.0, 1.0, height, p.line) }
         v.col("tiles", ui.Box { w: .Fixed { pt: STRIP_W }, h: .Fill, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
-            for t in a.tiles() { draw_tile(p, t, mut v) }
+            for t in a.tiles() {
+                draw_tile(p, t, mut v)
+                let id = t.id
+                v.on_input({ move e => if e.kind is .Down { button: .Right, .. } { .Send(Msg.Right { on: .Project(id), x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } })
+            }
             let round = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 9.0 })
             let plus = look.ink(mut v, p.muted, look.face(20.0))
             v.row("more", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, align: .Center, justify: .Center }) { mut v =>
@@ -282,6 +288,7 @@ fn from_terminal(move m: terminal.Msg) -> Msg {
         .Key { key, mods } => .Key { key, mods, ext: Extent {} }
         .Text { text } => .Text { text, ext: Extent {} }
         .Scroll(s) => .Scroll(move s)
+        .Menu { x, y } => .Right { on: .Terminal, x, y }
         other => .Terminal(move other)
     }
 }
@@ -296,6 +303,9 @@ fn from_editor(move m: editor.Msg, defs: u64) -> Msg {
         .Act { run, arg, confirm, owner } => .Act { run, arg, confirm, owner }
         .Page { run, arg, owner, top } => .Page { run, arg, owner, top }
         .Send => .Send
+        .TabMenu { tab, x, y } => .Right { on: .Tab(tab), x, y }
+        .CodeMenu { line, cell, x, y } => .Right { on: .Code { line, cell }, x, y }
+        .PageMenu { run, arg, x, y } => .Right { on: .Link { run, arg }, x, y }
         other => .Edit(move other)
     }
 }
@@ -314,6 +324,7 @@ fn from_panels(move m: panels.Msg) -> Msg {
     match move m {
         .Scroll(s) => .Scroll(move s)
         .Act { run, arg, confirm, owner } => .Act { run, arg, confirm, owner }
+        .Menu { panel, on, x, y } => .Right { on: .Panel { panel, on }, x, y }
         other => .Panels(move other)
     }
 }
@@ -351,6 +362,10 @@ fn draw_menus(a: App, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
 fn draw_over(a: App, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
     if a.prompt is .Some(q) { v.scope("prompt", |move m: commands.PromptMsg| -> Msg { .Prompt(move m) }, { mut v => q.draw(p, w, mut v) }) }
     if a.finder is .Some(f) { v.scope("finder", |move m: commands.FinderMsg| -> Msg { .Find(move m) }, { mut v => f.draw(p, w, mut v) }) }
+    if a.context is .Some(c) {
+        let h = v.height()
+        v.scope("context", |move m: commands.MenuMsg| -> Msg { .Context(move m) }, { mut v => commands.draw_context(c, p, w, h, mut v) })
+    }
     if a.menu is .Some(at) {
         let list = a.menus()
         v.scope("menus", |move m: commands.MenuMsg| -> Msg { .Menu(move m) }, { mut v => commands.draw_menu(list, at, p, w, mut v) })

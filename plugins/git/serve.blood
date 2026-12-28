@@ -84,7 +84,7 @@ fn add_commands() needs { std.sys.Stdio } {
         ("git.refresh", "Git: Refresh", "")
         ("git.init", "Git: Create a repository here", "")
     ]
-    for c in list { tell(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Git" }) }
+    for c in list { tell(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Git", offer: match c.0 { "git.diff-file" => ["file", "tab", "code"], "git.stage-file" => ["file", "tab"], _ => [] } }) }
 }
 
 fn Repo.find(mut r: Repo) needs { std.sys.Process } {
@@ -245,7 +245,7 @@ fn Repo.obey(mut r: Repo, e: marrow_plugin.Event) needs { std.sys.Stdio, std.sys
             else { let _ = r.change(["restore", "--staged", "--", e.arg.clone()], "") }
         }
         "git.stage-all" => { let _ = r.change(["add", "-A"], "") }
-        "git.stage-file" => match r.here(e.path) {
+        "git.stage-file" => match r.here(if e.arg.is_empty() { e.path } else { e.arg }) {
             .Some(path) => { let _ = r.change(["add", "-A", "--", path.clone()], "Staged $path") }
             .None => note("Open a file from this repository first")
         }
@@ -253,7 +253,7 @@ fn Repo.obey(mut r: Repo, e: marrow_plugin.Event) needs { std.sys.Stdio, std.sys
         "git.delete" => if r.change(["clean", "-f", "-q", "--", e.arg.clone()], "Deleted ${e.arg}") { tell(marrow_plugin.Act { verb: "reload" }) }
         "git.open" => tell(marrow_plugin.Act { verb: "run", run: "go.file", arg: r.full(e.arg) })
         "git.diff" => if e.arg.len() > 1 { r.diff(e.arg[1..e.arg.len()].clone(), e.arg.starts_with("s")) }
-        "git.diff-file" => match r.here(e.path) {
+        "git.diff-file" => match r.here(if e.arg.is_empty() { e.path } else { e.arg }) {
             .Some(path) => r.diff(path, false)
             .None => note("Open a file from this repository first")
         }

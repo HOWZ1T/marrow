@@ -1,0 +1,301 @@
+/// What a right press offers: the commands that fit what's under the pointer. Each one already has a name, so this only picks
+/// them and says what they're about. Plugins add theirs by naming a place (`Act.offer`), or on their own rows (`Row.menu`).
+namespace marrow
+
+/// What was pressed.
+pub enum About {
+    Code { line: u64, cell: u64 }
+    Tab(u64)
+    /// Something on a page that runs a command.
+    Link { run: str, arg: str }
+    Panel { panel: u64, on: panels.Pressed }
+    Terminal
+    Project(u64)
+}
+
+/// A menu that's being put together. `gap` draws a line above the next item.
+struct Offers { items: Vec<commands.MenuItem> = [], gap: bool = false }
+
+fn Offers.add(mut o: Offers, a: App, run: str, arg: str, label: str) { o.put(commands.MenuItem { run: run.clone(), arg: arg.clone(), label: label.clone(), keys: a.keys_of(run), off: !a.can(run) }) }
+
+fn Offers.put(mut o: Offers, move i: commands.MenuItem) {
+    i.gap = o.gap && !o.items.is_empty()
+    o.gap = false
+    o.items.push(move i)
+}
+
+fn Offers.line(mut o: Offers) { o.gap = true }
+
+/// What plugins offer for a kind of thing. `about` is the file, or the name.
+fn Offers.plugins(mut o: Offers, a: App, kind: str, about: str) {
+    o.line()
+    for c in a.desk.plugin_commands {
+        if !c.offer.contains(kind) || (!c.lang.is_empty() && !((kind == "file" || kind == "tab" || kind == "code") && words.ext_of(words.leaf(about)) == c.lang) && kind != "folder") { continue }
+        let label = if c.others.contains(about) { c.other.clone() } else { short_label(c) }
+        o.put(commands.MenuItem { run: c.id.clone(), arg: about.clone(), label, keys: a.keys_of(c.id), owner: c.owner })
+    }
+}
+
+/// A command's label without the plugin's name before it.
+fn short_label(c: commands.Command) -> str {
+    let cut = c.label.find(": ") ?? return c.label.clone()
+    c.label[(cut + 2)..c.label.len()].clone()
+}
+
+/// Open the menu for what was pressed. Where there's nothing to offer, none opens.
+fn App.open_context(mut a: App, on: About, x: f32, y: f32) needs { std.sys.Fs } {
+    a.menu = .None
+    a.desk.note = ""
+    if on is .Code { line, cell } {
+        a.take_keys()
+        a.desk.editor.point_at(line, cell)
+    }
+    let items = a.offers_for(on)
+    if items.is_empty() { return }
+    a.context = .Some(commands.ContextAt { x, y, items: move items })
+}
+
+pub fn App.offers_for(a: App, on: About) -> Vec<commands.MenuItem> needs { std.sys.Fs } {
+    let o = Offers {}
+    match on {
+        .Code { .. } => a.offer_code(mut o)
+        .Tab(i) => a.offer_tab(i, mut o)
+        .Link { run, arg } => a.offer_link(run, arg, mut o)
+        .Terminal => {
+            o.add(a, "terminal.copy", "", "Copy")
+            o.add(a, "terminal.paste", "", "Paste")
+            o.line()
+            o.add(a, "terminal.new", "", "New terminal")
+            o.add(a, "terminal.close", "", "Close terminal")
+        }
+        .Project(id) => a.offer_project(id, mut o)
+        .Panel { panel, on: .Title } => a.offer_title(panel, mut o)
+        .Panel { panel, on } => a.offer_row(panel, if on is .Row(i) { .Some(i) } else { .None }, mut o)
+    }
+    o.items
+}
+
+fn App.offer_code(a: App, mut o: Offers) {
+    if !a.desk.editor.has_doc() { return }
+    let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
+    let at = d.buf.main().head
+    if d.lang == "blood" {
+        let list = naming.read(d.buf.lines)
+        if naming.at(list, at.line, at.col) is .Some(i) && !naming.is_keyword(list[i].text) && !d.read_only {
+            o.add(a, "go.definition", "", "Go to definition")
+            o.add(a, "go.usages", "", "Find usages")
+            o.add(a, "edit.rename", "", "Rename ${words.shorten(list[i].text, 24)}")
+            o.line()
+        }
+        if outline.def_at(d.defs, at.line) is .Some(k) && !d.read_only {
+            let (from, to) = naming.extent(d.defs, d.buf.lines, k)
+            if at.line >= from && at.line <= to {
+                if d.defs[k].kind is .Test { o.add(a, "test.run", project.test_name(d.defs[k]), "Run this test") }
+                if d.defs[k].kind is .Fn && d.defs[k].name == "main" { o.add(a, "run.program", naming.full_name(d.defs[k]), "Run this program") }
+            }
+            o.line()
+        }
+    }
+    o.add(a, "edit.cut", "", "Cut")
+    o.add(a, "edit.copy", "", "Copy")
+    o.add(a, "edit.paste", "", "Paste")
+    if d.read_only { o.items.retain { i => i.run != "edit.cut" && i.run != "edit.paste" } }
+    o.line()
+    if !d.read_only { o.add(a, "edit.comment", "", "Comment or uncomment") }
+    o.add(a, "edit.select-all", "", "Select all")
+    o.line()
+    for q in a.desk.project.problems { if q.is_in(d.path) && q.line == at.line { o.add(a, "clip.copy", q.message, "Copy the problem") } }
+    if !d.read_only { o.plugins(a, "code", d.path) }
+}
+
+fn App.offer_tab(a: App, i: u64, mut o: Offers) {
+    if i >= a.desk.editor.docs.len() { return }
+    let d: view editor.Doc = a.desk.editor.docs[i]
+    let n = a.desk.editor.docs.len()
+    o.add(a, "tab.close", "$i", "Close")
+    if n > 1 { o.add(a, "tab.others", "$i", "Close the others") }
+    if i + 1 < n { o.add(a, "tab.right", "$i", "Close those to the right") }
+    if n > 1 { o.add(a, "tab.all", "", "Close all") }
+    if d.read_only { return }
+    o.line()
+    a.offer_path(d.path, false, mut o)
+    if d.path.starts_with("${a.desk.project.root}/") { o.add(a, "files.reveal", d.path, "Show in the file tree") }
+    o.plugins(a, "tab", d.path)
+}
+
+/// What there is to do with any path.
+fn App.offer_path(a: App, path: str, _dir: bool, mut o: Offers) {
+    o.add(a, "clip.copy", path, "Copy path")
+    if path.starts_with("${a.desk.project.root}/") { o.add(a, "clip.copy", a.short_of(path), "Copy path in the project") }
+    o.add(a, "files.show", path, if std.os.target() is .Windows { "Show in Explorer" } else if std.os.target() is .MacOs { "Show in Finder" } else { "Show in the file manager" })
+}
+
+fn App.offer_link(a: App, run: str, arg: str, mut o: Offers) {
+    match run {
+        "go.place" | "go.file" => {
+            let path = if run == "go.file" { arg.clone() } else { project.read_place(arg).0 }
+            o.add(a, run, arg, "Open")
+            o.line()
+            a.offer_path(path, false, mut o)
+        }
+        "app.browse" => {
+            o.add(a, run, arg, "Open in the browser")
+            o.add(a, "clip.copy", arg, "Copy address")
+        }
+        _ => {}
+    }
+}
+
+fn App.offer_project(a: App, id: u64, mut o: Offers) {
+    let root: str = ""
+    if a.desk.id == id { root = a.desk.project.root.clone() }
+    for d in a.others { if d.id == id { root = d.project.root.clone() } }
+    if root.is_empty() { return }
+    if id != a.front { o.add(a, "project.go", "$id", "Show") } else {
+        if !a.is_copy() { o.add(a, "agents.new", "", "New agent") }
+        o.add(a, "terminal.new", "", "New terminal")
+        o.add(a, "check.run", "", "Run checks and tests")
+    }
+    o.line()
+    o.add(a, "window.open", root, "Open in a window of its own")
+    a.offer_path(root, true, mut o)
+    if id == a.front { o.plugins(a, "project", root) }
+    o.line()
+    o.add(a, "project.shut", "$id", "Close project")
+}
+
+fn App.offer_title(a: App, k: u64, mut o: Offers) {
+    if k >= a.desk.panels.list.len() { return }
+    let q: view panels.Panel = a.desk.panels.list[k]
+    let now = match a.settings.layout.place(q.id) { .Some((s, _)) => s, .None => q.slot }
+    for (slot, name, label) in [(settings.Slot.Left, "left", "Move to the left"), (settings.Slot.LeftBottom, "left-bottom", "Move to the left, below"), (settings.Slot.Right, "right", "Move to the right"), (settings.Slot.Bottom, "bottom", "Move to the bottom")] {
+        if slot != now { o.add(a, "settings.set", "panel.${q.id}=$name", label) }
+    }
+    o.line()
+    o.add(a, "settings.set", "panel.${q.id}=hidden", "Hide")
+}
+
+fn App.offer_row(a: App, k: u64, row: Option<u64>, mut o: Offers) needs { std.sys.Fs } {
+    if k >= a.desk.panels.list.len() { return }
+    let q: view panels.Panel = a.desk.panels.list[k]
+    if q.id == "files" { return a.offer_file(if row is .Some(i) && i < q.rows.len() { q.rows[i].arg.clone() } else { a.desk.project.root.clone() }, mut o) }
+    let i = row ?? return
+    if i >= q.rows.len() { return }
+    let r: view marrow_plugin.Row = q.rows[i]
+    if r.heading {
+        if !r.id.is_empty() { o.add(a, "panel.fold", panels.fold_key(q.id, r.id), if r.open == .Some(true) { "Fold" } else { "Unfold" }) }
+        return
+    }
+    match q.id {
+        "definitions" => {
+            let line = words.less_one(words.number(r.arg) ?? return)
+            if !a.desk.editor.has_doc() { return }
+            for d in a.desk.editor.docs[a.desk.editor.active].defs {
+                if d.line != line || d.name != r.text { continue }
+                o.add(a, r.run, r.arg, "Go to it")
+                if d.kind is .Test { o.add(a, "test.run", project.test_name(d), "Run") } else if !(d.kind is .Impl) {
+                    o.add(a, "go.name", "$line go.usages", "Find usages")
+                    o.add(a, "go.name", "$line edit.rename", "Rename")
+                }
+                o.line()
+                o.add(a, "clip.copy", naming.full_name(d), "Copy name")
+                o.plugins(a, if d.kind is .Test { "test" } else { "definition" }, naming.full_name(d))
+            }
+        }
+        "problems" => {
+            o.add(a, r.run, r.arg, "Go to it")
+            o.add(a, "clip.copy", "${r.text}\n${r.detail}", "Copy")
+            if q.rows.len() > 1 {
+                let all: str = ""
+                for one in q.rows { all.push("${one.text}\n  ${one.detail}\n") }
+                o.add(a, "clip.copy", all, "Copy all problems")
+            }
+            o.plugins(a, "problem", r.text)
+        }
+        "tests" => {
+            o.add(a, r.run, r.arg, "Go to it")
+            o.add(a, "test.run", r.arg, "Run")
+            if a.desk.project.failed() > 0 { o.add(a, "test.failed", "", "Run those that failed") }
+            o.line()
+            o.add(a, "clip.copy", r.text, "Copy name")
+            if r.dot == "bad" { o.add(a, "clip.copy", "${r.text}\n${r.detail}", "Copy what it said") }
+            o.plugins(a, "test", r.arg)
+        }
+        "usages" => {
+            o.add(a, r.run, r.arg, "Go to it")
+            o.add(a, "clip.copy", r.text, "Copy line")
+        }
+        _ => {
+            // A plugin's row says itself what it offers. Its buttons are always among that.
+            if q.id == "agents" && !r.run.is_empty() { o.put(commands.MenuItem { run: r.run.clone(), arg: r.arg.clone(), label: "Open", owner: q.owner }) }
+            for list in [r.menu.clone(), r.buttons.clone()] { for b in list { if !(o.items.any { i => i.label == b.label }) { o.put(commands.MenuItem { run: b.run.clone(), arg: b.arg.clone(), label: b.label.clone(), owner: q.owner, sure: b.confirm.clone() }) } } }
+        }
+    }
+}
+
+/// Pass a message to the menu, and run what was picked.
+fn App.on_context(mut a: App, move m: commands.MenuMsg, mut asks: Vec<Ask>, ext: Extent) needs { std.sys.Fs } {
+    let i = commands.update_context(mut a.context, move m) ?? return
+    a.desk.note = ""
+    // One that wants a second press asks here, since the menu is gone by then.
+    if !i.sure.is_empty() {
+        a.prompt = .Some(commands.Prompt.sure("${i.label}?", i.sure, i.label, "@run", i.arg))
+        a.desk.asked_for = .Some((i.run.clone(), i.owner))
+        return
+    }
+    a.act(i.run, i.arg, i.owner, mut asks, ext)
+}
+
+/// Commands that only such menus have. Returns false for one that isn't.
+fn App.context_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool needs { std.sys.Fs } {
+    match run {
+        "tab.close" | "tab.others" | "tab.right" | "tab.all" => {
+            let k = words.number(arg) ?? 0
+            let _ = a.save_all()
+            if run == "tab.close" {
+                close_tab(mut a, k)
+                return true
+            }
+            let kept = if k < a.desk.editor.docs.len() { a.desk.editor.docs[k].path.clone() } else { "" }
+            let i = a.desk.editor.docs.len()
+            let left: str = ""
+            while i > 0 {
+                i -= 1
+                if (run == "tab.others" && i == k) || (run == "tab.right" && i <= k) { continue }
+                // What isn't saved stays, so nothing is lost by the way.
+                if a.desk.editor.docs[i].buf.is_dirty() { left = a.desk.editor.docs[i].name.clone() } else { close_tab(mut a, i) }
+            }
+            if !left.is_empty() { a.desk.note = "$left has unsaved changes, so it's still open" }
+            if run != "tab.all" { let _ = a.desk.editor.front(kept) }
+        }
+        // A command about the definition on a line: `12 go.usages`.
+        "go.name" => {
+            let cut = arg.find(" ") ?? return true
+            let line = words.number(arg[0..cut]) ?? return true
+            if !a.desk.editor.has_doc() { return true }
+            let col: Option<u64> = .None
+            for d in a.desk.editor.docs[a.desk.editor.active].defs { if d.line == line { col = naming.site(d, a.desk.editor.docs[a.desk.editor.active].buf.lines[line]) } }
+            a.take_keys()
+            a.desk.editor.go(line, col ?? 0)
+            return a.seek_act(arg[(cut + 1)..arg.len()])
+        }
+        "terminal.copy" => {
+            let text = a.desk.terms.picked()
+            if text.is_empty() { a.desk.note = "Nothing is selected in the terminal" } else {
+                asks.push(.WriteClip(text))
+                a.desk.note = "Copied"
+            }
+        }
+        "terminal.paste" => {
+            a.desk.terms.on = true
+            a.desk.panels.typing = ""
+            asks.push(.ReadClip)
+        }
+        "project.shut" => {
+            a.bring(words.number(arg) ?? return true)
+            a.ask_close(mut asks)
+        }
+        _ => return false
+    }
+    true
+}

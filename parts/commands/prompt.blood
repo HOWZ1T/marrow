@@ -13,6 +13,8 @@ pub struct Prompt {
     pub arg: str = ""
     /// Why the last try didn't work.
     pub why: str = ""
+    /// The button that goes ahead, when it's a question and there's nothing to type. `hint` then says more about it.
+    pub yes: str = ""
     priv dragging: bool = false
 }
 
@@ -23,6 +25,7 @@ pub enum PromptMsg {
     Press { col: u64, clicks: u32, mods: ui.Mods }
     Drag(u64)
     Up
+    Yes
     Dismiss
 }
 
@@ -36,9 +39,20 @@ pub fn Prompt.new(title: str, hint: str, text: str, picked: u64, run: str, arg: 
     Prompt { title: title.clone(), hint: hint.clone(), buf: move buf, run: run.clone(), arg: arg.clone() }
 }
 
+/// Ask whether to go ahead with something. `yes` is what the button for that says.
+pub fn Prompt.sure(title: str, more: str, yes: str, run: str, arg: str) -> Prompt { Prompt { title: title.clone(), hint: more.clone(), buf: textbuf.Buffer.from_text(""), run: run.clone(), arg: arg.clone(), yes: yes.clone() } }
+
 /// Take in one message. An answer means it's done, with what was typed or without.
 pub fn Prompt.update(mut p: Prompt, move msg: PromptMsg) -> Option<Prompted> {
+    if !p.yes.is_empty() {
+        return match move msg {
+            .Yes | .Key { key: .Enter, mods: _ } => .Some(Prompted.Done(""))
+            .Dismiss | .Key { key: .Escape, mods: _ } => .Some(Prompted.Closed)
+            _ => .None
+        }
+    }
     match move msg {
+        .Yes => {}
         .Dismiss => return .Some(Prompted.Closed)
         .Text { text } => {
             p.why = ""
@@ -81,7 +95,7 @@ const PROMPT_LINE: f32 = 34.0
 /// Where it is, and how large.
 pub fn Prompt.place(p: Prompt, width: f32) -> ui.Rect {
     let w: f32 = if width < 560.0 { width - 40.0 } else { 520.0 }
-    ui.Rect.new((width - w) / 2.0, 64.0, w, 12.0 + 26.0 + PROMPT_LINE + 8.0 + (if p.why.is_empty() { 0.0 } else { 26.0 }))
+    ui.Rect.new((width - w) / 2.0, 64.0, w, if !p.yes.is_empty() { 124.0 } else { 12.0 + 26.0 + PROMPT_LINE + 8.0 + (if p.why.is_empty() { 0.0 } else { 26.0 }) })
 }
 
 /// How far along the line a column is.
@@ -119,6 +133,16 @@ pub fn Prompt.draw(q: Prompt, p: look.Palette, width: f32, mut v: ui.View<Prompt
         v.stack("prompt", ui.Box { style: box, ..ui.Box.fixed(w, tall) }) { mut v =>
             if p.sees { look.draw_sheet(solid, .Popup, place, look.ROUND, false, mut v) }
             v.col("in", ui.Box { pad: ui.Insets.xy(12.0, 10.0), ..ui.Box.fixed(w, tall) }) { mut v =>
+                if !q.yes.is_empty() {
+                    let ask = look.ink(mut v, p.text, look.strong(14.0))
+                    v.row("ask", ui.Box { h: .Fixed { pt: 28.0 }, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v => v.text("t", q.title, ask) }
+                    v.row("more", ui.Box { h: .Fixed { pt: 28.0 }, pad: ui.Insets.xy(4.0, 0.0) }) { mut v => v.text("t", if q.why.is_empty() { q.hint } else { q.why }, title) }
+                    v.row("buttons", ui.Box { justify: .End, gap: 8.0, w: .Fill, h: .Fixed { pt: 36.0 } }) { mut v =>
+                        look.push_button(p, "no", "Cancel", false, PromptMsg.Dismiss, mut v)
+                        look.push_button(p, "yes", q.yes, true, PromptMsg.Yes, mut v)
+                    }
+                    return
+                }
                 v.row("title", ui.Box { h: .Fixed { pt: 24.0 } }) { mut v => v.text("t", q.title, title) }
                 v.stack("line", ui.Box { style: field, ..ui.Box.fixed(w - 24.0, PROMPT_LINE) }) { mut v =>
                     if to > from { look.round(mut v, 10.0 + std.num.max(from, 0.0), 7.0, to - std.num.max(from, 0.0), PROMPT_LINE - 14.0, p.select, 3.0) }

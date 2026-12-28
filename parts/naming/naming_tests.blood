@@ -13,6 +13,7 @@ test "names are told from comments, quotes, letters and numbers" {
     assert says(read([r##"r"no $x" + r#"no"# + r#test.run(1..n)"##])) == "test .run n "
     assert says(read(["let s = \"\"\"", r"no $yes", "no\"\"\" + z"])) == "let s yes z "
     assert says(read(["\"never closed", "next"])) == "next "
+    assert says(read([r#""$$no $yes""#])) == "yes "
 }
 
 test "a field on its own in a type's braces stands for its value too" {
