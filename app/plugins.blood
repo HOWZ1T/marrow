@@ -132,6 +132,8 @@ pub fn App.tell_edits(mut a: App) -> bool {
 pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     if a.desk.editor.take(i, act) {
         if act.verb == "edit" { a.desk.armed = "" }
+        // A tab that comes to the front is there to be read and typed in.
+        if act.verb == "show" { a.take_keys() }
         a.rebuild()
         return
     }

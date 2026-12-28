@@ -9,6 +9,8 @@ pub struct State {
     root: str = ""
     list: Vec<Agent> = []
     form: Form = Form {}
+    /// The form is showing, as far as anyone knows.
+    asking: bool = false
     /// What's folded out, by the tab it's in.
     looks: Map<str, Look> = Map.new()
     /// The tabs that were opened: the agent, and which of its conversations.
@@ -129,7 +131,7 @@ fn State.keep(mut s: State, i: u64) needs { std.sys.Fs } {
     s.list[i].rec.save(s.store)
 }
 
-fn State.tick(mut s: State) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
+fn State.tick(mut s: State) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Env } {
     s.ticks += 1
     let out: Vec<marrow_plugin.Act> = []
     let i: u64 = 0
@@ -154,6 +156,15 @@ fn State.tick(mut s: State) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
         i += 1
     }
     s.stale = false
+    // Installing an agent takes a while, and the form should notice by itself.
+    if s.asking && s.form.chosen() is .Some(k) && s.form.kinds[k].found.is_empty() {
+        s.form.kinds = kinds(s.config)
+        if !s.form.kinds[k].found.is_empty() {
+            s.form.why = ""
+            out.push(s.show_form("refresh"))
+            out.push(note("${s.form.kinds[k].name} is ready. Write the task to start it."))
+        }
+    }
     s.show_work(mut out)
     out
 }
@@ -223,6 +234,7 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
     match e.run {
         "agents.new" => {
             s.fill_form(e.projects)
+            s.asking = true
             out.push(s.show_form("show"))
         }
         "agents.kind" => {
@@ -430,6 +442,7 @@ fn State.start(mut s: State, task: str, mut out: Vec<marrow_plugin.Act>) needs {
     s.keep(0)
     out.push(marrow_plugin.Act { verb: "clear", id: "agent-new" })
     out.push(marrow_plugin.Act { verb: "close", id: "agent-new" })
+    s.asking = false
     for a in s.post(0) { out.push(a.clone()) }
     s.open(id, "", mut out)
     s.show_work(mut out)

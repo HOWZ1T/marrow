@@ -63,8 +63,12 @@ pub enum Msg {
     /// Run a command by name. `owner` is the plugin whose page or button it came from.
     /// One with a `confirm` text needs a second press.
     Act { run: str, arg: str, confirm: str, owner: Option<u64> }
-    /// The same, for something that unfolds in a page scrolled to `top`. What's in sight stays there.
-    Fold { run: str, arg: str, owner: Option<u64>, top: f32 }
+    /// The same, for a press on the page in front. With `top`, the page stays scrolled there.
+    Page { run: str, arg: str, owner: Option<u64>, top: Option<f32> }
+    /// A press on the page where there's nothing to press.
+    Touch
+    /// Send what's in the box.
+    Send
 }
 
 /// What a command does to the text or the carets.

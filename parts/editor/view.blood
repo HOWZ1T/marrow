@@ -226,8 +226,8 @@ fn draw_page_tab(e: Editor, s: look.Scroller, p: look.Palette, width: f32, heigh
         if foot is .Some(b) {
             match i.kind {
                 .Down { button, clicks } if button is .Left && i.y >= b.top() => {
-                    if b.button_at(i.x, i.y) is .Some(m) { return if m is .Run { run: "@send", .. } { .Send(Msg.Key { key: .Enter, mods: ui.Mods {}, ext }) } else { .Send(press_on(m, owner, l.top, 0.0, d.follows)) } }
-                    return if b.place(d.buf, i.x, i.y) is .Some(at) { .Send(Msg.BoxPress { at, clicks, mods: i.mods }) } else { .Take }
+                    if b.button_at(i.x, i.y) is .Some(m) { return if m is .Run { run: "@send", .. } { .Send(Msg.Send) } else { .Send(press_on(m, owner, l.top, 0.0, d.follows)) } }
+                    return if b.place(d.buf, i.x, i.y) is .Some(at) { .Send(Msg.BoxPress { at, clicks, mods: i.mods }) } else { .Send(Msg.Touch) }
                 }
                 .Move if e.selecting => return if b.place(d.buf, i.x, std.num.max(i.y, b.top())) is .Some(at) { .Send(Msg.BoxDrag(at)) } else { .Take }
                 .Up { button: _ } | .Cancel => return .Send(Msg.Release)
@@ -237,7 +237,7 @@ fn draw_page_tab(e: Editor, s: look.Scroller, p: look.Palette, width: f32, heigh
         match i.kind {
             .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext })
             .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
-            .Down { button, clicks: _ } => if button is .Left && i.y < room && pageview.hit_at(l.hits, i.x, i.y) is .Some(m) { .Send(press_on(move m, owner, l.top, if foot is .None && i.y > room - FOOT { i.y - (room - FOOT) } else { 0.0 }, d.follows)) } else { .Take }
+            .Down { button, clicks: _ } => if button is .Left && i.y < room && pageview.hit_at(l.hits, i.x, i.y) is .Some(m) { .Send(press_on(move m, owner, l.top, if foot is .None && i.y > room - FOOT { i.y - (room - FOOT) } else { 0.0 }, d.follows)) } else if button is .Left { .Send(Msg.Touch) } else { .Take }
             .Wheel { dx: _, dy, precise: _ } => .Send(Msg.Scroll(at_end(.To { what: "", top: look.clamp_f(l.top + dy, 0.0, l.end) }, d.follows, l.end)))
             _ => .Pass
         }
@@ -389,7 +389,7 @@ fn press_on(move m: pageview.Press, owner: Option<u64>, top: f32, lift: f32, fol
     match move m {
         .To(top) => .Scroll(.To { what: "", top })
         // A page that follows its end goes on doing so, unless something unfolds. Any other stays where it is.
-        .Run { run, arg, stays } => if stays || !follows { .Fold { run, arg, owner, top: if stays { top + lift } else { top } } } else { .Act { run, arg, confirm: "", owner } }
+        .Run { run, arg, stays } => .Page { run, arg, owner, top: if stays { .Some(top + lift) } else if follows { .None } else { .Some(top) } }
     }
 }
 

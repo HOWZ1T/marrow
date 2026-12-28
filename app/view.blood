@@ -199,7 +199,8 @@ fn from_editor(move m: editor.Msg, defs: u64) -> Msg {
         .Scroll(s) => .Scroll(move s)
         .CloseAt(i) => .CloseAt(i)
         .Act { run, arg, confirm, owner } => .Act { run, arg, confirm, owner }
-        .Fold { run, arg, owner, top } => .Fold { run, arg, owner, top }
+        .Page { run, arg, owner, top } => .Page { run, arg, owner, top }
+        .Send => .Send
         other => .Edit(move other)
     }
 }

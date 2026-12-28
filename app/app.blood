@@ -25,8 +25,10 @@ pub enum Msg {
     Find(commands.FinderMsg)
     /// Run a command by name. `owner` is the plugin whose panel it came from.
     Act { run: str, arg: str, confirm: str, owner: Option<u64> }
-    /// A press on something in a page that unfolds. The page stays where it is.
-    Fold { run: str, arg: str, owner: Option<u64>, top: f32 }
+    /// A press on a page in a tab. With `top`, the page stays scrolled there.
+    Page { run: str, arg: str, owner: Option<u64>, top: Option<f32> }
+    /// The button of the box below a page.
+    Send
     Run(Cmd)
     /// The window came to the front.
     Focus
@@ -201,6 +203,12 @@ pub fn App.rebuild(mut a: App) {
     a.desk.panels.lay()
 }
 
+/// Typing goes to the tab in front, and no longer to a terminal or a panel's field.
+fn App.take_keys(mut a: App) {
+    a.desk.panels.typing = ""
+    a.desk.terms.on = false
+}
+
 fn count_of(n: u64) -> str { if n > 0 { "$n" } else { "" } }
 
 fn type_into(mut a: App, text: str, ext: Extent) {
@@ -294,10 +302,7 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
         }
         .Text { text, ext } => type_into(mut a, text, ext)
         .Edit(m) => {
-            if m is .Press { .. } | .Tab(_) {
-                a.desk.panels.typing = ""
-                a.desk.terms.on = false
-            }
+            if m is .Press { .. } | .BoxPress { .. } | .Touch | .Tab(_) { a.take_keys() }
             a.desk.editor.update(move m)
         }
         .Menu(m) => a.on_menu(move m, mut asks, Extent {})
@@ -311,8 +316,14 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             close_tab(mut a, i)
         }
         .Act { run, arg, confirm, owner } => press_act(mut a, run, arg, confirm, owner, mut asks)
-        .Fold { run, arg, owner, top } => {
-            a.desk.editor.hold(top)
+        .Send => {
+            a.take_keys()
+            if a.desk.editor.key(.Enter, ui.Mods {}, editor.Extent {}) is .Some(.Act { run, arg, confirm: _, owner }) { a.act(run, arg, owner, mut asks, Extent {}) }
+        }
+        .Page { run, arg, owner, top } => {
+            // Before the command, which may open a terminal that wants the keyboard.
+            a.take_keys()
+            if top is .Some(at) { a.desk.editor.hold(at) }
             press_act(mut a, run, arg, "", owner, mut asks)
         }
         .Run(cmd) => do_cmd(mut a, cmd, mut asks, Extent {})

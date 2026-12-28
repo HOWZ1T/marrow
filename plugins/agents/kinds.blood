@@ -36,6 +36,8 @@ fn kinds(config: str) -> Vec<Kind> needs { std.sys.Fs, std.sys.Env } {
     }
     let windows = std.os.target() is .Windows
     let dirs = (std.sys.Env.var("PATH") ?? "").replace("\\", "/")
+    // Where npm puts programs, which isn't on the PATH of a Marrow that started before Node.js was installed.
+    if windows && std.sys.Env.var("APPDATA") is .Some(d) { dirs.push(";${d.replace("\\", "/")}/npm") }
     for i in 0..out.len() { out[i].found = where_is(out[i].run[0], dirs, windows) }
     out
 }

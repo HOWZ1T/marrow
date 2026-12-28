@@ -143,3 +143,41 @@ test "a plugin's program hears it, answers in whole lines, and says why it ended
         assert left == 0
     }
 }
+
+priv fn away(mut a: App) {
+    if a.desk.terms.list.is_empty() { let _ = a.desk.terms.add("shell", "/p", "") }
+    a.desk.terms.on = true
+    a.desk.panels.reveal(mut a.settings.layout, "terminal")
+}
+
+test "a press in the box or on its page takes the keyboard back from a terminal" {
+    provide { std.sys.MemFs } {
+        let a = with_box()
+        let asks: Vec<Ask> = []
+        away(mut a)
+        assert a.in_terminal()
+        put(mut a, "ls")
+        assert typed(a).is_empty()
+        update(mut a, .Edit(.BoxPress { at: textbuf.Pos { line: 0, col: 0 }, clicks: 1, mods: ui.Mods {} }), mut asks)
+        put(mut a, "Fix it")
+        assert typed(a) == "Fix it"
+        // The page above the box, where there's nothing to press.
+        away(mut a)
+        update(mut a, .Edit(.Touch), mut asks)
+        assert !a.in_terminal()
+        // Its button sends what's typed, wherever the keyboard was.
+        away(mut a)
+        a.desk.outbox = []
+        update(mut a, .Send, mut asks)
+        assert a.desk.outbox.len() == 1 && a.desk.outbox[0].1.contains("Fix it") && !a.in_terminal()
+        // A button on the page can open a terminal, and then that has it.
+        update(mut a, .Page { run: "terminal.run", arg: "npm install", owner: .None, top: .None }, mut asks)
+        assert a.in_terminal()
+        // A tab that a plugin brings up gets it.
+        a.take(0, tab("show"), mut asks)
+        assert !a.in_terminal()
+        away(mut a)
+        a.take(0, tab("refresh"), mut asks)
+        assert a.in_terminal()
+    }
+}
