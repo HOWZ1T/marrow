@@ -60,6 +60,9 @@ pub struct Agent {
     tools: str = ""
     /// The review plugin has been told that it's at work.
     told_busy: bool = false
+    /// What it should know along with your next words, and what that's about, for the conversation.
+    aside: str = ""
+    aside_names: str = ""
 }
 
 pub const CLIENT: acp.Client = acp.Client { name: "marrow", title: "Marrow", version: "0.2.0" }
@@ -136,6 +139,10 @@ fn Agent.speak(mut a: Agent, now: i64) {
         parts.push(q.clone())
     }
     if first { parts.push(a.where_it_is()) }
+    if !a.aside.is_empty() {
+        parts.push(std.mem.take(mut a.aside))
+        a.rec.talks[0].items.push(Item { kind: "note", text: "It was told that you changed ${std.mem.take(mut a.aside_names)}" })
+    }
     a.phase = .Working
     a.trouble = ""
     a.rec.talks[0].state = "running"

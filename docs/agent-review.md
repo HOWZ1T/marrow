@@ -83,8 +83,10 @@ accept it, and your notes are how you talk back.
   version.
 - **Undo** takes back the last accept, as long as you haven't edited that code since. If you have, Marrow shows both.
 - An accepted piece that a later round changes comes back for review.
-- **Fix it yourself**: edit the proposal in the review. The agent is told what you changed. If a later round undoes it,
-  Marrow points it out.
+- **Fix it yourself**: **Edit** opens the definition in the agent's copy, in a tab that says so. Your own files stay as they are.
+  The agent hears what you changed with your next message, whatever that's about, and the conversation says it was told. If it
+  changes the same definition after that, the page points it out and can put yours back.
+- Only what you save in Marrow counts as yours. Anything else that changes a file in the copy is taken for the agent's.
 
 How accepting works underneath: an accepted piece goes into your file and into Marrow's record of how things were at the
 start. So it no longer differs, and shows up again only if the agent changes it again. Rejecting puts the start back into

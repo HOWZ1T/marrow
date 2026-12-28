@@ -20,11 +20,14 @@ pub struct State {
     armed: str = ""
     /// The run of checks and tests that's going on, the proposals that wait for one, and those whose agent is at work.
     trip: Option<Trip> = .None
-    again: Option<Trip> = .None
+    /// One kept input that you asked to replay.
+    rerun: Option<Trip> = .None
     wants: Vec<str> = []
     busy: Set<str> = Set.new()
     /// Those whose agent says when it's at work, so there's no need to guess.
     known: Set<str> = Set.new()
+    /// Files of copies that are open in the editor.
+    watched: Vec<Watched> = []
     /// How every proposal stands, for the list of agents.
     stands: Vec<Stand> = []
     told: str = ""
@@ -65,14 +68,25 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
             out
         }
         // The page goes on to `refresh`, which leaves a closed one closed.
+        "opened" => {
+            s.watch(e.path)
+            []
+        }
+        "closed" => {
+            s.watched.retain { w => w.full != e.path }
+            []
+        }
+        "saved" => s.saved(e.path)
         "tick" | "focus" => {
+            s.glance()
             // Starting an agent makes a proposal too, and that can be for several projects.
             let list = all(s.home, s.root)
             let new = list.len() != s.list.len() || (list.len() > 0 && list[0].id != s.list[0].id)
             s.list = move list
             let told = s.take_left()
             let looked = s.look()
-            let out = if s.see_gate() || looked || told { s.both("refresh", "") } else { [] }
+            let undone = s.see_fixes()
+            let out = if s.see_gate() || looked || told || undone { s.both("refresh", "") } else { [] }
             if new && out.is_empty() { out.push(s.panel()) }
             if s.survey() || new { out.push(s.work()) }
             out
@@ -94,7 +108,7 @@ fn commands() -> Vec<marrow_plugin.Act> {
         ("review.show", "Review: Show the changes", "")
     ]
     // Without a name it isn't in any list, but another plugin can run it.
-    for id in ["review.go", "review.heard", "review.turn"] { out.push(marrow_plugin.Act { verb: "command", id: id.clone() }) }
+    for id in ["review.go", "review.heard", "review.turn", "review.fixes-told"] { out.push(marrow_plugin.Act { verb: "command", id: id.clone() }) }
     for c in list { out.push(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Review" }) }
     out
 }
@@ -133,6 +147,7 @@ fn State.look(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
 fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
     if e.run == "review.heard" { return s.heard(e.arg) }
     if e.run == "review.turn" { return s.turned(e.arg) }
+    if e.run == "review.fixes-told" { return s.fixes_told(e.arg) }
     if e.run.starts_with("review.note") { return s.note(e) }
     match e.run {
         "review.start" => [marrow_plugin.Act { verb: "run", run: "panel.type", arg: "review" }]
@@ -203,6 +218,13 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             s.both("refresh", "")
         }
         "review.replay" => s.replay(e.arg)
+        "review.fix-back" => s.put_back(e)
+        "review.fix-fine" => {
+            s.screen.fixes.retain { f => f.id != e.arg }
+            save_fixes(s.home, s.at, s.screen.fixes)
+            let _ = s.see_fixes()
+            s.both("refresh", "")
+        }
         "review.kept" => {
             if s.screen.open.contains("kept") { let _ = s.screen.open.remove("kept") } else { let _ = s.screen.open.insert("kept") }
             s.both("refresh", "")
@@ -588,6 +610,9 @@ fn State.decide(mut s: State, what: str, picks: Vec<Pick>, theirs: bool) -> Vec<
     let _ = save_looks(s.home, p.id, s.looks)
     // The agent only learns why if you say so.
     if what == "reject" {
+        // Your own changes to it went with the rest.
+        s.screen.fixes.retain { f => !(picks.any { k => k.id == f.id && k.block is .None }) }
+        save_fixes(s.home, p.id, s.screen.fixes)
         let at = s.spot(place)
         s.screen.boxes += 1
         s.screen.writing = .Some(Writing { kind: .Why, at: if at.piece.is_empty() { Spot { name: name.clone(), path: name.clone() } } else { at } })
@@ -669,9 +694,101 @@ fn State.choose(mut s: State, id: str) needs { std.sys.Fs, std.sys.Process } {
     s.screen.gate = if id.is_empty() { Gate {} } else { load_gate(s.home, id) }
     s.screen.kept = if id.is_empty() { [] } else { load_kept(s.home, id) }
     s.screen.replaying = ""
+    s.screen.fixes = if id.is_empty() { [] } else { load_fixes(s.home, id) }
     let _ = s.see_gate()
     // A version that Marrow hasn't tried yet gets its turn when you open it.
     if s.screen.gating is .Stale { s.want(id, false) }
+}
+
+// ---- what you change yourself ----
+
+/// Keep an eye on a file, if it's in a copy.
+fn State.watch(mut s: State, full: str) needs { std.sys.Fs } {
+    s.watched.retain { w => w.full != full }
+    for p in s.list {
+        if !full.starts_with("${p.copy}/") { continue }
+        s.watched.push(Watched { id: p.id.clone(), path: full[(p.copy.len() + 1)..full.len()].clone(), full: full.clone(), text: std.sys.Fs.read_text(full) ?? "" })
+        break
+    }
+}
+
+/// Notice what the agent changes in files that are open. Word of a save of yours can come a moment after the file has changed,
+/// so a change only counts as the agent's when nothing was said by the next look.
+fn State.glance(mut s: State) needs { std.sys.Fs } {
+    for i in 0..s.watched.len() {
+        let now = std.sys.Fs.read_text(s.watched[i].full) ?? ""
+        if now == s.watched[i].text { s.watched[i].maybe = .None } else if s.watched[i].maybe == .Some(now.clone()) {
+            s.watched[i].text = move now
+            s.watched[i].maybe = .None
+        } else { s.watched[i].maybe = .Some(move now) }
+    }
+}
+
+/// You saved a file. If it's in a copy, what's different in it is yours.
+fn State.saved(mut s: State, full: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    for i in 0..s.watched.len() {
+        if s.watched[i].full != full { continue }
+        let now = std.sys.Fs.read_text(full) ?? return []
+        let id = s.watched[i].id.clone()
+        let list = if id == s.at { s.screen.fixes.clone() } else { load_fixes(s.home, id) }
+        take_fix(mut list, s.watched[i].path, s.watched[i].text, now)
+        s.watched[i].text = move now
+        s.watched[i].maybe = .None
+        save_fixes(s.home, id, list)
+        if id != s.at { return [] }
+        s.screen.fixes = move list
+        let _ = s.look()
+        let _ = s.see_fixes()
+        let _ = s.see_gate()
+        return s.both("refresh", "")
+    }
+    []
+}
+
+/// Which of your changes the agent has changed since. Returns whether that's news.
+fn State.see_fixes(mut s: State) -> bool needs { std.sys.Fs } {
+    let now: Set<str> = Set.new()
+    if s.open() is .Some(i) { for f in s.screen.fixes { if f.now(s.list[i].copy) != f.text { let _ = now.insert(f.id.clone()) } } }
+    let same = now.len() == s.screen.undone.len()
+    for f in s.screen.fixes { if now.contains(f.id) != s.screen.undone.contains(f.id) { same = false } }
+    s.screen.undone = move now
+    !same
+}
+
+/// The agent has heard of your changes to a proposal.
+fn State.fixes_told(mut s: State, id: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
+    let list = load_fixes(s.home, id)
+    for i in 0..list.len() { list[i].told = true }
+    save_fixes(s.home, id, list)
+    if id != s.at { return [] }
+    s.screen.fixes = move list
+    s.both("refresh", "")
+}
+
+/// Put a definition back to how you left it.
+fn State.put_back(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    let i = s.open() ?? return []
+    if s.busy.contains(s.at) { return [note("The agent is still at work in the copy. Wait until it's done.")] }
+    for k in 0..s.screen.fixes.len() {
+        if s.screen.fixes[k].id != e.arg { continue }
+        let full = "${s.list[i].copy}/${s.screen.fixes[k].path}"
+        if e.unsaved.contains(full) { return [note("${leaf(full)} has changes in the editor. Save or undo those first.")] }
+        // A link could lead anywhere.
+        if (try std.sys.Fs.lstat(full)).ok() is .Some(l) && !(l.kind is .File) { return [note("That file is a link now, so Marrow leaves it alone.")] }
+        let was = s.screen.fixes[k].now(s.list[i].copy)
+        let text = s.screen.fixes[k].back_in(std.sys.Fs.read_text(full) ?? "")
+        if (try std.sys.write_text(full, text)).is_err() { return [note("Can't write to the copy")] }
+        for w in 0..s.watched.len() { if s.watched[w].full == full { s.watched[w].text = text.clone() } }
+        // The agent should know that it's back.
+        s.screen.fixes[k].was = move was
+        s.screen.fixes[k].told = false
+        save_fixes(s.home, s.at, s.screen.fixes)
+        break
+    }
+    let _ = s.look()
+    let _ = s.see_fixes()
+    let _ = s.see_gate()
+    s.both("refresh", "")
 }
 
 // ---- the gate ----
@@ -724,9 +841,9 @@ fn State.turned(mut s: State, arg: str) -> Vec<marrow_plugin.Act> needs { std.sy
 fn State.go_on(mut s: State, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
     if s.trip is .None {
         if j.busy() { j.stop() }
-        let again = s.again.clone()
-        s.again = .None
-        if again is .Some(t) {
+        let rerun = s.rerun.clone()
+        s.rerun = .None
+        if rerun is .Some(t) {
             if !j.start(t.command()) { return s.gated(t, "Marrow can't run blood. Is it installed?") }
             s.trip = .Some(t.clone())
             return [marrow_plugin.Act { verb: "tick", arg: "1" }]
@@ -772,7 +889,7 @@ fn State.replay(mut s: State, token: str) -> Vec<marrow_plugin.Act> needs { std.
     if s.trip is .Some(_) || !s.wants.is_empty() { return [note("Marrow is running the tests, and this one with them.")] }
     for k in s.screen.kept {
         if k.token != token { continue }
-        s.again = .Some(Trip { id: s.at.clone(), home: "${s.home}/${s.at}", copy: s.list[i].copy.clone(), doing: .Again, gate: Gate { print: print_of(s.list[i].copy) }, line: [k.clone()], kept: s.screen.kept.clone() })
+        s.rerun = .Some(Trip { id: s.at.clone(), home: "${s.home}/${s.at}", copy: s.list[i].copy.clone(), doing: .Again, gate: Gate { print: print_of(s.list[i].copy) }, line: [k.clone()], kept: s.screen.kept.clone() })
         s.screen.replaying = token.clone()
     }
     s.both("refresh", "")
@@ -868,6 +985,8 @@ struct Stand {
     bad: str = ""
     /// How many looks ago a file last changed.
     calm: u64 = CALM
+    /// The same without what an agent says of itself.
+    quiet: u64 = CALM
 }
 
 /// After this many looks without a change, whoever works on it has stopped. A look is about two seconds.
@@ -894,9 +1013,11 @@ fn State.survey(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
             }
         } else if s.stands[i].calm < CALM {
             s.stands[i].calm += 1
-            // Whoever worked on it has stopped, which an agent that Marrow runs says by itself.
-            if s.stands[i].calm == CALM && !now.is_empty() { s.want(p.id.clone(), false) }
         }
+        // Once whoever works on it has stopped, it's time for the checks. An agent that Marrow runs says so by itself, and then
+        // it's you who changes things.
+        if news { s.stands[i].quiet = 0 } else { s.stands[i].quiet += 1 }
+        if !first && s.stands[i].quiet == (if s.known.contains(p.id) { 2 } else { CALM }) && !now.is_empty() { s.want(p.id.clone(), false) }
         if s.known.contains(p.id) { s.stands[i].calm = if s.busy.contains(p.id) { 0 } else { CALM } }
         if first {
             let g = load_gate(s.home, p.id)

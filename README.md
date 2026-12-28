@@ -54,6 +54,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Checks you can trust.** When an agent is done, Marrow runs the checks and tests on its version itself, shows what fails on what
   input, and can send that back to the agent. It tries tests on many more inputs than they do themselves, and keeps the ones that
   fail to try again on every later version. Accepting a version that fails asks first.
+- **Fix it yourself.** **Edit** beside a change opens it in the agent's copy. The agent is told what you changed, and Marrow points
+  out when it undoes that.
 - **Notes.** Press a line of a change, or **Note** beside a name, to ask for a change or ask a question. Press a second line to
   cover what's between. Notes go to the agent together, or one at once with **Send now**, and each comes back as fixed, explained or
   disagreed, or shows that it wasn't answered. Reply or close it. **Make it a rule** adds it to the project's `AGENTS.md`. How review

@@ -14,7 +14,6 @@ Nothing right now.
 
 How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
-- [ ] **Fix it yourself.** Edit a proposal in the review, and the agent is told what you changed.
 - [ ] **Contract first.** The agent proposes signatures, access and test names. You approve those before it writes code.
 - [ ] **Finish.** A summary, a commit of the accepted pieces, and going back to before any round.
 
@@ -66,6 +65,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Fix it yourself.** Edit a change in the agent's copy. The agent hears what you changed with your next message, and Marrow
+  points out when it undoes that, and can put yours back. `done/fix-it`
 - [x] **New access first.** A review opens with what the change can newly reach: files, the network, other programs, and packages
   it adds or lets go further. Scripts and C code are named, since their reach can't be told. `done/new-access`
 - [x] **Counterexample cards.** Marrow tries tests on far more inputs than they do themselves. One that fails becomes a card with

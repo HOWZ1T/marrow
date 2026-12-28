@@ -402,6 +402,19 @@ fn State.reply(mut s: State, i: u64, text: str, mut out: Vec<marrow_plugin.Act>)
 /// Have an agent hear something as soon as it can.
 fn State.tell(mut s: State, i: u64, text: str, mut out: Vec<marrow_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
     s.list[i].queue.push(text.clone())
+    // Each project's copy can have changes of yours.
+    let ids: Vec<str> = [s.list[i].rec.id.clone()]
+    for m in s.list[i].rec.more { ids.push(m.id.clone()) }
+    for id in ids {
+        let fixes = marrow.review.load_fixes(s.store, id)
+        let words = marrow.review.untold(fixes)
+        if words.is_empty() { continue }
+        if !s.list[i].aside.is_empty() { s.list[i].aside.push("\n\n") }
+        s.list[i].aside.push(words)
+        if !s.list[i].aside_names.is_empty() { s.list[i].aside_names.push(", ") }
+        s.list[i].aside_names.push(marrow.review.untold_names(fixes))
+        out.push(marrow_plugin.Act { verb: "run", run: "review.fixes-told", arg: id.clone() })
+    }
     if s.list[i].phase is .Off { s.launch(i, mut out) } else {
         let now = s.now
         s.list[i].speak(now)

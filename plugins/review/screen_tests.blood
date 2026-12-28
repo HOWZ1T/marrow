@@ -21,14 +21,14 @@ test "the page lists changes by definition, and seeing one folds it away" {
     let text = of(p, all, [], s)
     assert text.contains("heading Be off by one")
     assert text.contains("3 definitions, with 2 lines added and 2 removed.")
-    assert text.contains("heading Changed (1)\nheading add\u{2002}m.blood [Accept] [Reject] [Note] [Who uses it] [Mark as seen]")
+    assert text.contains("heading Changed (1)\nheading add\u{2002}m.blood [Accept] [Reject] [Note] [Edit] [Who uses it] [Mark as seen]")
     assert text.contains("  cut 3 0     a + b\n  add 0 3     a + b + 1")
-    assert text.contains("heading New (1)\nheading fresh\u{2002}m.blood [Accept] [Reject] [Note] [Mark as seen]")
+    assert text.contains("heading New (1)\nheading fresh\u{2002}m.blood [Accept] [Reject] [Note] [Edit] [Mark as seen]")
     assert text.contains("heading Removed (1)\nheading gone\u{2002}m.blood")
     let looks: Vec<Look> = []
     toggle_look(mut looks, all[0])
     let after = of(p, all, looks, s)
-    assert after.contains("heading add\u{2002}m.blood [Accept] [Reject] [Note] [Show] [Not seen]")
+    assert after.contains("heading add\u{2002}m.blood [Accept] [Reject] [Note] [Edit] [Show] [Not seen]")
     assert !after.contains("a + b + 1")
     assert after.contains("You've seen 1 of 3.")
 }

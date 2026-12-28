@@ -336,7 +336,7 @@ fn show_gate(s: Screen, p: Proposal, mut out: Vec<page.Block>) {
         if n > 5 { continue }
         let d = d.clone()
         let (at, arg) = place_of_problem(d, p)
-        out.push(page.Block { kind: "item", mark: "-", spans: [page.Span { text: short_problem(d).clone(), code: true }, page.Span { text: if at.is_empty() { "" } else { "  $at" }, run: if at.is_empty() { "" } else { "go.place" }, arg }] })
+        out.push(page.Block { kind: "item", mark: "-", spans: [page.Span { text: if at.is_empty() { short_problem(d) } else { gist(short_problem(d)) }, code: true }, page.Span { text: if at.is_empty() { "" } else { "  $at" }, run: if at.is_empty() { "" } else { "go.place" }, arg }] })
     }
     for f in g.failures {
         n += 1

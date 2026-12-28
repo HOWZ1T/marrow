@@ -1,0 +1,132 @@
+/// What you change in the copy yourself. The agent hears about it with your next message, and if it undoes your work, the
+/// page says so.
+///
+/// Only a save in Marrow's own editor is yours. Everything else that changes a file there is taken for the agent's.
+namespace marrow.review
+
+/// One definition you changed, or a whole file that isn't Blood. They're in `fixes.json` in the proposal's folder.
+@derive(std.Json)
+pub struct Fix {
+    /// The piece it belongs to, as `path#key`.
+    pub id: str
+    pub name: str
+    pub path: str
+    /// How the agent had it, and how you left it. Empty means it isn't there.
+    pub was: str = ""
+    pub text: str = ""
+    /// The agent has been told.
+    pub told: bool = false
+}
+
+pub fn load_fixes(home: str, id: str) -> Vec<Fix> needs { std.sys.Fs } { (try std.json.decode<Vec<Fix>>(std.sys.Fs.read_text("$home/$id/fixes.json") ?? "")).ok() ?? [] }
+
+fn save_fixes(home: str, id: str, list: Vec<Fix>) needs { std.sys.Fs } { let _ = try std.sys.write_text("$home/$id/fixes.json", std.json.encode(list)) }
+
+/// A file of the copy that's open in the editor, as it was last known.
+struct Watched {
+    /// The proposal, and the file's path in the copy and in full.
+    id: str
+    path: str
+    full: str
+    text: str
+    /// Something else is in it now. It's the agent's, unless word of a save comes right after.
+    maybe: Option<str> = .None
+}
+
+/// Take in a save of yours: every definition that's different from before is a fix.
+pub fn take_fix(mut list: Vec<Fix>, path: str, before: str, now: str) {
+    let old = split_up(path, before)
+    let new = split_up(path, now)
+    let keys: Vec<(str, str)> = []
+    for p in old { keys.push((p.0.clone(), p.1.clone())) }
+    for p in new { if !(keys.any { k => k.0 == p.0 }) { keys.push((p.0.clone(), p.1.clone())) } }
+    for k in keys {
+        let a = text_at(old, k.0)
+        let b = text_at(new, k.0)
+        if a == b { continue }
+        let id = "$path#${k.0}"
+        let at: Option<u64> = .None
+        for i in 0..list.len() { if list[i].id == id { at = .Some(i) } }
+        if at is .Some(i) {
+            list[i].text = move b
+            list[i].told = false
+            // Back to how the agent had it, there's nothing to tell.
+            if list[i].text == list[i].was { let _ = try list.remove(i) }
+        } else { list.push(Fix { id: move id, name: k.1.clone(), path: path.clone(), was: move a, text: move b }) }
+    }
+}
+
+/// A file's definitions as key, name and text, or the whole of a file that has none.
+priv fn split_up(path: str, text: str) -> Vec<(str, str, str)> {
+    if !path.ends_with(".blood") { return [("file", leaf(path), text.replace("\r\n", "\n"))] }
+    parts(cut(text)).map { p => (p.key.clone(), p.name.clone(), p.text.clone()) }
+}
+
+priv fn text_at(list: Vec<(str, str, str)>, key: str) -> str {
+    for p in list { if p.0 == key { return p.2.clone() } }
+    ""
+}
+
+/// How a fix's definition is in the copy now.
+fn Fix.now(f: Fix, copy: str) -> str needs { std.sys.Fs } { text_at(split_up(f.path, std.sys.Fs.read_text("$copy/${f.path}") ?? ""), after_hash(f.id)) }
+
+/// The file with a fix as you left it, whatever has become of it since.
+pub fn Fix.back_in(f: Fix, file: str) -> str {
+    if !f.path.ends_with(".blood") { return f.text.clone() }
+    let end: str = if file.contains("\r\n") { "\r\n" } else { "\n" }
+    let lines = cut(file)
+    let out: Vec<str> = []
+    let done = false
+    let key = after_hash(f.id)
+    let from: u64 = 0
+    for p in parts(lines) {
+        if p.key != key { continue }
+        for i in from..p.from { out.push(lines[i].clone()) }
+        for l in cut(f.text) { out.push(l.clone()) }
+        from = p.to
+        done = true
+        // Without the definition, the empty lines after it would be one too many.
+        if f.text.is_empty() { while from < lines.len() && lines[from].trim().is_empty() { from += 1 } }
+        break
+    }
+    for i in from..lines.len() { out.push(lines[i].clone()) }
+    if !done && !f.text.is_empty() {
+        if !out.is_empty() { out.push("") }
+        for l in cut(f.text) { out.push(l.clone()) }
+    }
+    let text: str = ""
+    for l in out {
+        text.push(l)
+        text.push(end)
+    }
+    text
+}
+
+/// What the agent hasn't heard of your changes, in words for it. Nothing when there's nothing.
+pub fn untold(list: Vec<Fix>) -> str {
+    let out: str = ""
+    for f in list {
+        if f.told { continue }
+        let place = if f.name == leaf(f.path) { "`${f.path}`" } else { "`${f.name}` in ${f.path}" }
+        if f.text.is_empty() { out.push("\n\nThey took out $place.") }
+        else if f.text.len() > 4000 { out.push("\n\nThey changed $place. It's long, so read it there.") }
+        else { out.push("\n\n$place is now:\n```${if f.path.ends_with(".blood") { "blood" } else { "" }}\n${f.text.trim_end()}\n```") }
+    }
+    if out.is_empty() { "" } else { "$FOR_AGENT\nThe person changed your copy themselves since you last heard from them. Build on their version, and don't undo it unless they ask.$out" }
+}
+
+/// The names of what it's told, for the conversation.
+pub fn untold_names(list: Vec<Fix>) -> str {
+    let names: Vec<str> = []
+    for f in list { if !f.told { names.push(f.name.clone()) } }
+    in_a_row(names)
+}
+
+/// What the agent has changed after you did.
+fn show_undone(s: Screen, mut out: Vec<page.Block>) {
+    for f in s.fixes {
+        if !s.undone.contains(f.id) { continue }
+        let gone = if f.text.is_empty() { "The agent put ${f.name} back after you took it out" } else { "The agent changed ${f.name} after you did" }
+        out.push(page.Block { kind: "note", tone: "warn", spans: [page.Span { text: gone, bold: true }, say("\nin ${f.path}")], buttons: [link("Put mine back", "review.fix-back", f.id), link("Show it", "review.show", f.id), link("That's fine", "review.fix-fine", f.id)] })
+    }
+}

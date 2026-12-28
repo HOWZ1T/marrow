@@ -193,3 +193,16 @@ test "steps with Marrow's own tools say what they do, and an agent gets the tool
     a.rec.more = [Place { id: "2-y", root: "/q", copy: "/c/q" }]
     assert a.offered()[0].args == ["--tools", "/c/p", "/c/q"]
 }
+
+test "what you changed yourself goes along with your next words, and the conversation says so" {
+    let a = started()
+    let _ = a.hear("{\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}", 20)
+    let _ = sent(mut a)
+    a.aside = "[For the agent]\nThey changed `split`."
+    a.aside_names = "split"
+    a.queue.push("Go on")
+    a.speak(21)
+    assert a.out[0].contains("Go on") && a.out[0].contains("They changed `split`.") && a.aside.is_empty()
+    let n = a.rec.talks[0].items.len()
+    assert a.rec.talks[0].items[n - 1].text == "It was told that you changed split" && a.rec.talks[0].items[n - 2].text == "Go on"
+}

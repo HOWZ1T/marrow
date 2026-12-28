@@ -15,7 +15,10 @@ pub fn App.open_file(mut a: App, path: str) -> bool needs { std.sys.Fs } {
             return false
         }
     }
-    a.desk.editor.add(editor.Doc.open(path, text))
+    let d = editor.Doc.open(path, text)
+    // From the project itself, a file in an agent's copy has the same name as your own.
+    if a.holds_copy(path) && !a.is_copy() { d.name = "${d.name} (agent's copy)" }
+    a.desk.editor.add(move d)
     a.desk.note = ""
     a.tell_all("opened", path)
     true

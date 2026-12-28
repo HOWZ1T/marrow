@@ -1,0 +1,68 @@
+namespace marrow.review
+
+const ONE: str = "namespace shop\n\npub fn a() -> u64 { 1 }\n\npub fn b() -> u64 { 2 }\n"
+
+test "a save makes a fix of every definition that's different, and none of what's the same" {
+    let list: Vec<Fix> = []
+    take_fix(mut list, "a.blood", ONE, ONE.replace("{ 1 }", "{ 10 }"))
+    assert list.len() == 1 && list[0].name == "a" && list[0].was.contains("{ 1 }") && list[0].text.contains("{ 10 }") && !list[0].told
+    // Typing on changes the same one, and what the agent had stays known.
+    list[0].told = true
+    take_fix(mut list, "a.blood", ONE.replace("{ 1 }", "{ 10 }"), ONE.replace("{ 1 }", "{ 11 }"))
+    assert list.len() == 1 && list[0].was.contains("{ 1 }") && list[0].text.contains("{ 11 }") && !list[0].told
+    // Back to where it was, there's nothing left of it.
+    take_fix(mut list, "a.blood", ONE.replace("{ 1 }", "{ 11 }"), ONE)
+    assert list.is_empty()
+    take_fix(mut list, "a.blood", ONE, "namespace shop\n\npub fn b() -> u64 { 2 }\n\npub fn c() -> u64 { 3 }\n")
+    assert list.len() == 2 && list[0].text.is_empty() && list[1].was.is_empty() && list[1].name == "c"
+    take_fix(mut list, "notes.txt", "x\r\n", "y\n")
+    assert list[2].id == "notes.txt#file" && list[2].text == "y\n"
+}
+
+test "your version goes back in, wherever the file has gone since" {
+    let list: Vec<Fix> = []
+    take_fix(mut list, "a.blood", ONE, ONE.replace("{ 1 }", "{ 10 }"))
+    let moved = "namespace shop\n\npub fn b() -> u64 { 5 }\n\n/// New words.\npub fn a() -> u64 { 7 }\n\nfn z() {}\n"
+    assert list[0].back_in(moved) == "namespace shop\n\npub fn b() -> u64 { 5 }\n\npub fn a() -> u64 { 10 }\n\nfn z() {}\n"
+    assert list[0].back_in("namespace shop\r\n") == "namespace shop\r\n\r\npub fn a() -> u64 { 10 }\r\n"
+    let out: Vec<Fix> = []
+    take_fix(mut out, "a.blood", ONE, "namespace shop\n\npub fn b() -> u64 { 2 }\n")
+    assert out[0].back_in(ONE) == "namespace shop\n\npub fn b() -> u64 { 2 }\n"
+}
+
+test "the agent hears of what's new, once" {
+    let list: Vec<Fix> = [Fix { id: "a.blood#fn shop a", name: "a", path: "a.blood", was: "x", text: "fn a() {}" }, Fix { id: "a.blood#fn shop b", name: "b", path: "a.blood", was: "fn b() {}" }, Fix { id: "c", name: "c", path: "a.blood", text: "y", told: true }]
+    let said = untold(list)
+    assert said.starts_with(FOR_AGENT) && said.contains("`a` in a.blood is now:\n```blood\nfn a() {}\n```") && said.contains("They took out `b` in a.blood.") && !said.contains("`c`")
+    assert untold_names(list) == "a and b" && untold([]).is_empty()
+}
+
+test "a save counts as yours, and any other change as the agent's" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        std.sys.Fs.make_dir_all("/r/1-x/copy/shop")?
+        std.sys.write_text("/r/1-x/copy/shop/a.blood", ONE)?
+        let s = State { home: "/r", list: [Proposal { id: "1-x", copy: "/r/1-x/copy/shop" }] }
+        s.watch("/r/1-x/copy/shop/a.blood")
+        s.watch("/elsewhere/a.blood")
+        assert s.watched.len() == 1
+        // The agent changes something while the file is open. It takes two looks to be sure of that.
+        std.sys.write_text("/r/1-x/copy/shop/a.blood", ONE.replace("{ 2 }", "{ 20 }"))?
+        s.glance()
+        s.glance()
+        std.sys.write_text("/r/1-x/copy/shop/a.blood", ONE.replace("{ 2 }", "{ 20 }").replace("{ 1 }", "{ 10 }"))?
+        // A look in between the save and word of it changes nothing.
+        s.glance()
+        let _ = s.saved("/r/1-x/copy/shop/a.blood")
+        let kept = load_fixes("/r", "1-x")
+        assert kept.len() == 1 && kept[0].name == "a"
+        // Now the agent undoes it.
+        s.at = "1-x"
+        s.screen.fixes = kept.clone()
+        assert !s.see_fixes() && s.screen.undone.is_empty()
+        std.sys.write_text("/r/1-x/copy/shop/a.blood", ONE)?
+        assert s.see_fixes() && s.screen.undone.contains(kept[0].id)
+        let out: Vec<page.Block> = []
+        show_undone(s.screen, mut out)
+        assert out.len() == 1 && page.plain(out[0].spans) == "The agent changed a after you did\nin a.blood"
+    }
+}

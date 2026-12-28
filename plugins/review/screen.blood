@@ -29,6 +29,9 @@ pub struct Screen {
     /// Inputs that made a test fail, and the one that's being replayed.
     pub kept: Vec<Kept> = []
     pub replaying: str = ""
+    /// What you changed yourself, and the ids of those that the agent has changed since.
+    pub fixes: Vec<Fix> = []
+    pub undone: Set<str> = Set.new()
     pub notes: Notes = Notes {}
     pub writing: Option<Writing> = .None
     /// Marrow runs an agent here, so notes go straight to it.
@@ -134,6 +137,7 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
     if s.trying.contains("\n") { out.push(trying("these changes")) }
     show_access(s.reach, mut out)
     show_gate(s, p, mut out)
+    show_undone(s, mut out)
     show_notes_bar(s, mut out)
     if s.asked is .Some(a) && shown_for(all, a.picks) is .None { show_asked(a, s, mut out) }
     for n in s.notes.list { if n.at.piece.is_empty() { show_note(n, s, false, mut out) } }
@@ -177,6 +181,7 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, all: Vec<Piece>, mut
         buttons.push(link("Accept", "review.accept", q.id))
         buttons.push(link("Reject", "review.reject", q.id))
         buttons.push(link("Note", "review.note", q.id))
+        if !(q.what is .Removed) { buttons.push(link("Edit", "go.place", "${p.copy}/${q.path}:${q.line}:1")) }
     }
     if !q.full.is_empty() && !shut { buttons.push(link(if q.members.is_empty() { "Who uses it" } else { "Who uses them" }, "review.users", q.full)) }
     if seen { buttons.push(link(if shut { "Show" } else { "Hide" }, "review.open-piece", q.id)) }
@@ -189,6 +194,9 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, all: Vec<Piece>, mut
         spans.push(page.Span { text: q.path.clone(), code: true, run: if there { "go.place" } else { "" }, arg: "${p.copy}/${q.path}:${q.line}:1" })
     }
     out.push(page.Block { kind: "heading", level: 4, id: q.id.clone(), mark: if seen { "check" } else { q.icon.clone() }, spans: move spans, buttons: move buttons })
+    for f in s.fixes { if (f.id == q.id || q.members.contains(f.id)) && !s.undone.contains(f.id) {
+        out.push(page.Block { kind: "step", mark: "pencil", spans: [say("You changed ${if q.members.is_empty() { "this" } else { f.name.clone() }} yourself${if f.told { "" } else { ". The agent hears about it with your next message" }}")] })
+    } }
     if s.trying == q.id || s.trying.starts_with("${q.id}\t") { out.push(trying(q.name)) }
     if s.asked is .Some(a) && shown_for(all, a.picks) is .Some(k) && all[k].id == q.id { show_asked(a, s, mut out) }
     let mine: Vec<Note> = []
