@@ -26,6 +26,8 @@ pub enum Got {
     Permission { id: str, session: str, step: Step, options: Vec<Choice> }
     /// The agent asks something.
     Question { id: str, session: str, text: str, fields: Vec<Ask> }
+    /// How much of the account's plan is used up, all of it. It replaces what was told before.
+    Limits(Vec<Limit>)
     /// It no longer needs an answer.
     Withdrawn { id: str }
     /// A request this client doesn't know. Answer it with `cannot`.
@@ -48,7 +50,9 @@ pub enum Update {
     Title(str)
     Settings(Vec<Setting>)
     Mode(str)
-    Used { used: u64, size: u64, cost: str }
+    /// How full the conversation is, of what the model can hold, and what it cost. `limits` are parts of the account's plan that
+    /// came along, and add to what was told before.
+    Used { used: u64, size: u64, cost: str, limits: Vec<Limit> }
     Other
 }
 
@@ -98,6 +102,22 @@ pub struct Choice {
     /// For a permission: `allow_once`, `allow_always`, `reject_once` or `reject_always`.
     pub kind: str = ""
     pub about: str = ""
+}
+
+/// One limit of an account's plan, such as what five hours or a week allow.
+@derive(std.Json)
+pub struct Limit {
+    /// What it belongs to: the whole plan, one model, or something extra. And its name there.
+    pub pool: str = ""
+    pub name: str = ""
+    /// How long its window is, in minutes, or 0 when that isn't told.
+    pub minutes: u64 = 0
+    /// How much is used, from 0 to 1. It can be more.
+    pub used: Option<f64> = .None
+    /// When it starts anew, in seconds since 1970, or 0.
+    pub resets: i64 = 0
+    /// It's used up.
+    pub over: bool = false
 }
 
 /// One question in a form.
@@ -161,6 +181,7 @@ pub fn read(line: str) -> Got {
     let session = text_at(p, "sessionId")
     let asked = at(v, "id")
     if method == "session/update" { return .Update { session, what: read_update(at(p, "update")) } }
+    if method == "quota/status_update" { return .Limits(read_limits(p)) }
     if method == "$$/cancel_request" { return .Withdrawn { id: at(p, "requestId").encode() } }
     if asked.is_null() { return .Nothing }
     let id = asked.encode()
@@ -182,6 +203,8 @@ pub struct Welcome {
     /// It takes in words while it works as an ordinary `say`. The one that was open is answered at once, and the turn goes on
     /// under the new one. It turns that down while it waits for an answer from the user.
     pub takes_over: bool = false
+    /// It answers `ask_limits`.
+    pub limits: bool = false
     /// Ways to sign in that it can carry out itself.
     pub ways: Vec<Choice> = []
 }
@@ -193,7 +216,7 @@ pub fn read_welcome(v: std.json.Value) -> Welcome {
         if text_at(m, "type") == "terminal" || text_at(m, "id").contains("api-key") { continue }
         ways.push(Choice { id: text_at(m, "id"), name: text_at(m, "name"), about: text_at(m, "description") })
     }
-    Welcome { name: text_at(v, "agentInfo.title"), resumes: at(v, "agentCapabilities.sessionCapabilities.resume").is_object(), loads: at(v, "agentCapabilities.loadSession").as_bool() ?? false, steers: at(v, "_meta.steering.supported").as_bool() ?? at(v, "agentCapabilities._meta.steering.supported").as_bool() ?? false, takes_over: takes_over(v), ways: move ways }
+    Welcome { name: text_at(v, "agentInfo.title"), resumes: at(v, "agentCapabilities.sessionCapabilities.resume").is_object(), loads: at(v, "agentCapabilities.loadSession").as_bool() ?? false, steers: at(v, "_meta.steering.supported").as_bool() ?? at(v, "agentCapabilities._meta.steering.supported").as_bool() ?? false, takes_over: takes_over(v), limits: at(v, "agentCapabilities.quota").is_object(), ways: move ways }
 }
 
 /// Google's `agy` has done it since 1.5. It doesn't say so, and Google's other program, `antigravity-acp`, can't.
@@ -244,10 +267,58 @@ priv fn read_update(u: std.json.Value) -> Update {
         "current_mode_update" => .Mode(text_at(u, "currentModeId"))
         "usage_update" => {
             let cost = at(u, "cost.amount").as_f64()
-            .Used { used: at(u, "used").as_u64() ?? 0, size: at(u, "size").as_u64() ?? 0, cost: if cost is .Some(n) { "${cents(n)} ${text_at(u, "cost.currency")}" } else { "" } }
+            .Used { used: at(u, "used").as_u64() ?? 0, size: at(u, "size").as_u64() ?? 0, cost: if cost is .Some(n) { "${cents(n)} ${text_at(u, "cost.currency")}" } else { "" }, limits: read_windows(at(u, "_meta._claude/rateLimit")) }
         }
         _ => .Other
     }
+}
+
+/// The answer to `ask_limits`: https://agentclientprotocol.com/rfds/quotas-and-limits
+pub fn read_limits(v: std.json.Value) -> Vec<Limit> {
+    let out: Vec<Limit> = []
+    for pool in items(v, "pools") {
+        for m in items(pool, "meters") {
+            let part = at(m, "usedPercent").as_f64()
+            let share: Option<f64> = if part is .Some(n) { .Some(n / 100.0) } else if at(m, "used").as_f64() is .Some(n) && at(m, "limit").as_f64() is .Some(of) && of > 0.0 { .Some(n / of) } else { .None }
+            out.push(Limit { pool: text_at(pool, "label"), name: text_at(m, "label"), minutes: minutes_of(text_at(m, "window")), used: share, resets: seconds_of(text_at(m, "resetsAt")), over: text_at(m, "status") == "exceeded" })
+        }
+    }
+    out
+}
+
+/// What Claude's connector says of it beside how full the conversation is.
+priv fn read_windows(v: std.json.Value) -> Vec<Limit> {
+    let out: Vec<Limit> = []
+    for k in [("five_hour", "5-hour limit", 300u64), ("seven_day", "Weekly limit", 10_080)] {
+        let w = at(v, "unifiedWindows.${k.0}")
+        let whole = w.is_object()
+        if !whole && text_at(v, "rateLimitType") != k.0 { continue }
+        let from = if whole { w } else { v.clone() }
+        let share = at(from, "utilization").as_f64() ?? continue
+        out.push(Limit { name: k.1.clone(), minutes: k.2, used: .Some(share), resets: at(from, "resetsAt").as_i64() ?? 0 })
+    }
+    out
+}
+
+/// A length of time as ISO 8601 has it, such as `PT5H` or `P7D`, in minutes. 0 for one it can't read.
+priv fn minutes_of(text: str) -> u64 {
+    let sum: u64 = 0
+    let n: u64 = 0
+    let clock = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= '0' && c <= '9' { n = n * 10 + (c - '0').to_u64() } else if c == 'T' { clock = true } else if c != 'P' {
+            sum += n * (match c { 'W' => 10_080, 'D' => 1440, 'H' => 60, 'M' => if clock { 1 } else { 43_200 }, 'Y' => 525_600, _ => 0 })
+            n = 0
+        }
+    }
+    sum
+}
+
+/// A point in time such as `2026-12-16T12:16:58Z`, in seconds since 1970, or 0.
+pub fn seconds_of(text: str) -> i64 {
+    let t = (try std.time.parse_rfc3339(text)).ok() ?? return 0
+    t.ns / 1_000_000_000
 }
 
 /// An amount with two decimals.

@@ -1,0 +1,64 @@
+namespace hemogen.agents
+
+const GOOGLE: str = "Checking\n{\"status\":\"ok\",\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini models\",\"buckets\":[{\"id\":\"gemini-weekly\",\"name\":\"Weekly Limit Remaining\",\"window\":\"weekly\",\"remaining_fraction\":0.69,\"reset_time\":\"1970-01-08T00:00:00Z\"},{\"id\":\"gemini-5h\",\"name\":\"Five Hour\",\"window\":\"5h\",\"remaining_fraction\":0.2,\"reset_time\":\"1970-01-01T05:00:00Z\"}]},{\"name\":\"Claude and GPT models\",\"buckets\":[{\"id\":\"3p-weekly\",\"name\":\"Weekly Limit Remaining\",\"window\":\"weekly\",\"remaining_fraction\":1,\"reset_time\":\"1970-01-01T00:00:00Z\"}]}]}}}"
+
+test "Google's limits are the ones for the model in use" {
+    let t = Told {}
+    t.take(read_google(GOOGLE), true, 100)
+    assert t.limits.len() == 3
+    let own = limit_meters(t, "pro Gemini 3.6 Pro", 3600)
+    assert own.len() == 2 && own[0].label == "5h 80%" && own[0].tone == "warn" && own[1].label == "Week 31%" && own[1].tone.is_empty()
+    assert own[0].tip.contains("Resets in 4h 0m") && own[0].tip.contains("As of 58m ago")
+    let other = limit_meters(t, "claude-opus", 3600)
+    assert other.len() == 1 && other[0].label == "Week 0%"
+    // Five hours later nothing of the first is used any more.
+    assert limit_meters(t, "", 5 * 3600 + 1)[0].label == "5h 0%"
+    assert read_google("not signed in").is_empty() && read_google("{\"error\":1}").is_empty()
+}
+
+test "parts add to what was told, all of it replaces that, and what's nearly gone shows" {
+    let t = Told {}
+    let five = acp.Limit { pool: "Plan usage", name: "5-hour limit", minutes: 300, used: .Some(0.1) }
+    let week = acp.Limit { pool: "Plan usage", name: "Weekly limit", minutes: 10_080, used: .Some(0.2) }
+    let opus = acp.Limit { pool: "Opus", name: "Opus weekly limit", minutes: 10_080, used: .Some(0.5) }
+    t.take([five.clone(), week.clone(), opus.clone()], true, 10)
+    let calm = limit_meters(t, "", 20)
+    assert calm.map { m => m.label.clone() } == ["5h 10%", "Week 20%"] && calm[1].tip.contains("Opus weekly limit: 50% used")
+    t.take([acp.Limit { name: "5-hour limit", minutes: 300, used: .Some(0.95) }], false, 20)
+    assert t.limits.len() == 3 && limit_meters(t, "", 20)[0].tone == "bad"
+    let full = opus.clone()
+    full.over = true
+    t.take([five.clone(), week.clone(), full], true, 30)
+    let near = limit_meters(t, "", 30)
+    assert near.len() == 3 && near[2].label == "Opus weekly limit 100%" && near[2].tone == "bad"
+}
+
+test "a task shows how full its conversation is and what it cost, and asks for the limits after each turn" {
+    let a = fresh()
+    let _ = a.hear("{\"id\":1,\"result\":{\"agentCapabilities\":{\"quota\":{}}}}", 10)
+    let _ = sent(mut a)
+    let _ = a.hear("{\"id\":2,\"result\":{\"sessionId\":\"s\"}}", 11)
+    assert sent(mut a) == ["quota/status", "session/prompt"]
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"usage_update\",\"used\":50000,\"size\":200000,\"cost\":{\"amount\":0.418,\"currency\":\"USD\"}"), 12)
+    let all = meters_of(a, Told {}, 12)
+    assert all.map { m => m.label.clone() } == ["Context 25%", "0.42 USD"] && all[0].tip.contains("50k of 200k") && thousands(1_000_000) == "1M" && thousands(1_250_000) == "1.2M"
+    let _ = a.hear("{\"id\":3,\"result\":{\"pools\":[{\"meters\":[{\"usedPercent\":3,\"window\":\"PT5H\"}]}]}}", 12)
+    assert a.told.len() == 1 && a.told[0].1 && a.phase is .Working
+    let _ = a.hear("{\"id\":4,\"result\":{\"stopReason\":\"end_turn\"}}", 13)
+    assert sent(mut a) == ["quota/status"]
+    // One that turns the question down goes on all the same.
+    let _ = a.hear("{\"id\":5,\"error\":{\"code\":-32603,\"message\":\"No\"}}", 13)
+    assert a.phase is .Idle && a.trouble.is_empty()
+}
+
+test "what one project's agent was told is there for the others" {
+    provide { std.sys.MemFs } {
+        let s = State { home: "/h", now: 50 }
+        s.book("Codex", [acp.Limit { name: "Weekly limit", minutes: 10_080, used: .Some(0.4) }], true)
+        assert read_ledger("/h").agents.get("Codex")?.limits.len() == 1 && s.stale
+        s.usage_for = "Gemini"
+        s.usage_said = GOOGLE.clone()
+        let _ = s.hear_usage()
+        assert read_ledger("/h").agents.len() == 2 && s.usage_for.is_empty()
+    }
+}

@@ -1,7 +1,7 @@
 /// `hemogen_plugin`: what a Hemogen plugin and the editor say to each other, and a loop to say it with.
 Package {
     name: "hemogen_plugin"
-    version: "0.4.0"
+    version: "0.5.0"
     caps: [.Stdio]
     deps: [Dep { name: "page" }]
 }

@@ -179,7 +179,6 @@ fn status_line(a: Agent, k: u64, look: Look, now: i64) -> page.Block {
         let all = hemogen.review.leaf(a.rec.root)
         for m in a.rec.more { all.push(", ${hemogen.review.leaf(m.root)}") }
         words.push("In a copy of $all")
-        if !a.rec.cost.is_empty() { words.push(a.rec.cost.clone()) }
     } else {
         words.push(if t.state == "running" { "Working for ${span(now - t.from)}" } else if t.state == "asks" { "Needs you" } else if t.state == "stopped" { "Stopped" } else { done_in(t) })
         words.push("A subagent of ${if t.parent == a.rec.talks[0].id { a.name() } else { if a.rec.find(t.parent) is .Some(p) { a.rec.talks[p].name.clone() } else { a.name() } }}")
@@ -329,12 +328,12 @@ fn trouble_of(a: Agent, mut out: Vec<page.Block>) {
 }
 
 /// The box below an agent's conversation.
-fn field_of(a: Agent) -> hemogen_plugin.Field {
+fn field_of(a: Agent, told: Told, now: i64) -> hemogen_plugin.Field {
     let busy = a.phase is .Working | .Starting
     let hint = if a.wants_words() is .Some(_) { "Your answer" } else if busy { "Add something for when it's done with this" } else { "Reply to ${a.name()}" }
     let more: Vec<hemogen_plugin.Button> = []
     if busy { more.push(hemogen_plugin.Button { label: if a.stopping { "End it now" } else { "Stop" }, run: "agents.stop", arg: a.rec.id.clone() }) }
-    hemogen_plugin.Field { hint, run: "agents.say/${a.rec.id}", label: "Send", busy: busy && a.waits.is_empty(), buttons: move more, tools: tools_of(a.settings, "agents.set", a.rec.id) }
+    hemogen_plugin.Field { hint, run: "agents.say/${a.rec.id}", label: "Send", busy: busy && a.waits.is_empty(), buttons: move more, tools: tools_of(a.settings, "agents.set", a.rec.id), meters: meters_of(a, told, now) }
 }
 
 // ---- starting one ----
@@ -390,4 +389,8 @@ fn form_page(f: Form) -> Vec<page.Block> {
     out
 }
 
-fn form_field(f: Form) -> hemogen_plugin.Field { hemogen_plugin.Field { hint: "What should it do?", run: "agents.start", label: "Start", busy: !f.busy.is_empty(), tools: tools_of(f.known.with(f.known.wishes(f.picks)), "agents.wish", "new"), meters: if f.looking && f.known.offers.is_empty() { [hemogen_plugin.Meter { label: "Asking which models it has" }] } else { [] } } }
+fn form_field(f: Form, told: Told, now: i64) -> hemogen_plugin.Field {
+    let model: str = ""
+    for s in f.known.with(f.known.wishes(f.picks)) { if role_of(s) == "model" { model = "${s.now} ${name_of(s)}" } }
+    hemogen_plugin.Field { hint: "What should it do?", run: "agents.start", label: "Start", busy: !f.busy.is_empty(), tools: tools_of(f.known.with(f.known.wishes(f.picks)), "agents.wish", "new"), meters: if f.looking && f.known.offers.is_empty() { [hemogen_plugin.Meter { label: "Asking which models it has" }] } else { limit_meters(told, model, now) } }
+}

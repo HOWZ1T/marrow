@@ -55,10 +55,27 @@ pub struct Tool { pub label: str, pub tone: str = "", pub tip: str = "", pub run
 pub struct Gauge { pub label: str, pub share: Option<f32> = .None, pub tone: str = "", pub tip: str = "" }
 
 const TOOL_SIZE: f32 = 12.5
-const GAUGE_SIZE: f32 = 11.5
+const GAUGE_SIZE: f32 = 12.0
 const GAUGE_BAR: f32 = 26.0
 
 fn Gauge.wide(g: Gauge, w: Widths) -> f32 { w.of(g.label, Face { size: GAUGE_SIZE, bold: false, code: false }) + (if g.share is .Some(_) { GAUGE_BAR + 6.0 } else { 0.0 }) }
+
+fn room_of(all: Vec<Gauge>, w: Widths) -> f32 {
+    let sum: f32 = 0.0
+    for g in all { sum += g.wide(w) + 16.0 }
+    sum
+}
+
+/// As many as there's room for. The ones that nothing is wrong with go first, from the last on.
+fn fitting(all: Vec<Gauge>, room: f32, w: Widths) -> Vec<Gauge> {
+    let out = all.clone()
+    while !out.is_empty() && room_of(out, w) > room {
+        let k = out.len() - 1
+        for i in 0..out.len() { if out[i].tone.is_empty() { k = i } }
+        let _ = try out.remove(k)
+    }
+    out
+}
 
 fn Tool.wide(t: Tool, w: Widths) -> f32 { w.of(t.label, Face { size: TOOL_SIZE, bold: false, code: false }) + (if t.opens { 34.0 } else { 18.0 }) }
 
@@ -116,11 +133,10 @@ pub fn lay_box<M>(buf: textbuf.Buffer, stance: Stance, buttons: Vec<page.Span>, 
     let wide = buttons_wide(row, w) - 12.0
     let left: f32 = 0.0
     for t in tools { left += t.wide(w) + 2.0 }
-    let used: f32 = 0.0
-    for g in gauges { used += g.wide(w) + 16.0 }
     // The tools get a row of their own where they don't fit beside the buttons, and the gauges go where there's room.
     let two = left > 0.0 && left + wide + 12.0 > inner
-    let show = if two { used + wide < inner } else { left + used + wide + 12.0 < inner }
+    let gauges = fitting(gauges, inner - wide - 12.0 - (if two { 0.0 } else { left }), w)
+    let used = room_of(gauges, w)
     let extra = BOX_GRIP + 4.0 + BOX_FOOT * (if two { 2.0 } else { 1.0 }) + 6.0
     let most = std.num.max(height - BOX_ABOVE - extra, BOX_LINE)
     let room = look.clamp_f(if stance.tall > 0.0 { stance.tall - extra } else { look.clamp_f(full, BOX_LEAST.to_f32() * BOX_LINE, BOX_ROWS.to_f32() * BOX_LINE) }, BOX_LINE, most)
@@ -136,7 +152,7 @@ pub fn lay_box<M>(buf: textbuf.Buffer, stance: Stance, buttons: Vec<page.Span>, 
     for i in first..last { rows[i].wide = v.measure_text(buf.lines[rows[i].line][rows[i].from..rows[i].to], font) }
     let tall = room + extra
     let y = height - tall
-    let out = Box { w: move w, rows: move rows, y, width, height: tall, text_y: y + BOX_GRIP + 4.0, room, top, end, hits: [], buttons: move row, tools: tools.clone(), tool_at: [], gauges: if show { gauges.clone() } else { [] }, gauge_at: [] }
+    let out = Box { w: move w, rows: move rows, y, width, height: tall, text_y: y + BOX_GRIP + 4.0, room, top, end, hits: [], buttons: move row, tools: tools.clone(), tool_at: [], gauges: move gauges, gauge_at: [] }
     let (places, _) = button_places(out.buttons, inner, out.w)
     let x = BOX_PAD - 9.0
     for t in tools {

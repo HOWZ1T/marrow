@@ -94,3 +94,17 @@ test "the tools an agent gets are named as ones to keep in sight" {
     let v = std.json.Value.parse(begin(1, "/p", [], [Tools { name: "t", run: "/t" }]))?
     assert at(v, "params._meta.antigravity.eagerMcpServers").encode() == "[\"t\"]" && !begin(1, "/p", [], []).contains("_meta")
 }
+
+test "how much of a plan is used up, all of it or the parts that come along" {
+    let v = std.json.Value.parse("{\"pools\":[{\"poolId\":\"plan\",\"label\":\"Plan usage\",\"meters\":[{\"meterId\":\"five_hour\",\"label\":\"5-hour limit\",\"usedPercent\":42.5,\"window\":\"PT5H\",\"resetsAt\":\"1970-01-02T00:00:00Z\"},{\"meterId\":\"seven_day\",\"label\":\"Weekly limit\",\"window\":\"P7D\",\"status\":\"exceeded\"}]},{\"poolId\":\"extra\",\"label\":\"Extra usage\",\"meters\":[{\"meterId\":\"m\",\"used\":5,\"limit\":20,\"unit\":\"USD\",\"window\":\"P1M\"}]}]}")?
+    let all = read_limits(v)
+    assert all.len() == 3 && all[0].minutes == 300 && all[0].used == .Some(0.425) && all[0].resets == 86_400
+    assert all[1].minutes == 10_080 && all[1].used is .None && all[1].over && all[2].used == .Some(0.25) && all[2].pool == "Extra usage"
+    assert read("{\"method\":\"quota/status_update\",\"params\":{\"pools\":[]}}") is .Limits(l) && l.is_empty()
+    let old = read("{\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":50,\"size\":200,\"_meta\":{\"_claude/rateLimit\":{\"status\":\"allowed\",\"rateLimitType\":\"five_hour\",\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.125,\"resetsAt\":2051222400},\"seven_day\":{\"utilization\":0.368,\"resetsAt\":2051654400}}}}}}}")
+    assert old is .Update { session: _, what: .Used { used: 50, size: 200, cost: _, limits } } && limits.len() == 2 && limits[0].used == .Some(0.125) && limits[1].resets == 2_051_654_400
+    // An older connector only names the one that's closest to running out.
+    let one = read("{\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"usage_update\",\"_meta\":{\"_claude/rateLimit\":{\"rateLimitType\":\"seven_day\",\"utilization\":0.8,\"resetsAt\":5}}}}}")
+    assert one is .Update { session: _, what: .Used { used: 0, size: 0, cost: _, limits: l } } && l.len() == 1 && l[0].minutes == 10_080
+    assert minutes_of("PT1H30M") == 90 && minutes_of("P1W") == 10_080 && minutes_of("soon") == 0
+}

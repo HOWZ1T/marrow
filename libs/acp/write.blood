@@ -75,6 +75,9 @@ pub fn steer(id: u64, session: str, parts: Vec<str>) -> str {
     request(id, "_session/steering", "{\"sessionId\":${q(session)},\"prompt\":[$all],\"_meta\":{\"steering\":{\"idleBehavior\":\"promptRequired\"}}}")
 }
 
+/// Ask how much of the account's plan is used up. Only for an agent whose welcome says `limits`. See `read_limits`.
+pub fn ask_limits(id: u64) -> str { request(id, "quota/status", "{}") }
+
 /// Stop what a session is doing. It stays open.
 pub fn stop(session: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":${q(session)}}}" }
 

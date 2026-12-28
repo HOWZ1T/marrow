@@ -47,7 +47,7 @@ It starts on your projects. To skip that, give it a folder: `hemogen path/to/pro
   preview that follows as you type, and the preview alone. `Ctrl+Shift+V` shows and hides the preview. Links, tables, task lists and highlighted code work. Pictures show as links for now.
 - **Agents.** `Ctrl+Shift+A` or **New agent** in the **Agents** panel: write the task, pick Claude Code, Codex, Gemini or another
   agent, and the projects it may work in. It works in a copy, in a tab beside your code where you see what it does, reply,
-  answer its questions and stop it. The **Agents** panel shows every agent and its subagents in all open projects, what each is
+  answer its questions and stop it. The box you write in has its model, effort and permission mode, and shows how much of your plan is used. The **Agents** panel shows every agent and its subagents in all open projects, what each is
   doing and for how long. Whatever is going on moves: a ring turns beside it, a light runs along the box, and a bar shows how
   far the plan is. **Settings** can hold all that still, and it is still when the system asks for less animation. Press an agent to read along. The number on a project counts what waits for you there. Setting it
   up, and adding agents of your own, is in [docs/agents.md](docs/agents.md).

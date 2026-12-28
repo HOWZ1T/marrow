@@ -8,6 +8,8 @@ pub struct Kind {
     pub needs: str = ""
     pub install: str = ""
     pub sign_in: str = ""
+    /// What to add to its program to have it say how much of the plan is used up, when it doesn't tell that by itself.
+    pub usage: Vec<str> = []
     /// Where it is, or empty when it isn't installed.
     pub found: str = ""
 }
@@ -39,6 +41,7 @@ fn kinds(config: str) -> Vec<Kind> needs { std.sys.Fs, std.sys.Env } {
         }
     }
     let dirs = places(folder_in("PATH"), windows, folder_in("HOME"), folder_in("APPDATA"), folder_in("LOCALAPPDATA"))
+    for i in 0..out.len() { if out[i].run[0] == "agy" || out[i].run[0].replace("\\", "/").ends_with("/agy") || out[i].run[0].ends_with("agy.exe") { out[i].usage = ["usage", "--json"] } }
     for i in 0..out.len() { out[i].found = where_is(out[i].run[0], dirs, windows) }
     out
 }

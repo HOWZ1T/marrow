@@ -112,7 +112,7 @@ test "an agent is asked what it offers, once, and the form shows it" {
         let _ = p.hear("{\"id\":2,\"result\":{\"sessionId\":\"s\",${as_answer(usual()[0..3].to_vec())}}}", 1)
         assert p.phase is .Idle
         if p.news is .Some((list, fresh)) { s.note_down("Pretend", list, fresh) }
-        assert form_field(s.form).tools.len() == 3 && recall("/h").of("Pretend").seen == 100_000
+        assert form_field(s.form, Told {}, 0).tools.len() == 3 && recall("/h").of("Pretend").seen == 100_000
         // It never hears a task.
         assert !(sent(mut p).any { m => m == "session/prompt" })
     }

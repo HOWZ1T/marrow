@@ -1,0 +1,127 @@
+/// How much is used up: of the account's plan, of what a conversation can hold, and what a task cost. All of it is what the
+/// agent says. Nothing here is counted or guessed.
+namespace hemogen.agents
+
+/// What's known of one agent's account, and when it was told, in seconds since 1970.
+@derive(std.Json)
+pub struct Told { pub limits: Vec<acp.Limit> = [], pub at: i64 = 0 }
+
+@derive(std.Json)
+pub struct Ledger { pub agents: Map<str, Told> = Map.new() }
+
+fn ledger_file(home: str) -> str { "$home/limits.json" }
+
+/// Every open project has this plugin to itself, and the account is the same for all of them, so it's kept in a file.
+fn read_ledger(home: str) -> Ledger needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(ledger_file(home)) ?? return Ledger {}
+    (try std.json.decode<Ledger>(text)).ok() ?? Ledger {}
+}
+
+/// Take in what an agent told. `whole` replaces everything there was. Parts replace what has the same name.
+fn Told.take(mut t: Told, list: Vec<acp.Limit>, whole: bool, now: i64) {
+    if whole { t.limits = list.clone() } else {
+        for l in list {
+            t.limits.retain { o => !(o.minutes == l.minutes && (o.name == l.name || o.pool.is_empty())) }
+            t.limits.push(l.clone())
+        }
+    }
+    t.at = now
+}
+
+/// What Google's `agy usage --json` says. Its groups are the models that share their limits.
+fn read_google(text: str) -> Vec<acp.Limit> {
+    // A program can say something before it answers.
+    let from = text.find("{") ?? return []
+    let v = (try std.json.Value.parse(text[from..text.len()].trim())).ok() ?? return []
+    let out: Vec<acp.Limit> = []
+    for path in ["command.data.groups", "data.groups", "groups"] {
+        let groups = acp.at(v, path)
+        if !groups.is_array() { continue }
+        for i in 0..groups.len() {
+            let g = groups.at_view(i) ?? continue
+            let buckets = acp.at(g.to_owned(), "buckets")
+            if !buckets.is_array() { continue }
+            for k in 0..buckets.len() {
+                let one = if buckets.at_view(k) is .Some(x) { x.to_owned() } else { continue }
+                let left = acp.at(one, "remaining_fraction").as_f64() ?? continue
+                let minutes: u64 = match acp.text_at(one, "window") { "5h" => 300, "weekly" => 10_080, _ => 0 }
+                let resets = acp.seconds_of(acp.text_at(one, "reset_time"))
+                out.push(acp.Limit { pool: acp.text_at(g.to_owned(), "name"), name: if minutes == 300 { "5-hour limit" } else if minutes == 10_080 { "Weekly limit" } else { acp.text_at(one, "name") }, minutes, used: .Some(1.0 - left), resets, over: left <= 0.0 })
+            }
+        }
+        break
+    }
+    out
+}
+
+/// How much of a limit is used right now. One that has started anew since it was told is at nothing.
+fn used_of(l: acp.Limit, now: i64) -> f64 { if l.resets > 0 && now >= l.resets { 0.0 } else if l.over { std.num.max(l.used ?? 1.0, 1.0) } else { l.used ?? 0.0 } }
+
+fn percent(n: f64) -> str { "${(n * 100.0 + 0.5).to_u64()}%" }
+
+fn heat(n: f64) -> str { if n >= 0.9 { "bad" } else if n >= 0.75 { "warn" } else { "" } }
+
+/// How long until something, or how long ago, in its two largest units.
+fn about_time(seconds: i64) -> str {
+    let m = (if seconds > 0 { seconds.to_u64() } else { 0 }) / 60
+    if m < 1 { return "less than a minute" }
+    if m < 60 { return "${m}m" }
+    if m < 1440 { return "${m / 60}h ${m % 60}m" }
+    "${m / 1440}d ${m % 1440 / 60}h"
+}
+
+/// Whether a limit is about the model in use. Google has one set for its own models and one for the others'.
+fn concerns(l: acp.Limit, model: str) -> bool {
+    let pool = std.text.lower(l.pool)
+    if !(pool.contains("gemini") || pool.contains("claude") || pool.contains("gpt")) || !pool.contains("models") { return true }
+    let m = std.text.lower(model)
+    let other = m.contains("claude") || m.contains("gpt")
+    if m.is_empty() { pool.contains("gemini") } else if other { !pool.contains("gemini") } else { pool.contains("gemini") }
+}
+
+/// The plan's limits as meters: five hours, a week, and any other that's nearly used up.
+fn limit_meters(t: Told, model: str, now: i64) -> Vec<hemogen_plugin.Meter> {
+    let out: Vec<hemogen_plugin.Meter> = []
+    let list = t.limits.filter({ l => (l.used is .Some(_) || l.over) && concerns(l, model) })
+    let shown: Vec<u64> = []
+    for w in [(300u64, "5h"), (10_080, "Week")] {
+        for i in 0..list.len() {
+            if list[i].minutes != w.0 { continue }
+            shown.push(i)
+            out.push(meter_of(list[i], w.1, t.at, now))
+            break
+        }
+    }
+    for i in 0..list.len() { if !shown.contains(i) && used_of(list[i], now) >= 0.75 { out.push(meter_of(list[i], words_of_limit(list[i]), t.at, now)) } }
+    // What isn't shown is told with the last one.
+    let rest: str = ""
+    for i in 0..list.len() { if !shown.contains(i) && used_of(list[i], now) < 0.75 { rest.push("\n${words_of_limit(list[i])}: ${percent(used_of(list[i], now))} used") } }
+    let n = out.len()
+    if n > 0 { out[n - 1].tip.push(rest) }
+    out
+}
+
+fn words_of_limit(l: acp.Limit) -> str { if !l.name.is_empty() { l.name.clone() } else if !l.pool.is_empty() { l.pool.clone() } else { "Another limit" } }
+
+fn meter_of(l: acp.Limit, label: str, told: i64, now: i64) -> hemogen_plugin.Meter {
+    let n = used_of(l, now)
+    let tip = "${words_of_limit(l)}: ${percent(n)} used"
+    if l.resets > now { tip.push("\nResets in ${about_time(l.resets - now)}") }
+    if now - told > 120 { tip.push("\nAs of ${about_time(now - told)} ago") }
+    hemogen_plugin.Meter { label: "$label ${percent(n)}", share: .Some(n), tone: heat(n), tip: move tip }
+}
+
+/// All the meters of a task: the plan, how full the conversation is, and what it cost.
+fn meters_of(a: Agent, t: Told, now: i64) -> Vec<hemogen_plugin.Meter> {
+    let model: str = ""
+    for s in a.settings { if role_of(s) == "model" { model = "${s.now} ${name_of(s)}" } }
+    let out = limit_meters(t, model, now)
+    if a.rec.size > 0 {
+        let n = a.rec.used.to_f64() / a.rec.size.to_f64()
+        out.push(hemogen_plugin.Meter { label: "Context ${percent(n)}", share: .Some(n), tone: heat(n), tip: "How full the conversation is: ${thousands(a.rec.used)} of ${thousands(a.rec.size)} tokens\nA full one is shortened by the agent, which then forgets details." })
+    }
+    if !a.rec.cost.is_empty() { out.push(hemogen_plugin.Meter { label: a.rec.cost.clone(), tip: "What this task cost so far, as ${a.name()} says it.\nWith a subscription it's what the same would cost without one." }) }
+    out
+}
+
+fn thousands(n: u64) -> str { if n < 1000 { "$n" } else if n < 1_000_000 { "${(n + 500) / 1000}k" } else { "${n / 1_000_000}.${n % 1_000_000 / 100_000}M".replace(".0M", "M") } }

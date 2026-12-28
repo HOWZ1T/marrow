@@ -58,6 +58,11 @@ Then:
 - `plugins/agents` never waits for an agent. The shell runs the agent's program and passes on its lines (`Crew.listen`),
   `Agent.hear` says what they mean, and answers collect in `Agent.out`. `live.blood` reads and writes nothing, so its tests
   are a conversation in text. An agent only ever works in a proposal's copy.
+- A setting of an agent has a role (`role_of`): model, effort, mode, or none. `choices.json` keeps what each agent offers, what was picked last
+  and what's fixed, and is read anew each time, since every open project has its own plugin process. The one called `probe` is
+  an agent that's only asked what it offers: it never gets a task, a project or tools.
+- Usage (`plugins/agents/usage.blood`) is only ever what an agent says. Don't count or guess any of it.
+- Steps go into groups in `groups.blood`, when the page is drawn. The record keeps every step as it came.
 - `plugins/tools` is `hemogen --tools`, which an agent starts for itself. It runs outside the agent's sandbox, so a tool may only
   look: nothing in it writes to a project, and tests run with `--engine vm`, where `blood` turns away any that could reach the
   real machine. Pass names to `blood` only after `fits`. An answer to a note goes through the `answers` folder, since only the

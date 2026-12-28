@@ -31,12 +31,21 @@ pub struct State {
     quick: bool = false
     /// An agent that's only asked what it has to choose from, and since when it hasn't been needed.
     probe: Option<Agent> = .None
+    /// What's known of the accounts' limits, and when that was read. And a program that's asked for them: which agent it's
+    /// for, what it has said, and when one was last asked.
+    ledger: Ledger = Ledger {}
+    ledger_at: i64 = 0
+    usage_for: str = ""
+    usage_said: str = ""
+    usage_at: i64 = 0
     /// The page with the defaults is open, as far as anyone knows.
     fixing: bool = false
 }
 
 /// The name of the program that's only asked.
 const PROBE: str = "probe"
+
+const USAGE: str = "usage"
 
 /// What an agent offers is asked again after this long, in seconds, since new models come out.
 const STALE: i64 = 86_400
@@ -81,6 +90,8 @@ pub fn State.hear(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.A
             s.config = folder_of(s.home)
             s.store = "${s.config}/review"
             s.root = e.root.clone()
+            s.ledger = read_ledger(s.home)
+            s.ledger_at = s.now
             s.list = load(s.store, s.root).map { r => Agent.from(r) }
             // A round that Hemogen closed on is over. The first tick says so, when the other plugins listen.
             s.me = std.sys.Process.self_path() ?? ""
@@ -95,6 +106,11 @@ pub fn State.hear(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.A
             out
         }
         "said" | "ended" if e.id == PROBE => s.hear_probe(e)
+        "said" if e.id == USAGE => {
+            s.usage_said.push("${e.text}\n")
+            []
+        }
+        "ended" if e.id == USAGE => s.hear_usage()
         "said" => {
             let i = s.find(e.id) ?? return []
             let soon = false
@@ -214,6 +230,7 @@ fn State.tick(mut s: State) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs, std.s
     }
     s.stale = false
     s.pace(mut out)
+    s.watch_usage(mut out)
     if s.probe is .Some(p) && (p.phase is .Idle | .Off) && s.now - p.rested > 90 { s.end_probe(mut out) }
     // Installing an agent takes a while, and the form should notice by itself.
     if s.asking && s.form.chosen() is .Some(k) && s.form.kinds[k].found.is_empty() {
@@ -248,7 +265,7 @@ fn State.tab(s: State, id: str, talk: str, verb: str) -> Option<hemogen_plugin.A
     let look = if s.looks.get_view(name) is .Some(l) { l.to_owned() } else { Look { open: Set.new() } }
     .Some(hemogen_plugin.Act {
         verb: verb.clone(), id: name, title: if k == 0 { a.rec.title.clone() } else { a.rec.talks[k].name.clone() }
-        blocks: page_of(a, k, look, s.now), field: if k == 0 { .Some(field_of(a)) } else { .None }, at: "@end"
+        blocks: page_of(a, k, look, s.now), field: if k == 0 { .Some(field_of(a, s.ledger.agents.get(a.rec.kind) ?? Told {}, s.now)) } else { .None }, at: "@end"
         live: a.rec.talks[k].state == "running" && a.phase is .Working | .Starting
     })
 }
@@ -272,7 +289,7 @@ fn State.fold(mut s: State, path: str, what: str) -> Vec<hemogen_plugin.Act> {
     out
 }
 
-fn State.show_form(s: State, verb: str) -> hemogen_plugin.Act { hemogen_plugin.Act { verb: verb.clone(), id: "agent-new", title: "New agent", blocks: form_page(s.form), field: .Some(form_field(s.form)), live: !s.form.busy.is_empty() } }
+fn State.show_form(s: State, verb: str) -> hemogen_plugin.Act { hemogen_plugin.Act { verb: verb.clone(), id: "agent-new", title: "New agent", blocks: form_page(s.form), field: .Some(form_field(s.form, s.ledger.agents.get(s.form.kind) ?? Told {}, s.now)), live: !s.form.busy.is_empty() } }
 
 // ---- what you press ----
 
@@ -608,6 +625,7 @@ fn State.dress(mut s: State, i: u64) needs { std.sys.Fs } {
 /// Keep what an agent said it has to choose from.
 fn State.learn(mut s: State, i: u64) needs { std.sys.Fs } {
     if std.mem.take(mut s.list[i].news) is .Some((list, fresh)) { s.note_down(s.list[i].rec.kind.clone(), list, fresh) }
+    for t in std.mem.take(mut s.list[i].told) { s.book(s.list[i].rec.kind.clone(), t.0, t.1) }
 }
 
 fn State.note_down(mut s: State, kind: str, list: Vec<acp.Setting>, fresh: bool) needs { std.sys.Fs } {
@@ -629,6 +647,7 @@ fn State.show_defaults(s: State, verb: str) -> hemogen_plugin.Act needs { std.sy
 fn State.look_up(mut s: State, mut out: Vec<hemogen_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
     s.form.known = recall(s.home).of(s.form.kind)
     s.form.looking = false
+    s.ask_usage(s.form.kind.clone(), mut out)
     if s.now - s.form.known.seen < STALE && !s.form.known.offers.is_empty() { return }
     s.start_probe(s.form.kind.clone(), mut out)
 }
@@ -676,6 +695,7 @@ fn State.hear_probe(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin
     let kind = p.rec.kind.clone()
     let done = p.phase is .Off
     if std.mem.take(mut p.news) is .Some((list, fresh)) { s.note_down(kind, list, fresh) }
+    for t in std.mem.take(mut p.told) { s.book(kind.clone(), t.0, t.1) }
     for l in std.mem.take(mut p.out) { out.push(hemogen_plugin.Act { verb: "send", id: PROBE, text: l.clone() }) }
     if !(p.phase is .Starting) { s.form.looking = false }
     let idle = p.phase is .Idle
@@ -684,6 +704,67 @@ fn State.hear_probe(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin
     if done { s.end_probe(mut out) } else if idle && s.form.kind == kind && s.form.picks.contains("model") && !s.form.known.efforts.contains(s.form.picks.get("model") ?? "") { s.ask_effort(mut out) }
     if s.asking { out.push(s.show_form("refresh")) }
     if s.fixing { out.push(s.show_defaults("refresh")) }
+    out
+}
+
+// ---- how much is used up ----
+
+/// Keep what an agent said of its account's limits, for every project.
+fn State.book(mut s: State, kind: str, list: Vec<acp.Limit>, whole: bool) needs { std.sys.Fs } {
+    if list.is_empty() { return }
+    s.ledger = read_ledger(s.home)
+    s.ledger_at = s.now
+    let t = s.ledger.agents.get(kind) ?? Told {}
+    t.take(list, whole, s.now)
+    let _ = s.ledger.agents.insert(kind.clone(), move t)
+    s.stale = true
+    if s.home.is_empty() || (try std.sys.Fs.make_dir_all(s.home)).is_err() { return }
+    let path = ledger_file(s.home)
+    if (try std.sys.write_text("$path.new", std.json.encode(s.ledger))).is_ok() { let _ = try std.sys.Fs.rename("$path.new", path) }
+}
+
+/// Once in a while, look at what agents in other projects were told, and ask an account whose agent doesn't tell by itself.
+fn State.watch_usage(mut s: State, mut out: Vec<hemogen_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
+    if s.tabs.is_empty() && !s.asking { return }
+    if s.now - s.ledger_at >= 60 {
+        s.ledger = read_ledger(s.home)
+        s.ledger_at = s.now
+    }
+    // When a turn is over, and every few minutes while one goes on.
+    let kind: str = ""
+    for a in s.list {
+        if a.phase is .Working && s.now - s.usage_at >= 300 { kind = a.rec.kind.clone() }
+        if a.phase is .Idle && s.now - a.rested <= 5 && s.now - s.usage_at >= 30 { kind = a.rec.kind.clone() }
+    }
+    if !kind.is_empty() { s.ask_usage(kind, mut out) }
+}
+
+fn State.ask_usage(mut s: State, kind: str, mut out: Vec<hemogen_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
+    // One that never ends isn't waited for any longer.
+    if s.usage_at > 0 && s.now - s.usage_at < (if s.usage_for.is_empty() { 30 } else { 90 }) { return }
+    for k in kinds(s.config) {
+        if k.name != kind { continue }
+        s.usage_at = s.now
+        if k.usage.is_empty() || k.found.is_empty() || (try std.sys.Fs.make_dir_all(s.home)).is_err() { return }
+        let run: Vec<str> = [k.found.clone()]
+        for w in k.usage { run.push(w.clone()) }
+        s.usage_for = kind.clone()
+        s.usage_said = ""
+        out.push(hemogen_plugin.Act { verb: "program", id: USAGE, args: move run, path: s.home.clone() })
+    }
+}
+
+/// It has said what it had to say. Without an account that has limits, that's nothing.
+fn State.hear_usage(mut s: State) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs } {
+    let kind = std.mem.take(mut s.usage_for)
+    let list = read_google(std.mem.take(mut s.usage_said))
+    if kind.is_empty() || list.is_empty() { return [] }
+    s.book(kind, list, true)
+    let out: Vec<hemogen_plugin.Act> = []
+    let ids: Vec<str> = []
+    for a in s.list { if a.rec.kind == kind { ids.push(a.rec.id.clone()) } }
+    for id in ids { s.redraw(id, mut out) }
+    if s.asking && s.form.kind == kind { out.push(s.show_form("refresh")) }
     out
 }
 

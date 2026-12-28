@@ -270,3 +270,10 @@ test "a tool of the box opens its choices above it, and a pick goes to the plugi
         assert box_of(r).buf.to_text() == "row 0"
     }
 }
+
+test "in a narrow box the meters that are fine go first" {
+    let w = pageview.Widths { faces: Vec.filled(256, 0.5), mono: 0.6 }
+    let all: Vec<pageview.Gauge> = [pageview.Gauge { label: "5h 42%", share: .Some(0.42) }, pageview.Gauge { label: "Week 93%", share: .Some(0.93), tone: "bad" }, pageview.Gauge { label: "Context 5%", share: .Some(0.05) }]
+    assert pageview.fitting(all, 1000.0, w).len() == 3 && pageview.fitting(all, 250.0, w).map { g => g.label.clone() } == ["5h 42%", "Week 93%"]
+    assert pageview.fitting(all, 120.0, w).map { g => g.label.clone() } == ["Week 93%"] && pageview.fitting(all, 20.0, w).is_empty()
+}

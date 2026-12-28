@@ -52,6 +52,10 @@ review: see [Several projects](agent-review.md#several-projects).
   agent works. A new task starts with what you used last, and you can change it in **New agent** before it starts. To
   always start with the same, use **Choose defaults** in **Settings**. A mode that lets the agent do anything without asking shows
   in the warning color. Hemogen starts an agent once a day, without a task or a project, to ask what it has to offer.
+- **How much is used up** is at the bottom right of the box: the plan's 5-hour and weekly limits, how full the conversation is, and what
+  the task cost. Rest the pointer on one for the details, such as when it resets. From 75% it shows in the warning color. It's what the
+  agent says, so what it doesn't tell isn't there: Claude Code and Codex need a recent connector (`claude-agent-acp` 0.117,
+  `codex-acp` 2.14), and Gemini needs `agy` 1.5.22. With an API key there are no such limits.
 - If an agent has other settings, pressing the line under the title shows them.
 - What you send while it works waits until its turn is over. **Send now** beside a waiting message, or `Ctrl+Shift+Enter`, gives it
   to the agent right away: it takes that in at its next step and works on. Claude Code, Codex and Gemini can all do this. While
