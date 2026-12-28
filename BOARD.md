@@ -10,13 +10,7 @@ Nothing right now.
 
 ## Todo
 
-### Reviewing agent changes, in order
-
-How each one works is in [docs/agent-review.md](docs/agent-review.md).
-
-- [ ] **Finish.** A summary, a commit of the accepted pieces, and going back to before any round.
-
-### After that
+### Next
 
 - [ ] **Right-click menus** that fit what's under the pointer, and that plugins can add to.
   - In code: go to definition, find usages, rename, and the actions that fit there.
@@ -64,6 +58,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Finish.** A page that sums a proposal up, a commit of only what you accepted, even when your own changes are in the same files,
+  and a way back to before anything you said to the agent. `done/finish`
 - [x] **Contract first.** The agent proposes signatures, access and test names, as Blood code that checks. You agree before it writes
   the rest, and Marrow points out where the code strays from it. `done/contract`
 - [x] **One glass.** Code, pages and terminals lie on the same glass as the panels, only denser. Rims, colors and shadows are drawn at

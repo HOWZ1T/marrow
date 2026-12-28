@@ -32,11 +32,13 @@ pub struct Plan {
 @derive(std.Json)
 pub struct Step {
     pub n: u64 = 0
-    /// `accept`, `reject` or `keep`, for your own version of something that clashed.
+    /// `accept`, `reject`, `keep` for your own version of something that clashed, or `back` to how the copy was before.
     pub what: str = ""
     pub title: str = ""
     pub count: u64 = 0
     pub files: Vec<Touched> = []
+    /// What it did to each piece: `New`, `Changed`, `Moved` or `Removed`, a tab, and its name.
+    @std.Json(omit_empty: true) pub parts: Vec<str> = []
 }
 
 @derive(std.Json)
@@ -46,6 +48,8 @@ pub struct Touched {
     /// Whether there was a file before, and whether there is one after.
     pub had: bool = false
     pub has: bool = false
+    /// The commit of yours that has it.
+    @std.Json(omit_empty: true) pub commit: str = ""
 }
 
 fn at_of(home: str, p: Proposal, whose: Whose, path: str) -> str {
@@ -215,10 +219,10 @@ fn become(to: str, make: Make) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 /// Carry a plan out. The files as they were are safe before the first one changes, and go back if any can't be written.
-pub fn carry_out(home: str, p: Proposal, plan: Plan, what: str, title: str, count: u64) -> Step needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn carry_out(home: str, p: Proposal, plan: Plan, what: str, title: str, parts: Vec<str>, count: u64) -> Step needs { std.sys.Fs } fails { std.sys.IoError } {
     let n: u64 = 1
     for s in steps(home, p) { n = s.n + 1 }
-    let step = Step { n, what: what.clone(), title: title.clone(), count }
+    let step = Step { n, what: what.clone(), title: title.clone(), count, parts: parts.clone() }
     let part = "${undo_dir(home, p)}/new.part"
     let _ = try std.sys.Fs.remove_tree(part)
     std.sys.Fs.make_dir_all(part)?

@@ -34,6 +34,8 @@ Then:
   only one that writes `fixes.json`. The agents plugin reads it, and says `review.fixes-told` once it has passed them on.
 - A contract (`plugins/review/contract.blood`) compares what definitions look like from outside, by `head_of`, never their bodies.
   Its stage decides what the review page offers: nothing can be accepted while it's `asked`.
+- A commit of what was accepted (`plugins/review/finish.blood`) is worked out from the steps in `undo/`, on top of the last commit, and
+  uses `own_git`, which runs the user's hooks. Everything else in the review plugin uses `git`, which never does.
 - The gate (`plugins/review/gate.blood`) is a `Trip`: it says which command comes next and takes in what it printed, and
   `State.go_on` runs them one at a time without waiting. The agents plugin reports `review.turn` when an agent begins and ends.
   A name `blood` doesn't know is a refusal too, so only failures that ran count as old ones.

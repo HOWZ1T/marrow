@@ -108,9 +108,19 @@ the agent's copy. Before a file changes, it's kept in the proposal's `undo` fold
 
 ## Finishing
 
-- A summary: accepted, rejected and still open, with notes and the checks and tests Marrow ran itself.
-- **Commit** puts only the accepted pieces in a commit. The message is drafted from the changes and notes, and you edit it.
-- You can go back to how the proposal was before any round.
+- **Finish** opens a page with how it stands: what you accepted and rejected, what's still open, notes that aren't closed, and what
+  Marrow's own checks and tests said. Once nothing is left to decide, that's what the review shows.
+- **Commit** puts only what you accepted in a commit, on the branch you're on. Your own changes stay uncommitted, even in the
+  same files. The message is drafted from the task and what changed, and you edit it before anything happens. Your hooks and
+  signing run as always.
+- Any file can stay out for now. Where your own uncommitted changes are in the same place as what you accepted, the file stays out
+  unless you put it in whole. With something staged already, Marrow asks you to commit or unstage that first.
+- **Go back to this** puts the agent's copy back to how it was before something you said. What you accepted stays, your files
+  don't change, and you can undo it. The agent hears of it with your next message. Marrow keeps the last 20 of these points.
+- For an agent you run yourself, there's a point for each time you copied notes.
+
+How a commit is made: every accept keeps the file as it was and as it became. Those changes, put on top of the file in your last
+commit, make the file that's committed. The files you work in aren't touched.
 
 ## Not in the first version
 

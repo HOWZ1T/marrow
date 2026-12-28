@@ -53,6 +53,9 @@ pub fn Piece.count(p: Piece, side: Side) -> u64 {
 /// A stretch of a file that belongs together: a definition with the comments above it, or what's before the first.
 struct Part { key: str, name: str, full: str, icon: str, from: u64, to: u64, text: str }
 
+/// What the lines above the first definition are called.
+const TOP: str = "Top of the file"
+
 /// Lines without their endings. Nothing at all is no lines.
 fn cut(text: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -90,7 +93,7 @@ fn parts(lines: Vec<str>) -> Vec<Part> {
     }
     let out: Vec<Part> = []
     let first = if starts.is_empty() { lines.len() } else { starts[0] }
-    if first > 0 { out.push(part(lines, "top", "Top of the file", "", "", 0, first)) }
+    if first > 0 { out.push(part(lines, "top", TOP, "", "", 0, first)) }
     let met: Map<str, u64> = Map.new()
     for i in 0..defs.len() {
         let end = if i + 1 < defs.len() { starts[i + 1] } else { lines.len() }

@@ -144,12 +144,17 @@ fn State.in_front(s: State, path: str) -> str {
 fn State.report(mut s: State, i: u64, mut out: Vec<marrow_plugin.Act>) {
     let id = s.list[i].rec.id.clone()
     let busy = s.list[i].phase is .Working | .Starting
-    if busy != s.list[i].told_busy {
+    // Each turn is told of, also when the next one follows at once.
+    if busy != s.list[i].told_busy || (busy && s.list[i].turns != s.list[i].told_turns) {
         s.list[i].told_busy = busy
+        s.list[i].told_turns = s.list[i].turns
+        let said: str = ""
+        for t in s.list[i].rec.talks[0].items { if t.kind == "you" { said = for_you(t.text) } }
+        if !s.list[i].queue.is_empty() && s.list[i].phase is .Starting { said = for_you(s.list[i].queue[0]) }
         // Each project has a proposal of its own.
         let ids: Vec<str> = [id.clone()]
         for m in s.list[i].rec.more { ids.push(m.id.clone()) }
-        for k in ids { out.push(marrow_plugin.Act { verb: "run", run: "review.turn", arg: "$k\n${if busy { "1" } else { "0" }}" }) }
+        for k in ids { out.push(marrow_plugin.Act { verb: "run", run: "review.turn", arg: "$k\n${if busy { "1\n$said" } else { "0" }}" }) }
     }
     for h in std.mem.take(mut s.list[i].heard) { out.push(marrow_plugin.Act { verb: "run", run: "review.heard", arg: "$id\n${h.0}\n${h.1}" }) }
 }
@@ -442,6 +447,12 @@ fn State.tell(mut s: State, i: u64, text: str, mut out: Vec<marrow_plugin.Act>) 
     for id in ids {
         let fixes = marrow.review.load_fixes(s.store, id)
         let words = marrow.review.untold(fixes)
+        let word = marrow.review.word_for(s.store, id)
+        if !word.is_empty() {
+            if !s.list[i].aside.is_empty() { s.list[i].aside.push("\n\n") }
+            s.list[i].aside.push(word)
+            out.push(marrow_plugin.Act { verb: "run", run: "review.fixes-told", arg: id.clone() })
+        }
         if words.is_empty() { continue }
         if !s.list[i].aside.is_empty() { s.list[i].aside.push("\n\n") }
         s.list[i].aside.push(words)

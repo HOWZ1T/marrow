@@ -1,0 +1,165 @@
+/// Commits and points to go back to, in a real folder with a real Git.
+namespace marrow.review
+
+priv fn git_says(root: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let all: Vec<str> = ["-c", "core.quotePath=false"]
+    for a in args { all.push(a.clone()) }
+    own_git(root, all).out
+}
+
+priv fn words_in(line: str) -> Vec<str> { line.split("|").map { w => w.clone() } }
+
+/// A proposal in a folder of a repository that has everything committed.
+priv fn settled(at: str) -> Desk needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let d = started("$at/repo")?
+    // The repository is a level up, so that names in it and in the project differ.
+    std.sys.Fs.remove_tree("${d.root}/.git")?
+    let top = "$at/repo"
+    put("$top/.gitignore", "home/\n*.log\n")
+    for a in ["init|-q|-b|main", "config|user.name|You", "config|user.email|you@localhost", "config|core.autocrlf|false", "config|commit.gpgsign|false", "add|-A", "commit|-q|-m|First"] { let _ = own_git(top, words_in(a)) }
+    d
+}
+
+fn Desk.take(d: Desk, names: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let all = d.all()
+    let picks: Vec<Pick> = []
+    let parts: Vec<str> = []
+    for q in all { if names.contains(q.name) {
+        picks.push(Pick { id: q.id.clone() })
+        parts.push(part_of(q))
+    } }
+    let _ = carry_out(d.home, d.p, plan_accept(d.home, d.p, all, picks, false), "accept", "some", parts, picks.len())?
+}
+
+test "a commit has what you accepted, and your own changes stay out of it" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("finish")?
+        let went: Option<()> = try case_commit(dir.path())
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv fn case_commit(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let d = settled(at)?
+    assert finish_of(d.home, d.p).repo && finish_of(d.home, d.p).due.is_empty()
+    // You're in the middle of something in the same file, and in another.
+    let mine = LIB.replace("pub fn fits", "/// Whether it fits.\npub fn fits")
+    put("${d.root}/lib.blood", mine)
+    put("${d.root}/package.blood", read("${d.root}/package.blood").replace("0.1.0", "0.2.0"))
+    put("${d.p.copy}/lib.blood", "${LIB.replace("= 5", "= 9").replace("n + n", "n * 2")}\npub fn more() -> u64 { 3 }\n")
+    put("${d.p.copy}/new.txt", "hello\n")
+    put("${d.p.copy}/kept.log", "noise\n")
+    std.sys.Fs.remove("${d.p.copy}/notes.txt")?
+    d.take(["twice", "new.txt", "notes.txt"])?
+    d.take(["more", "kept.log"])?
+    let f = finish_of(d.home, d.p)
+    assert f.branch == "main" && f.ignored == ["kept.log"]
+    assert f.due.map { x => "${x.path} ${x.how} ${x.add} ${x.cut}" } == ["lib.blood How.Part 3 1", "new.txt How.New 1 0", "notes.txt How.Gone 0 3"]
+    assert draft(d.p, steps(d.home, d.p), f) == "Change it\n\nNew: new.txt, more, kept.log\nChanged: twice\nRemoved: notes.txt"
+    // One of them stays out for now.
+    let _ = f.flip.insert("notes.txt")
+    let hash = commit(d.home, d.p, f, "Change it\n\n# Not a comment").ok() ?? ""
+    assert hash.len() >= 7
+    assert git_says(d.root, ["show", "HEAD:./lib.blood"]) == "${LIB.replace("n + n", "n * 2")}\npub fn more() -> u64 { 3 }\n"
+    assert git_says(d.root, ["show", "--format=%B", "--name-status", "HEAD"]).trim() == "Change it\n\n# Not a comment\n\n\nM\tshop/lib.blood\nA\tshop/new.txt"
+    // Your files are as they were, and only your own changes are left in them.
+    assert read("${d.root}/lib.blood") == "${mine.replace("n + n", "n * 2")}\npub fn more() -> u64 { 3 }\n"
+    assert git_says(d.root, ["status", "--porcelain"]) == " M shop/lib.blood\n D shop/notes.txt\n M shop/package.blood\n"
+    let f = finish_of(d.home, d.p)
+    assert f.due.len() == 1 && f.due[0].path == "notes.txt" && f.made.len() == 1 && f.made[0].title == "Change it"
+    assert commit(d.home, d.p, f, " ").is_err()
+    // What you staged yourself would go along, so it waits.
+    let _ = own_git(d.root, ["add", "package.blood"])
+    assert (commit(d.home, d.p, f, "x").err() ?? "").starts_with("You have 1 staged file,")
+    assert git_says(d.root, ["diff", "--cached", "--name-only"]) == "shop/package.blood\n"
+}
+
+test "a commit that Git refuses leaves nothing staged" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("finish")?
+        let went: Option<()> = try case_refused(dir.path())
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv fn case_refused(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let d = settled(at)?
+    put("${d.p.copy}/lib.blood", LIB.replace("n + n", "n * 2"))
+    put("${d.p.copy}/new.txt", "hello\n")
+    d.take(["twice", "new.txt"])?
+    // There's nobody to name as the author.
+    for a in ["config|user.name|", "config|user.email|", "config|user.useConfigOnly|true"] { let _ = own_git(d.root, words_in(a)) }
+    let why = commit(d.home, d.p, finish_of(d.home, d.p), "Change it").err() ?? ""
+    assert why.starts_with("Git didn't make the commit: ")
+    assert git_says(d.root, ["status", "--porcelain"]) == " M shop/lib.blood\n?? shop/new.txt\n"
+    assert finish_of(d.home, d.p).due.len() == 2
+}
+
+test "where your changes are in the same place, the whole file waits for you to say so" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("finish")?
+        let went: Option<()> = try case_mixed(dir.path())
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv fn case_mixed(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let d = settled(at)?
+    // This was changed before the proposal, and not committed. The agent builds on it.
+    put("${d.root}/lib.blood", LIB.replace("n + n", "n * 2"))
+    let p = create(d.home, d.root, "Go on")?
+    let e = Desk { home: d.home.clone(), root: d.root.clone(), p }
+    put("${e.p.copy}/lib.blood", LIB.replace("n + n", "n * 2 + 1"))
+    e.take(["twice"])?
+    let f = finish_of(e.home, e.p)
+    assert f.due.len() == 1 && f.due[0].how == .Whole && !f.picks(f.due[0])
+    assert commit(e.home, e.p, f, "x").err() == .Some("There's nothing to commit")
+    let _ = f.flip.insert("lib.blood")
+    assert commit(e.home, e.p, f, "x").is_ok()
+    assert git_says(e.root, ["show", "HEAD:./lib.blood"]) == LIB.replace("n + n", "n * 2 + 1")
+    assert finish_of(e.home, e.p).due.is_empty()
+}
+
+test "going back brings the copy to how it was, with what you accepted since" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("finish")?
+        let went: Option<()> = try case_back(dir.path())
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv fn case_back(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let d = started(at)?
+    assert hold_round(d.home, d.p, "Do it\nin full")?
+    put("${d.p.copy}/lib.blood", LIB.replace("= 5", "= 9").replace("n + n", "n * 2"))
+    put("${d.p.copy}/new.txt", "hello\n")
+    assert hold_round(d.home, d.p, "Now again")?
+    // Nothing was changed since, so that's the same point.
+    assert !hold_round(d.home, d.p, "And?")?
+    let list = rounds(d.home, d.p.id)
+    assert list.map { r => "${r.n} ${r.said} ${r.files.len()}" } == ["1 Do it 0", "2 Now again 2"]
+    // You accept one thing, and the agent goes on.
+    d.take(["LIMIT"])?
+    put("${d.p.copy}/lib.blood", LIB.replace("= 5", "= 9").replace("n + n", "n * 3").replace("n <= LIMIT", "n < LIMIT"))
+    std.sys.Fs.remove("${d.p.copy}/new.txt")?
+    put("${d.p.copy}/more.txt", "x\n")
+    let late = read("${d.p.copy}/lib.blood")
+    let plan = plan_back(d.home, d.p, list[1])
+    assert plan.why == "" && plan.clash.is_empty()
+    let _ = carry_out(d.home, d.p, plan, "back", "Now again", [], 1)?
+    assert read("${d.p.copy}/lib.blood") == LIB.replace("= 5", "= 9").replace("n + n", "n * 2")
+    assert read("${d.p.copy}/new.txt") == "hello\n" && read("${d.p.copy}/more.txt") == "(none)"
+    assert names_in(d.all()) == "twice new.txt "
+    assert plan_back(d.home, d.p, list[1]).shifts.is_empty()
+    // Undone, it's all there again.
+    assert undo(d.home, d.p)? == ""
+    assert read("${d.p.copy}/lib.blood") == late && read("${d.p.copy}/more.txt") == "x\n" && read("${d.p.copy}/new.txt") == "(none)"
+    // Before the first round there was only the start, and what you accepted is in that now.
+    let _ = carry_out(d.home, d.p, plan_back(d.home, d.p, list[0]), "back", "Do it", [], 1)?
+    assert d.all().is_empty() && read("${d.p.copy}/lib.blood") == LIB.replace("= 5", "= 9")
+    assert tally(steps(d.home, d.p)) == "You've accepted 1 change and gone back once."
+}

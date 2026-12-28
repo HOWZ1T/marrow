@@ -1,9 +1,9 @@
 /// Decisions on a real folder, with a real Git, and with `blood` to check what they lead to.
 namespace marrow.review
 
-priv struct Desk { home: str, root: str, p: Proposal }
+struct Desk { home: str, root: str, p: Proposal }
 
-priv fn Desk.all(d: Desk) -> Vec<Piece> needs { std.sys.Fs, std.sys.Process } {
+fn Desk.all(d: Desk) -> Vec<Piece> needs { std.sys.Fs, std.sys.Process } {
     let seen = Seen.new()
     read_pieces(d.home, d.p, changes(d.home, d.p, mut seen))
 }
@@ -59,7 +59,7 @@ priv fn case1(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoE
     // Trying it touches nothing, and what Git ignores isn't in the copy it's tried in.
     assert !read("${d.root}/lib.blood").contains("n * 2")
     assert read("${d.home}/${d.p.id}/trial/.env") == "(none)"
-    let _ = carry_out(d.home, d.p, plan, "accept", "2 changes", 2)?
+    let _ = carry_out(d.home, d.p, plan, "accept", "2 changes", [], 2)?
     assert read("${d.root}/lib.blood") == LIB.replace("pub fn fits", "/// Whether it fits.\npub fn fits").replace("n + n", "n * 2")
     assert read("${d.root}/new.txt") == "hello\n"
     assert names_in(d.all()) == "LIMIT "
@@ -82,7 +82,7 @@ priv fn case2(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoE
     put("${d.p.copy}/lib.blood", LIB.replace("n + n", "n * 2"))
     std.sys.Fs.remove("${d.p.copy}/notes.txt")?
     let all = d.all()
-    let _ = carry_out(d.home, d.p, plan_accept(d.home, d.p, all, all.map { q => Pick { id: q.id.clone() } }, false), "accept", "everything", all.len())?
+    let _ = carry_out(d.home, d.p, plan_accept(d.home, d.p, all, all.map { q => Pick { id: q.id.clone() } }, false), "accept", "everything", [], all.len())?
     assert d.all().is_empty()
     assert read("${d.root}/notes.txt") == "(none)"
     assert steps(d.home, d.p).len() == 1
@@ -108,7 +108,7 @@ priv fn case3(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoE
     put("${d.p.copy}/lib.blood", LIB.replace("= 5", "= 9").replace("n + n", "n * 2"))
     put("${d.p.copy}/new.txt", "hello\n")
     let all = d.all()
-    let _ = carry_out(d.home, d.p, plan_reject(d.home, d.p, all, [id_of(all, "LIMIT"), id_of(all, "new.txt")]), "reject", "2 changes", 2)?
+    let _ = carry_out(d.home, d.p, plan_reject(d.home, d.p, all, [id_of(all, "LIMIT"), id_of(all, "new.txt")]), "reject", "2 changes", [], 2)?
     assert read("${d.p.copy}/lib.blood") == LIB.replace("n + n", "n * 2")
     assert read("${d.p.copy}/new.txt") == "(none)"
     assert read("${d.root}/lib.blood") == LIB
@@ -135,11 +135,11 @@ priv fn case4(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoE
     let plan = plan_accept(d.home, d.p, all, pick, false)
     assert plan.clash.len() == 1 && plan.shifts.is_empty()
     // Yours stays, and it's settled.
-    let _ = carry_out(d.home, d.p, plan_keep(d.home, d.p, all, pick), "keep", "twice", 1)?
+    let _ = carry_out(d.home, d.p, plan_keep(d.home, d.p, all, pick), "keep", "twice", [], 1)?
     assert read("${d.root}/lib.blood").contains("2 * n") && d.all().is_empty()
     assert undo(d.home, d.p)? == ""
     // The agent's goes over yours.
-    let _ = carry_out(d.home, d.p, plan_accept(d.home, d.p, all, pick, true), "accept", "twice", 1)?
+    let _ = carry_out(d.home, d.p, plan_accept(d.home, d.p, all, pick, true), "accept", "twice", [], 1)?
     assert read("${d.root}/lib.blood").contains("n * 2") && d.all().is_empty()
 }
 

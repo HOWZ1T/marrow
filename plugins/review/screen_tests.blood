@@ -108,7 +108,7 @@ test "a piece with several blocks offers each, and the questions show below what
     s.asked = .Some(Asked { kind: "fails", picks: [Pick { id: all[0].id.clone() }], name: "a", problems: ["[check] rejected type_mismatch: no\n --> x"] })
     assert of(p, all, [], s).contains("item type_mismatch: no\nactions  [Accept anyway] [Cancel]")
     s.done = [Step { what: "accept", count: 2 }, Step { what: "reject", count: 1 }]
-    assert of(p, [], [], s).contains("Nothing is left to decide. You've accepted 2 changes and rejected 1.")
+    assert of(p, [], [], s).contains("You've accepted 2 changes and rejected 1. Nothing is left to decide.")
 }
 
 priv fn aimed(s: State) -> Spot { if s.screen.writing is .Some(w) { w.at.clone() } else { Spot {} } }

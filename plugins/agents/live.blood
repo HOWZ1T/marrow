@@ -60,6 +60,9 @@ pub struct Agent {
     tools: str = ""
     /// The review plugin has been told that it's at work.
     told_busy: bool = false
+    /// How many turns it began, and how many of those the review plugin knows of.
+    turns: u64 = 0
+    told_turns: u64 = 0
     /// What it should know along with your next words, and what that's about, for the conversation.
     aside: str = ""
     aside_names: str = ""
@@ -146,9 +149,10 @@ fn Agent.speak(mut a: Agent, now: i64) {
     if first { parts.push(a.where_it_is()) }
     if !a.aside.is_empty() {
         parts.push(std.mem.take(mut a.aside))
-        a.rec.talks[0].items.push(Item { kind: "note", text: "It was told that you changed ${std.mem.take(mut a.aside_names)}" })
+        a.rec.talks[0].items.push(Item { kind: "note", text: if a.aside_names.is_empty() { "It was told that you put its copy back" } else { "It was told that you changed ${std.mem.take(mut a.aside_names)}" } })
     }
     a.phase = .Working
+    a.turns += 1
     a.trouble = ""
     a.rec.talks[0].state = "running"
     a.rec.talks[0].from = now
@@ -282,7 +286,7 @@ fn Agent.steered(mut a: Agent, went: bool, now: i64) {
     a.rec.talks[0].items.push(Item { kind: "you", text: move text, tool: "now" })
     if !a.aside.is_empty() {
         a.aside = ""
-        a.rec.talks[0].items.push(Item { kind: "note", text: "It was told that you changed ${std.mem.take(mut a.aside_names)}" })
+        a.rec.talks[0].items.push(Item { kind: "note", text: if a.aside_names.is_empty() { "It was told that you put its copy back" } else { "It was told that you changed ${std.mem.take(mut a.aside_names)}" } })
     }
 }
 

@@ -32,6 +32,10 @@ pub struct Screen {
     /// What you changed yourself, and the ids of those that the agent has changed since.
     pub fixes: Vec<Fix> = []
     pub undone: Set<str> = Set.new()
+    /// The page is the one to finish on, what there is to commit, and the points to go back to.
+    pub finishing: bool = false
+    pub finish: Finish = Finish {}
+    pub rounds: Vec<Round> = []
     /// What was agreed before the code, and how the code keeps to it.
     pub contract: Contract = Contract {}
     pub holding: Holding = Holding { left: [], of: 0, list: [] }
@@ -77,7 +81,7 @@ pub struct Writing {
 }
 
 @derive(Copy, Eq)
-pub enum Writes { New, Edit, Reply, Why, Rule }
+pub enum Writes { New, Edit, Reply, Why, Rule, Commit }
 
 /// The box, when you're writing.
 pub fn field_of(s: Screen) -> Option<marrow_plugin.Field> {
@@ -106,6 +110,10 @@ pub fn field_of(s: Screen) -> Option<marrow_plugin.Field> {
             f.hint = "A rule for every agent that works on this project"
             f.label = "Add to AGENTS.md"
         }
+        .Commit => {
+            f.hint = "What does this commit do?"
+            f.label = "Commit"
+        }
     }
     f.buttons.push(marrow_plugin.Button { label: if w.kind is .Why { "Skip" } else { "Cancel" }, run: "review.note-cancel" })
     .Some(move f)
@@ -115,14 +123,17 @@ pub fn field_of(s: Screen) -> Option<marrow_plugin.Field> {
 pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec<page.Block> {
     let list = if s.fresh { since(all, looks) } else { all.clone() }
     let out: Vec<page.Block> = [page.Block { kind: "heading", level: 1, id: "top", spans: [say(p.title)] }]
+    if s.finishing || (all.is_empty() && list.is_empty() && !s.done.is_empty()) {
+        show_finish(p, all, s, mut out)
+        if all.is_empty() {
+            show_notes_bar(s, mut out)
+            show_homeless(all, s, mut out)
+        }
+        return out
+    }
     if all.is_empty() && list.is_empty() {
         show_notes_bar(s, mut out)
         show_homeless(all, s, mut out)
-        if !s.done.is_empty() {
-            out.push(page.Block { kind: "text", spans: [page.Span { text: "Nothing is left to decide.", bold: true }, say(" ${tally(s.done)} The agent can go on in the copy, and new changes show up here.")] })
-            out.push(page.Block { kind: "actions", buttons: [link("Undo the last one", "review.undo", ""), link("Open a terminal there", "terminal.open", p.copy), link("Delete the proposal", "review.finish", p.id)] })
-            return out
-        }
         if s.contract.asked() { out.push(page.Block { kind: "step", mark: "pencil", tone: if s.busy { "call" } else { "" }, live: s.busy, spans: [say(if s.busy { "The agent is working on the contract. It shows up here, for you to agree on before any code is written." } else { "The agent was asked for a contract first. It shows up here, for you to agree on before any code is written." })] }) } else {
             out.push(page.Block { kind: "text", spans: [say("Nothing has changed in the copy yet. Start an agent there, and its changes show up here by themselves.")] })
         }
@@ -142,6 +153,7 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
     bar.push(link(if s.fresh { "Show everything" } else { "Show only what's new" }, "review.fresh", ""))
     bar.push(if (all.any { q => !is_seen(looks, q) }) { link("Mark all as seen", "review.seen-all", "") } else { link("Mark all as unseen", "review.unseen-all", "") })
     if !s.done.is_empty() { bar.push(link("Undo the last one", "review.undo", "")) }
+    if !s.done.is_empty() || !s.rounds.is_empty() { bar.push(link("Finish", "review.wrap", "")) }
     out.push(page.Block { kind: "actions", buttons: move bar })
     if s.trying.contains("\n") { out.push(trying("these changes")) }
     show_access(s.reach, mut out)
@@ -563,11 +575,13 @@ fn tally(done: Vec<Step>) -> str {
     let yes: u64 = 0
     let no: u64 = 0
     let kept: u64 = 0
-    for s in done { match s.what { "accept" => yes += s.count, "reject" => no += s.count, _ => kept += s.count } }
+    let back: u64 = 0
+    for s in done { match s.what { "accept" => yes += s.count, "reject" => no += s.count, "back" => back += 1, _ => kept += s.count } }
     let out: Vec<str> = []
     if yes > 0 { out.push("accepted ${count(yes, "change")}") }
     if no > 0 { out.push("rejected ${if yes > 0 { "$no" } else { count(no, "change") }}") }
     if kept > 0 { out.push("kept your own version $kept ${if kept == 1 { "time" } else { "times" }}") }
+    if back > 0 { out.push("gone back ${if back == 1 { "once" } else { "$back times" }}") }
     if out.is_empty() { return "" }
     let said = out[0].clone()
     for i in 1..out.len() { said.push(if i + 1 == out.len() { " and ${out[i]}" } else { ", ${out[i]}" }) }

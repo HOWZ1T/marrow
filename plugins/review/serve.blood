@@ -45,6 +45,8 @@ pub fn serve() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
             for a in s.both("refresh", "") { marrow_plugin.send(a) }
             s.screen.trying = ""
         }
+        // Your own hooks can take a while.
+        if e.on == "run" && e.run == "review.note-save/${s.screen.boxes}" && s.screen.writing is .Some(w) && w.kind is .Commit { marrow_plugin.send(note("Making the commit...")) }
         for a in s.hear(e) { marrow_plugin.send(a) }
         for a in s.go_on(mut j) { marrow_plugin.send(a) }
     }
@@ -86,7 +88,9 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
             let told = s.take_left()
             let looked = s.look()
             let undone = s.see_fixes()
-            let out = if s.see_gate() || looked || told || undone { s.both("refresh", "") } else { [] }
+            // You may have committed something yourself meanwhile.
+            if e.on == "focus" { s.sum_up() }
+            let out = if s.see_gate() || looked || told || undone || (e.on == "focus" && s.screen.finishing) { s.both("refresh", "") } else { [] }
             if new && out.is_empty() { out.push(s.panel()) }
             if s.survey() || new { out.push(s.work()) }
             out
@@ -258,6 +262,20 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             s.both("refresh", "")
         }
         "review.undo" => s.take_back(e)
+        "review.wrap" => {
+            s.screen.finishing = !s.screen.finishing
+            s.sum_up()
+            s.both("refresh", "top")
+        }
+        "review.wrap-file" => {
+            if s.screen.finish.flip.contains(e.arg) { let _ = s.screen.finish.flip.remove(e.arg) } else { let _ = s.screen.finish.flip.insert(e.arg.clone()) }
+            s.both("refresh", "")
+        }
+        "review.commit" => {
+            let i = s.open() ?? return []
+            s.write(Writing { kind: .Commit, text: draft(s.list[i], s.screen.done, s.screen.finish) })
+        }
+        "review.back" => s.go_back(e)
         "review.finish" => {
             if s.armed != e.arg {
                 s.armed = e.arg.clone()
@@ -454,6 +472,7 @@ fn State.keep_note(mut s: State, i: u64, e: marrow_plugin.Event) -> Vec<marrow_p
             if went is .None { return [note("Can't write to AGENTS.md in your project.")] }
             said = "Added to AGENTS.md in your project. Agents read it from their next task on."
         }
+        .Commit => return s.commit_it(i, e.arg)
     }
     s.screen.writing = .None
     let out = s.noted()
@@ -564,12 +583,17 @@ fn State.send_notes(mut s: State, one: Option<u64>) -> Vec<marrow_plugin.Act> ne
     for n in s.screen.notes.list { if one == .Some(n.id) || (one is .None && s.screen.notes.stage(n) is .Draft) { ids.push(n.id) } }
     let text = s.screen.notes.send(ids, s.pieces)
     if text.is_empty() { return [note("There are no notes to send")] }
+    // An agent that Marrow runs says so itself when it begins.
+    if !s.screen.agent { s.hold_point(s.at.clone(), text.split("\n")[0].clone()) }
     let out = s.noted()
     if s.screen.agent {
         out.push(marrow_plugin.Act { verb: "run", run: "agents.tell", arg: "${s.at}\n$text" })
         out.push(note("Sent ${count(ids.len(), "note")}. The answers show up here."))
     } else {
+        // Whatever else it hasn't heard goes along.
+        for w in [untold(s.screen.fixes), word_for(s.home, s.at)] { if !w.is_empty() { text.push("\n\n$w") } }
         out.push(marrow_plugin.Act { verb: "run", run: "clip.copy", arg: text })
+        for a in s.fixes_told(s.at.clone()) { out.push(a.clone()) }
         out.push(note("Copied. Paste it to the agent that works in this copy."))
     }
     out
@@ -743,7 +767,9 @@ fn State.decide(mut s: State, what: str, picks: Vec<Pick>, theirs: bool) -> Vec<
     s.screen.asked = .None
     if !todo.why.is_empty() { return s.told(todo.why) }
     if todo.shifts.is_empty() { return s.told("There's nothing to do for $name") }
-    let step = (try carry_out(s.home, p, todo, what, name, many)).ok() ?? { return s.told("A file couldn't be written, so everything is as it was.") }
+    let parts: Vec<str> = []
+    for q in s.pieces { if (picks.any { k => k.id == q.id || q.members.contains(k.id) }) { parts.push(part_of(q)) } }
+    let step = (try carry_out(s.home, p, todo, what, name, parts, many)).ok() ?? { return s.told("A file couldn't be written, so everything is as it was.") }
     // A decided piece is no longer one you've seen or not.
     s.looks.retain { l => l.id != place && !(picks.any { k => k.id == l.id }) }
     let _ = save_looks(s.home, p.id, s.looks)
@@ -764,6 +790,71 @@ fn State.decide(mut s: State, what: str, picks: Vec<Pick>, theirs: bool) -> Vec<
     out
 }
 
+// ---- finishing ----
+
+/// Work out what there is to commit, when that shows.
+fn State.sum_up(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    let i = s.open() ?? return
+    if !(s.screen.finishing || (s.pieces.is_empty() && !s.screen.done.is_empty())) { return }
+    let flip = s.screen.finish.flip.clone()
+    s.screen.finish = finish_of(s.home, s.list[i])
+    s.screen.finish.flip = move flip
+}
+
+/// Keep how a copy is now, as a point to go back to.
+fn State.hold_point(mut s: State, id: str, said: str) needs { std.sys.Fs, std.sys.Process } {
+    for p in all(s.home, s.root) { if p.id == id { let _ = try hold_round(s.home, p, said) } }
+    if id == s.at { s.screen.rounds = rounds(s.home, id) }
+}
+
+/// The message is written, so make the commit.
+fn State.commit_it(mut s: State, i: u64, message: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    s.sum_up()
+    match commit(s.home, s.list[i], s.screen.finish, message) {
+        .Ok(hash) => {
+            s.screen.writing = .None
+            let on = s.screen.finish.branch.clone()
+            s.screen.done = steps(s.home, s.list[i])
+            s.sum_up()
+            let out = s.both("refresh", "commit")
+            out.push(marrow_plugin.Act { verb: "reload" })
+            out.push(note("Committed as $hash${if on.is_empty() { "" } else { " on $on" }}"))
+            out
+        }
+        .Err(why) => s.told(why)
+    }
+}
+
+/// Put the copy back to how it was before a round.
+fn State.go_back(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    let i = s.open() ?? return []
+    if s.busy.contains(s.at) { return [note("The agent is still at work in the copy. Stop it, or wait until it's done.")] }
+    let p = s.list[i].clone()
+    for r in s.screen.rounds.clone() {
+        if "${r.n}" != e.arg { continue }
+        let plan = plan_back(s.home, p, r)
+        if !plan.why.is_empty() { return s.told(plan.why) }
+        if plan.shifts.is_empty() { return s.told("The copy is just like that already") }
+        for f in plan.shifts { if e.unsaved.contains("${p.copy}/${f.path}") { return s.told("${f.path} has changes in the editor. Save or undo those first.") } }
+        let step = (try carry_out(s.home, p, plan, "back", r.said, [], 1)).ok() ?? { return s.told("A file couldn't be written, so everything is as it was.") }
+        // It's you who changed these, and not the agent.
+        for f in step.files { for w in 0..s.watched.len() { if s.watched[w].full == "${p.copy}/${f.path}" { s.watched[w].text = std.sys.Fs.read_text(s.watched[w].full) ?? "" } } }
+        s.screen.fixes.retain { f => f.now(p.copy) == f.text }
+        save_fixes(s.home, p.id, s.screen.fixes)
+        leave_word(s.home, p.id, "The person put your copy back to how it was before ${if r.said.is_empty() { "an earlier message of theirs" } else { "they told you this: \"${r.said}\"" }}. What you changed after that is gone. Read the files again before you go on, and don't redo it unless they ask.")
+        s.screen.asked = .None
+        s.again()
+        let _ = s.see_fixes()
+        let _ = s.see_gate()
+        s.screen.finishing = false
+        let out = s.both("refresh", "top")
+        out.push(marrow_plugin.Act { verb: "reload" })
+        out.push(note(if plan.clash.is_empty() { "The agent's copy is as it was then" } else { "The agent's copy is as it was then. You accepted parts of ${in_a_row(plan.clash)} since, so those show as changes again." }))
+        return out
+    }
+    s.told("That point is gone")
+}
+
 /// Read everything again after a decision.
 fn State.again(mut s: State) needs { std.sys.Fs, std.sys.Process } {
     let i = s.open() ?? return
@@ -775,6 +866,7 @@ fn State.again(mut s: State) needs { std.sys.Fs, std.sys.Process } {
         s.raw = []
     }
     s.screen.done = steps(s.home, s.list[i])
+    s.sum_up()
 }
 
 fn State.take_back(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
@@ -793,7 +885,9 @@ fn State.take_back(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Ac
     s.again()
     let out = s.both("refresh", "")
     if mine { out.push(marrow_plugin.Act { verb: "reload", arg: "check" }) }
-    out.push(note(if why.is_empty() { "${last.title} is back to review" } else { why }))
+    // What the agent was going to hear isn't so any more, or it has heard it and has to hear this too.
+    if why.is_empty() && last.what == "back" { leave_word(s.home, s.at, if word_for(s.home, s.at).is_empty() { "The person undid that: your copy is again as it was before they put it back. Read the files again before you go on." } else { "" }) }
+    out.push(note(if !why.is_empty() { why } else if last.what == "back" { "The agent's copy is as it was before you went back" } else { "${last.title} is back to review" }))
     out
 }
 
@@ -831,6 +925,10 @@ fn State.choose(mut s: State, id: str) needs { std.sys.Fs, std.sys.Process } {
     s.screen.notes = if id.is_empty() { Notes {} } else { load_notes(s.home, id) }
     s.screen.agent = !id.is_empty() && has_agent(s.home, id)
     s.screen.done = if s.open() is .Some(i) { steps(s.home, s.list[i]) } else { [] }
+    s.screen.finishing = false
+    s.screen.finish = Finish {}
+    s.screen.rounds = if id.is_empty() { [] } else { rounds(s.home, id) }
+    s.sum_up()
     let _ = s.look()
     s.screen.gate = if id.is_empty() { Gate {} } else { load_gate(s.home, id) }
     s.screen.kept = if id.is_empty() { [] } else { load_kept(s.home, id) }
@@ -901,6 +999,7 @@ fn State.fixes_told(mut s: State, id: str) -> Vec<marrow_plugin.Act> needs { std
     let list = load_fixes(s.home, id)
     for i in 0..list.len() { list[i].told = true }
     save_fixes(s.home, id, list)
+    leave_word(s.home, id, "")
     if id != s.at { return [] }
     s.screen.fixes = move list
     s.both("refresh", "")
@@ -956,12 +1055,14 @@ fn State.want(mut s: State, id: str, again: bool) needs { std.sys.Fs } {
     let _ = s.see_gate()
 }
 
-/// An agent began or ended its turn. `arg` is the proposal, and `1` or `0`.
+/// An agent began or ended its turn. `arg` is the proposal, `1` or `0`, and when it began what it was told.
 fn State.turned(mut s: State, arg: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
     let k = arg.find("\n") ?? return []
     let id = arg[0..k].clone()
     let _ = s.known.insert(id.clone())
-    if arg.ends_with("1") {
+    let rest = arg[(k + 1)..arg.len()].clone()
+    if rest.starts_with("1") {
+        s.hold_point(id, if rest.len() > 2 { rest[2..rest.len()].clone() } else { "" })
         let _ = s.busy.insert(id.clone())
         s.wants.retain { w => w != id }
         // What's being tried is about to change.
@@ -977,7 +1078,7 @@ fn State.turned(mut s: State, arg: str) -> Vec<marrow_plugin.Act> needs { std.sy
     }
     let was = s.screen.busy
     s.screen.busy = s.busy.contains(s.at)
-    let news = was != s.screen.busy && !s.screen.contract.stage.is_empty()
+    let news = (was != s.screen.busy && !s.screen.contract.stage.is_empty()) || (id == s.at && rest.starts_with("1"))
     if s.see_gate() || news { s.both("refresh", "") } else { [] }
 }
 
@@ -1129,6 +1230,8 @@ struct Stand {
     bad: str = ""
     /// What's there is a contract to agree on.
     asked: bool = false
+    /// You've decided on something, so with nothing left it's done.
+    decided: bool = false
     /// How many looks ago a file last changed.
     calm: u64 = CALM
     /// The same without what an agent says of itself.
@@ -1170,6 +1273,7 @@ fn State.survey(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
             if g.bad() && g.print == print_of(p.copy) { s.stands[i].bad = g.short() }
         }
         s.stands[i].asked = load_contract(s.home, p.id).asked()
+        s.stands[i].decided = std.sys.Fs.exists("${undo_dir(s.home, p)}/1") ?? false
         s.stands[i].answers = (if p.id == s.at { s.screen.notes.clone() } else { load_notes(s.home, p.id) }).many(.Answered)
         let pieces = if p.id == s.at { s.pieces.clone() } else if news || first { bundle(read_pieces(s.home, p, now)) } else { continue }
         s.stands[i].all = now.len()
@@ -1189,6 +1293,7 @@ fn state_of(t: Stand) -> (str, str) {
     let tone: str = if bad.is_empty() { "warn" } else { "bad" }
     if t.answers > 0 { ("$bad${count(t.answers, "answer")} to read${if t.new > 0 { ", ${count(t.new, "change")} to review" } else { "" }}", tone) }
     else if t.calm < CALM { ("Working", "call") }
+    else if t.all == 0 && t.decided { ("All decided, ready to finish", "good") }
     else if t.all == 0 { ("Nothing changed yet", "faint") }
     else if t.asked { ("${bad}A contract to agree on", tone) }
     else if t.new > 0 { ("$bad${count(t.new, "change")} to review", tone) }
