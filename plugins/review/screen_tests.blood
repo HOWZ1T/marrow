@@ -21,16 +21,39 @@ test "the page lists changes by definition, and seeing one folds it away" {
     let text = of(p, all, [], s)
     assert text.contains("heading Be off by one")
     assert text.contains("3 definitions, with 2 lines added and 2 removed.")
-    assert text.contains("heading Changed (1)\nheading add\u{2002}m.blood [Accept] [Reject] [Who uses it] [Mark as seen]")
+    assert text.contains("heading Changed (1)\nheading add\u{2002}m.blood [Accept] [Reject] [Note] [Who uses it] [Mark as seen]")
     assert text.contains("  cut 3 0     a + b\n  add 0 3     a + b + 1")
-    assert text.contains("heading New (1)\nheading fresh\u{2002}m.blood [Accept] [Reject] [Mark as seen]")
+    assert text.contains("heading New (1)\nheading fresh\u{2002}m.blood [Accept] [Reject] [Note] [Mark as seen]")
     assert text.contains("heading Removed (1)\nheading gone\u{2002}m.blood")
     let looks: Vec<Look> = []
     toggle_look(mut looks, all[0])
     let after = of(p, all, looks, s)
-    assert after.contains("heading add\u{2002}m.blood [Accept] [Reject] [Show] [Not seen]")
+    assert after.contains("heading add\u{2002}m.blood [Accept] [Reject] [Note] [Show] [Not seen]")
     assert !after.contains("a + b + 1")
     assert after.contains("You've seen 1 of 3.")
+}
+
+test "a note shows below its line, in between the code, and one whose code is gone says so" {
+    let p = Proposal { id: "1-x", title: "x", root: "/p", copy: "/c" }
+    let all = pieces("m.blood", .Some(BEFORE), .Some(AFTER))
+    let s = Screen { split: false, agent: true }
+    let at = Spot { piece: all[0].id.clone(), name: "add", path: "m.blood", from: 3, to: 3, code: "    a + b + 1" }
+    let _ = s.notes.add(false, at, "Not off by one")
+    let text = of(p, all, [], s)
+    let line = text.find("add 0 3     a + b + 1")?
+    let said = text.find("Not off by one")?
+    assert line < said && text[said..text.len()].contains("}")
+    assert text.contains("1 note to send") && text.contains("Send the note") && text.contains("[Send now] [Edit] [Delete]")
+    // Side by side, the whole block comes first.
+    s.split = true
+    assert of(p, all, [], s).contains("Not off by one")
+    // Once it's accepted, the note stays on the page with its code.
+    let rest = all[1..all.len()].to_vec()
+    let after = of(p, rest, [], s)
+    assert after.contains("Notes on what's settled or gone (1)") && after.contains("a + b + 1")
+    assert of(p, [], [], s).contains("Not off by one")
+    s.notes.list[0].closed = true
+    assert !of(p, all, [], s).contains("[Reply]")
 }
 
 test "only what's new: a piece that changed again shows what changed since, and one that was undone is said so" {

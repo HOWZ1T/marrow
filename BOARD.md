@@ -14,7 +14,6 @@ Nothing right now.
 
 How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
-- [ ] **Notes.** Change requests and questions, sent together or at once. Any note can become a rule in `AGENTS.md`.
 - [ ] **Blood tools for agents.** A tool server that any agent can use: read and answer notes, one definition's source,
   who uses it, checks, tests and the matching guide page.
 - [ ] **Safe runs.** Tests an agent wrote run without real disk or network, and Git runs without a project's hooks.
@@ -71,6 +70,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Notes.** Ask for a change or ask a question on a line, a definition or the whole change. The agent answers each one, and
+  Marrow points out what it skipped, and code it changed when you only asked. Any note can become a rule in `AGENTS.md`. `done/notes`
 - [x] **Agents.** Start Claude Code, Codex or another agent on a task in one project or several, talk with it in a tab beside
   the code, answer its questions and stop it. One tree shows every agent and its subagents, and who needs you. `done/agents`
 - [x] **Accept and reject.** An agent's changes by block, definition, file or all at once. Each accept is tried on a copy first,

@@ -97,6 +97,11 @@ fn paint_diff<M>(b: page.Block, x: f32, y: f32, room: f32, w: Widths, mut pen: P
             paint_bar(b.lines[i], x + 1.0, at, room - 2.0, base, w, mut pen, mut v)
             continue
         }
+        // Side by side, each half is about its own line.
+        if s.split {
+            if r.left is .Some(i) { pen.press_line(b.lines[i], x, at, s.half, h) }
+            if r.right is .Some(i) { pen.press_line(b.lines[i], x + s.half, at, s.half, h) }
+        } else if r.left is .Some(i) { pen.press_line(b.lines[i], x, at, room, h) }
         if s.split {
             if r.left is .Some(i) { paint_diff_line(b, i, s, b.lines[i].old, 0, x + 1.0, at, s.half - 1.0, h, base, pen, mut v) } else { pen.fill(mut v, x + 1.0, at, s.half - 1.0, h, ui.Color.over_srgb(base, p.text, 0.03)) }
             if r.right is .Some(i) { paint_diff_line(b, i, s, b.lines[i].new, 0, x + s.half, at, s.half - 1.0, h, base, pen, mut v) } else { pen.fill(mut v, x + s.half, at, s.half - 1.0, h, ui.Color.over_srgb(base, p.text, 0.03)) }
@@ -104,6 +109,8 @@ fn paint_diff<M>(b: page.Block, x: f32, y: f32, room: f32, w: Widths, mut pen: P
     }
     if s.split { pen.fill(mut v, x + s.half - 0.5, y + 1.0, 1.0, tall - 2.0, p.line) }
 }
+
+fn Pen.press_line(mut k: Pen, l: page.DiffLine, x: f32, y: f32, w: f32, h: f32) { if !l.run.is_empty() { k.hits.push(Hit { x, y, w, h, run: l.run.clone(), arg: l.arg.clone(), stays: true }) } }
 
 fn paint_gap<M>(l: page.DiffLine, x: f32, y: f32, room: f32, base: ui.Color, mut pen: Pen, mut v: ui.View<M>) {
     let p = pen.p.clone()
@@ -135,8 +142,9 @@ fn paint_diff_line<M>(b: page.Block, i: u64, s: DiffShape, one: u64, two: u64, x
     let l: view page.DiffLine = b.lines[i]
     let p = pen.p.clone()
     let tone = if l.side == "add" { p.good } else { p.bad }
-    let back = if l.side.is_empty() { base } else { ui.Color.over_srgb(base, tone, 0.13) }
-    if !l.side.is_empty() { pen.fill(mut v, x, y, room, h, back) }
+    let back = if l.on { ui.Color.over_srgb(base, p.accent, 0.22) } else if l.side.is_empty() { base } else { ui.Color.over_srgb(base, tone, 0.13) }
+    if !l.side.is_empty() || l.on { pen.fill(mut v, x, y, room, h, back) }
+    if l.on { pen.fill(mut v, x, y, 3.0, h, p.accent) }
     let small = ui.Font { line_height: DIFF_LINE, trim_line_height: false, ..look.mono(11.0) }
     let ends = if s.split { [x + s.nums, 0.0] } else { [x + s.nums / 2.0, x + s.nums] }
     let nums = [one, two]

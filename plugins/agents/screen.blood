@@ -23,6 +23,9 @@ fn line_of(text: str) -> Vec<page.Span> {
     out
 }
 
+/// A message without the part that's only for the agent.
+fn for_you(text: str) -> str { text[0..(text.find("\n\n${marrow.review.FOR_AGENT}") ?? text.len())].clone() }
+
 fn button(text: str, run: str, arg: str, main: bool) -> page.Span { page.Span { text: text.clone(), run: run.clone(), arg: arg.clone(), bold: main } }
 
 /// The symbol for a kind of tool.
@@ -134,7 +137,7 @@ fn page_of(a: Agent, k: u64, look: Look, now: i64) -> Vec<page.Block> {
             out.push(page.Block { kind: "step", spans: [say("${a.rec.talks[c].name} asks")], mark: "branch", run: "agents.open", arg: "$id/${w.session}" })
             wait_of(a, w, mut out)
         }
-        for q in a.queue { if !(a.phase is .Starting) || a.locked { out.push(page.Block { kind: "said", spans: [say(q), page.Span { text: "\n${if a.phase is .Off { "Not sent yet" } else { "It gets this when it's done with this turn" }}", italic: true }] }) } }
+        for q in a.queue { if !(a.phase is .Starting) || a.locked { out.push(page.Block { kind: "said", spans: [say(for_you(q)), page.Span { text: "\n${if a.phase is .Off { "Not sent yet" } else { "It gets this when it's done with this turn" }}", italic: true }] }) } }
         if !a.trouble.is_empty() { trouble_of(a, mut out) }
     }
     if t.state == "running" && a.waits.is_empty() && (k > 0 || a.phase is .Working | .Starting) && t.busy_with() is .None {
@@ -198,7 +201,9 @@ fn item_of(a: Agent, k: u64, i: u64, look: Look, mut out: Vec<page.Block>) {
     // Unique in the conversation, since only one shows at a time.
     let key = "$k.$i"
     match it.kind {
-        "you" | "told" => out.push(page.Block { kind: "said", spans: [say(it.text)] })
+        "you" | "told" => {
+            out.push(page.Block { kind: "said", spans: line_of(for_you(it.text)) })
+        }
         "says" => prose(a.tidy(it.text), mut out)
         "note" => out.push(page.Block { kind: "step", mark: "dots", spans: [say(it.text)] })
         "thinks" => {

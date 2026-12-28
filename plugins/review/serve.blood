@@ -75,7 +75,7 @@ fn commands() -> Vec<marrow_plugin.Act> {
         ("review.show", "Review: Show the changes", "")
     ]
     // Without a name it isn't in any list, but another plugin can run it.
-    out.push(marrow_plugin.Act { verb: "command", id: "review.go" })
+    for id in ["review.go", "review.heard"] { out.push(marrow_plugin.Act { verb: "command", id: id.clone() }) }
     for c in list { out.push(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Review" }) }
     out
 }
@@ -90,7 +90,7 @@ fn State.both(s: State, verb: str, at: str) -> Vec<marrow_plugin.Act> {
     let out = [s.panel()]
     if s.open() is .Some(i) {
         let p: view Proposal = s.list[i]
-        out.push(marrow_plugin.Act { verb: verb.clone(), id: tab_of(p), title: "Review: ${p.title}", blocks: page_of(p, s.pieces, s.looks, s.screen), at: at.clone() })
+        out.push(marrow_plugin.Act { verb: verb.clone(), id: tab_of(p), title: "Review: ${p.title}", blocks: page_of(p, s.pieces, s.looks, s.screen), at: at.clone(), field: field_of(s.screen) })
     }
     out
 }
@@ -110,6 +110,8 @@ fn State.look(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
 }
 
 fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    if e.run == "review.heard" { return s.heard(e.arg) }
+    if e.run.starts_with("review.note") { return s.note(e) }
     match e.run {
         "review.start" => [marrow_plugin.Act { verb: "run", run: "panel.type", arg: "review" }]
         "review.new" => {
@@ -211,6 +213,182 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
 fn in_use(id: str, mut out: Vec<marrow_plugin.Act>) {
     out.push(marrow_plugin.Act { verb: "run", run: "agents.release", arg: id.clone() })
     out.push(note("Something still had the copy open, so it's still there. If that was its agent, it has let go now: delete it again. Otherwise close the terminal or window that uses it first."))
+}
+
+// ---- notes ----
+
+/// Open the box to write in.
+fn State.write(mut s: State, move w: Writing) -> Vec<marrow_plugin.Act> {
+    s.screen.boxes += 1
+    s.screen.writing = .Some(move w)
+    s.both("refresh", "")
+}
+
+/// Where a note about a whole piece goes, or one about everything.
+fn State.spot(s: State, id: str) -> Spot {
+    for q in s.pieces { if q.id == id { return Spot { piece: q.id.clone(), name: q.name.clone(), path: q.path.clone() } } }
+    Spot {}
+}
+
+/// Aim at a line, or stretch what's aimed at up to it when you're writing about the same code already.
+fn State.aim(mut s: State, arg: str) -> Vec<marrow_plugin.Act> {
+    let parts = arg.split("\t")
+    if parts.len() != 3 { return [] }
+    let old = parts[1] == "old"
+    let line = (try std.num.parse_u64(parts[2])).ok() ?? return []
+    let (from, to) = (line, line)
+    let going = false
+    if s.screen.writing is .Some(w) && w.kind is .New && w.at.piece == parts[0] && w.at.old == old && w.at.from > 0 {
+        going = true
+        // A press on the only line there is lets go of it.
+        if w.at.from == line && w.at.to == line { return s.quit_writing() }
+        // Inside what's picked, it's cut back to end there.
+        from = if line < w.at.from { line } else { w.at.from }
+        to = if line > w.at.to || line >= w.at.from { line } else { w.at.to }
+    }
+    let spot = s.spot(parts[0])
+    if spot.piece.is_empty() { return [] }
+    spot.from = from
+    spot.to = to
+    spot.old = old
+    let code: Vec<str> = []
+    for q in s.pieces { if q.id == parts[0] { for l in q.lines {
+        let n = if old { l.old } else { l.new }
+        if n >= from && n <= to && n > 0 { code.push(l.text.clone()) }
+    } } }
+    spot.code = join(code, 0, code.len())
+    if going {
+        if s.screen.writing is .Some(w) { s.screen.writing = .Some(Writing { at: move spot, ..w.clone() }) }
+        return s.both("refresh", "")
+    }
+    s.write(Writing { kind: .New, at: move spot })
+}
+
+fn State.quit_writing(mut s: State) -> Vec<marrow_plugin.Act> {
+    s.screen.writing = .None
+    s.both("refresh", "")
+}
+
+/// Keep the notes, and show them.
+fn State.noted(mut s: State) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
+    let ok = save_notes(s.home, s.at, s.screen.notes)
+    let out = s.both("refresh", "")
+    if !ok { out.push(note("Can't keep the note: the proposal's folder can't be written to.")) }
+    out
+}
+
+/// What you do with notes.
+fn State.note(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    let i = s.open() ?? return []
+    s.screen.agent = has_agent(s.home, s.at)
+    if e.run.starts_with("review.note-save/") { return s.keep_note(i, e) }
+    let id = (try std.num.parse_u64(e.arg)).ok() ?? 0
+    let k = s.screen.notes.find(id)
+    match e.run {
+        "review.note" => {
+            let at = s.spot(e.arg)
+            return s.write(Writing { kind: .New, at })
+        }
+        "review.note-line" => return s.aim(e.arg)
+        "review.note-kind" => {
+            if s.screen.writing is .Some(w) { s.screen.writing = .Some(Writing { question: !w.question, ..w.clone() }) }
+            return s.both("refresh", "")
+        }
+        "review.note-cancel" => return s.quit_writing()
+        "review.note-send" => return s.send_notes(if id == 0 { .None } else { .Some(id) })
+        "review.note-show" => {
+            let key = "note-$id"
+            if s.screen.open.contains(key) { let _ = s.screen.open.remove(key) } else { let _ = s.screen.open.insert(key) }
+            return s.both("refresh", "")
+        }
+        _ => {}
+    }
+    let k = k ?? return []
+    let n = s.screen.notes.list[k].clone()
+    match e.run {
+        "review.note-edit" => s.write(Writing { kind: .Edit, id, at: n.at.clone(), text: n.words[n.words.len() - 1].text.clone() })
+        "review.note-reply" => s.write(Writing { kind: .Reply, id, at: n.at.clone() })
+        "review.note-rule" => s.write(Writing { kind: .Rule, id, at: n.at.clone(), text: n.words[0].text.replace("\n", " ") })
+        "review.note-drop" => {
+            s.screen.notes.drop(id)
+            s.noted()
+        }
+        "review.note-close" => {
+            s.screen.notes.list[k].closed = true
+            s.noted()
+        }
+        _ => []
+    }
+}
+
+/// What was typed in the box is ready.
+fn State.keep_note(mut s: State, i: u64, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    // A box that has gone since has nothing to say.
+    if e.run != "review.note-save/${s.screen.boxes}" { return [] }
+    let w = s.screen.writing.clone() ?? return []
+    let said: str = ""
+    match w.kind {
+        .New | .Why => { let _ = s.screen.notes.add(w.question, w.at, e.arg) }
+        .Edit | .Reply => s.screen.notes.reply(w.id, e.arg)
+        .Rule => {
+            let path = "${s.list[i].root}/AGENTS.md"
+            if e.unsaved.contains(path) { return [note("AGENTS.md has changes you haven't saved. Save it first.")] }
+            let went: Option<()> = try add_rule(s.home, s.list[i], e.arg)
+            if went is .None { return [note("Can't write to AGENTS.md in your project.")] }
+            said = "Added to AGENTS.md in your project. Agents read it from their next task on."
+        }
+    }
+    s.screen.writing = .None
+    let out = s.noted()
+    if w.kind is .Rule {
+        // The copy has the rule too, so look at it before it counts as a change.
+        let _ = s.look()
+        out.push(marrow_plugin.Act { verb: "reload" })
+    }
+    if !said.is_empty() { out.push(note(said)) }
+    out
+}
+
+/// Send one note, or all that wait.
+fn State.send_notes(mut s: State, one: Option<u64>) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    let _ = s.look()
+    let ids: Vec<u64> = []
+    for n in s.screen.notes.list { if one == .Some(n.id) || (one is .None && s.screen.notes.stage(n) is .Draft) { ids.push(n.id) } }
+    let text = s.screen.notes.send(ids, s.pieces)
+    if text.is_empty() { return [note("There are no notes to send")] }
+    let out = s.noted()
+    if s.screen.agent {
+        out.push(marrow_plugin.Act { verb: "run", run: "agents.tell", arg: "${s.at}\n$text" })
+        out.push(note("Sent ${count(ids.len(), "note")}. The answers show up here."))
+    } else {
+        out.push(marrow_plugin.Act { verb: "run", run: "clip.copy", arg: text })
+        out.push(note("Copied. Paste it to the agent that works in this copy."))
+    }
+    out
+}
+
+/// An agent is done with a round of notes. `arg` is the proposal, the round, and what the agent said.
+fn State.heard(mut s: State, arg: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    let a = arg.find("\n") ?? return []
+    let rest = arg[(a + 1)..arg.len()].clone()
+    let b = rest.find("\n") ?? rest.len()
+    let round = (try std.num.parse_u64(rest[0..b])).ok() ?? return []
+    let id = arg[0..a].clone()
+    let said = rest[b..rest.len()].clone()
+    for p in s.list.clone() {
+        if p.id != id { continue }
+        let seen = Seen.new()
+        let now = read_pieces(s.home, p, changes(s.home, p, mut seen))
+        let n = if id == s.at { s.screen.notes.clone() } else { load_notes(s.home, id) }
+        n.hear(round, said, now)
+        let _ = save_notes(s.home, id, n)
+        if id == s.at {
+            s.screen.notes = move n
+            let _ = s.look()
+            return s.both("refresh", "")
+        }
+    }
+    []
 }
 
 /// The names of some pieces, in a few words.
@@ -322,6 +500,12 @@ fn State.decide(mut s: State, what: str, picks: Vec<Pick>, theirs: bool) -> Vec<
     // A decided piece is no longer one you've seen or not.
     s.looks.retain { l => !(picks.any { k => k.id == l.id }) }
     let _ = save_looks(s.home, p.id, s.looks)
+    // The agent only learns why if you say so.
+    if what == "reject" {
+        let at = if picks.len() == 1 { s.spot(picks[0].id) } else { Spot {} }
+        s.screen.boxes += 1
+        s.screen.writing = .Some(Writing { kind: .Why, at: if at.piece.is_empty() { Spot { name: name.clone(), path: name.clone() } } else { at } })
+    }
     s.again()
     let out = s.both("refresh", "")
     let yours = step.files.any { f => f.whose == .Yours }
@@ -387,6 +571,9 @@ fn State.choose(mut s: State, id: str) needs { std.sys.Fs, std.sys.Process } {
     s.screen.users = Map.new()
     s.looks = if id.is_empty() { [] } else { load_looks(s.home, id) }
     s.screen.asked = .None
+    s.screen.writing = .None
+    s.screen.notes = if id.is_empty() { Notes {} } else { load_notes(s.home, id) }
+    s.screen.agent = !id.is_empty() && has_agent(s.home, id)
     s.screen.done = if s.open() is .Some(i) { steps(s.home, s.list[i]) } else { [] }
     let _ = s.look()
 }
@@ -447,6 +634,8 @@ struct Stand {
     /// Pieces that differ from the start, and how many of those you haven't seen.
     all: u64 = 0
     new: u64 = 0
+    /// Notes with an answer you haven't closed or replied to.
+    answers: u64 = 0
     /// How many looks ago a file last changed.
     calm: u64 = CALM
 }
@@ -471,6 +660,7 @@ fn State.survey(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
         if news {
             if !first { s.stands[i].calm = 0 }
         } else if s.stands[i].calm < CALM { s.stands[i].calm += 1 }
+        s.stands[i].answers = (if p.id == s.at { s.screen.notes.clone() } else { load_notes(s.home, p.id) }).many(.Answered)
         let pieces = if p.id == s.at { s.pieces.clone() } else if news || first { read_pieces(s.home, p, now) } else { continue }
         s.stands[i].all = now.len()
         s.stands[i].new = 0
@@ -485,7 +675,8 @@ fn State.survey(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
 
 /// What to say about a proposal, and with which dot.
 fn state_of(t: Stand) -> (str, str) {
-    if t.calm < CALM { ("Working", "call") }
+    if t.answers > 0 { ("${count(t.answers, "answer")} to read${if t.new > 0 { ", ${count(t.new, "change")} to review" } else { "" }}", "warn") }
+    else if t.calm < CALM { ("Working", "call") }
     else if t.all == 0 { ("Nothing changed yet", "faint") }
     else if t.new > 0 { ("${count(t.new, "change")} to review", "warn") }
     else { ("All seen", "good") }

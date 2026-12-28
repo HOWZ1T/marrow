@@ -428,12 +428,15 @@ priv fn Editor.show(mut e: Editor, owner: u64, act: marrow_plugin.Act, front: bo
             d.top = e.docs[k].top
             // One that follows its end goes back there only when it's shown anew.
             if d.goal.is_empty() || (d.follows && !front) { d.goal = e.docs[k].goal.clone() }
-            if e.docs[k].field is .Some(_) { d.buf = e.docs[k].buf.clone() }
+            // What's typed stays while it's the same box.
+            let same = if e.docs[k].field is .Some(a) && d.field is .Some(b) { a.run == b.run } else { false }
+            if same { d.buf = e.docs[k].buf.clone() } else { d.fill_box() }
             e.docs[k] = move d
             if front { e.active = k }
             return
         }
     }
+    d.fill_box()
     if front { e.add(move d) }
 }
 

@@ -92,6 +92,10 @@ pub struct Field {
     pub run: str
     /// The name of a box's button, such as `Send`.
     @std.Json(omit_empty: true) pub label: str = ""
+    /// What's in a tab's box when it first shows. A box counts as another one when its `run` changes.
+    @std.Json(omit_empty: true) pub text: str = ""
+    /// What Escape runs in a tab's box.
+    @std.Json(omit_empty: true) pub cancel: str = ""
     /// More buttons beside it.
     @std.Json(omit_empty: true) pub buttons: Vec<Button> = []
 }

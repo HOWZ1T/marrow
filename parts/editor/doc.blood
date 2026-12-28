@@ -81,6 +81,14 @@ fn Doc.show_page(mut d: Doc, blocks: Vec<page.Block>, owner: u64) {
 /// Whether typing does nothing here: it isn't a file, or a page has taken the code's place.
 fn Doc.locked(d: Doc) -> bool { !d.has_box() && (d.read_only || !d.page.is_empty()) }
 
+/// Start a box off with the text it comes with, and the caret after it.
+fn Doc.fill_box(mut d: Doc) {
+    let f = d.field.clone() ?? return
+    d.buf = textbuf.Buffer.from_text(f.text)
+    let end = d.buf.end_pos()
+    d.buf.set_caret(end)
+}
+
 /// Whether there's a box to type in.
 pub fn Doc.has_box(d: Doc) -> bool { !d.page.is_empty() && (d.field is .Some(_)) }
 
@@ -136,7 +144,10 @@ fn box_key(mut d: Doc, key: ui.KeyIn, mods: ui.Mods, ext: Extent) -> Option<Msg>
         .Backspace => d.buf.erase(if mods.cmd { .WordLeft } else { .Left })
         .Delete => d.buf.erase(if mods.cmd { .WordRight } else { .Right })
         .Space => d.buf.insert(" ", true)
-        .Escape => d.buf.collapse()
+        .Escape => {
+            if !f.cancel.is_empty() { return .Some(Msg.Act { run: f.cancel.clone(), arg: "", confirm: "", owner: d.owner }) }
+            d.buf.collapse()
+        }
         .Up | .Down => {
             let to = if key is .Up { ext.above } else { ext.below }
             if mods.shift { d.buf.drag_to(to) } else { d.buf.set_caret(to) }

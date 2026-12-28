@@ -1,0 +1,111 @@
+namespace marrow.review
+
+priv fn spot(name: str, from: u64, to: u64, code: str) -> Spot { Spot { piece: "src/a.blood#fn  $name", name: name.clone(), path: "src/a.blood", from, to, code: code.clone() } }
+
+test "notes go to the agent together, with what they're about" {
+    let n = Notes {}
+    let a = n.add(false, spot("post", 4, 5, "let x = 1\nlet y = 2"), "Use one line")
+    let b = n.add(true, Spot {}, "Why so many files?")
+    assert a == 1 && b == 2 && n.many(.Draft) == 2
+    let said = n.send([1, 2], [])
+    assert round_in(said) == .Some(1) && round_in("Review notes") is .None && round_in("Do it") is .None
+    assert said.contains("Note 1, a change request about `post` in src/a.blood, lines 4 to 5:\n> let x = 1\n> let y = 2\nUse one line")
+    assert said.contains("Note 2, a question about the whole change:\nWhy so many files?")
+    assert n.many(.Sent) == 2 && n.round == 1
+    assert n.send([1, 2, 9], []).contains(OPENS)
+}
+
+test "nothing is sent when there's nothing to send" {
+    let n = Notes {}
+    assert n.send([], []).is_empty() && n.round == 0
+    let _ = n.add(false, Spot {}, "x")
+    assert n.send([7], []).is_empty() && n.open.is_empty()
+}
+
+test "answers are found however the agent dresses them up" {
+    let got = answers("I did it all.\n\n**Note 1:** fixed - made it one line\nand renamed it\n\n- **Note 2**: **Explained** \u{2014} `a` was there before\n| Note #3 | disagreed | It's needed |\nNote 4 is about something else\nNote 5: `fixed`")
+    assert got.map { a => a.id } == [1, 2, 3, 5]
+    assert got[0].verdict == "fixed" && got[0].text == "made it one line and renamed it"
+    assert got[1].verdict == "explained" && got[1].text == "`a` was there before"
+    assert got[2].verdict == "disagreed" && got[2].text.starts_with("It's needed")
+    assert got[3].text.is_empty()
+    // Said twice, the last one counts.
+    assert answers("Note 1: fixed - a\n\nNote 1: disagreed - b").map { a => a.verdict.clone() } == ["disagreed"]
+    assert answers("").is_empty()
+}
+
+test "a round leaves every note answered or missed, and only you close one" {
+    let n = Notes {}
+    let _ = n.add(false, Spot {}, "one")
+    let _ = n.add(false, Spot {}, "two")
+    let _ = n.add(false, Spot {}, "three")
+    let _ = n.send([1, 2], [])
+    n.hear(9, "Note 1: fixed - no", [])
+    assert n.many(.Sent) == 2
+    n.hear(1, "Note 1: fixed - done\nNote 3: fixed - wasn't asked", [])
+    assert n.stage(n.list[0]) == .Answered && n.stage(n.list[1]) == .Missed && n.stage(n.list[2]) == .Draft
+    // It can't answer the same round twice.
+    n.hear(1, "Note 2: fixed - late", [])
+    assert n.stage(n.list[1]) == .Missed
+    n.list[0].closed = true
+    assert n.stage(n.list[0]) == .Closed
+    n.reply(1, "Not quite")
+    assert n.stage(n.list[0]) == .Draft && n.list[0].words.len() == 3
+    n.reply(1, "Not quite there")
+    assert n.list[0].words.len() == 3 && n.list[0].words[2].text == "Not quite there"
+    let said = n.send([1], [])
+    assert said.contains("Me: one\nYou: done\nMe: Not quite there") && round_in(said) == .Some(2)
+    n.drop(1)
+    assert n.list[0].words.len() == 3
+    n.drop(3)
+    assert n.list.len() == 2
+    // One that's sent while the agent is still busy with the last waits with it.
+    n.reply(2, "Still")
+    let _ = n.send([2], [])
+    assert n.open == [2, 3]
+    n.hear(2, "Note 1: explained - it is", [])
+    assert n.stage(n.list[0]) == .Answered && n.stage(n.list[1]) == .Sent
+    // A number isn't used again.
+    assert n.add(false, Spot {}, "four") == 4
+}
+
+test "code that changes when you only asked is pointed out" {
+    let was = pieces("a.blood", .Some("fn a() {}\n"), .Some("fn a() { 1 }\n"))
+    let now = pieces("a.blood", .Some("fn a() {}\n"), .Some("fn a() { 2 }\n\nfn b() {}\n"))
+    let n = Notes {}
+    let _ = n.add(true, Spot {}, "Why?")
+    let _ = n.send([1], was)
+    let m = n.clone()
+    n.hear(1, "Note 1: explained - because", was)
+    assert n.uncalled.is_empty()
+    m.hear(1, "Note 1: explained - because", now)
+    assert m.uncalled == ["a", "b"]
+    // Asked for a change as well, it's no surprise.
+    let k = Notes {}
+    let _ = k.add(false, Spot {}, "Do")
+    let _ = k.send([1], was)
+    k.hear(1, "", now)
+    assert k.uncalled.is_empty()
+}
+
+test "a note follows its code, and its definition to another file" {
+    let now = pieces("a.blood", .Some(""), .Some("fn a() {\n    one\n    two\n    one\n}\n"))
+    let s = Spot { piece: now[0].id.clone(), name: "a", from: 4, to: 4, code: "    one" }
+    assert line_of(s, now[0].lines) == .Some(3)
+    s.from = 1
+    assert line_of(s, now[0].lines) == .Some(1)
+    let later = pieces("a.blood", .Some(""), .Some("/// New.\nfn a() {\n    zero\n    one\n}\n"))
+    assert line_of(s, later[0].lines) == .Some(3)
+    s.code = "gone"
+    assert line_of(s, later[0].lines) is .None && home_of(s, later) == .Some(0)
+    let moved = pieces("b.blood", .Some(""), .Some("fn a() {\n    zero\n}\n"))
+    assert home_of(s, moved) == .Some(0)
+    assert home_of(s, []) is .None && home_of(Spot {}, moved) is .None
+}
+
+test "a rule joins the list that's there, or starts one" {
+    assert with_rule("", "Keep it short") == "# For agents\n\n- Keep it short\n"
+    assert with_rule("Rules:\n- One\n\n", "Two\nlines") == "Rules:\n- One\n- Two lines\n"
+    assert with_rule("Some text.", "One") == "Some text.\n\n- One\n"
+    assert with_rule("- One\r\n", "Two") == "- One\r\n- Two\r\n"
+}

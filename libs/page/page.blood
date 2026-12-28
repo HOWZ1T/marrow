@@ -37,7 +37,9 @@ pub struct DiffLine {
     @std.Json(omit_empty: true) pub text: str = ""
     /// The bytes that differ from the line it replaced, as pairs of start and end.
     @std.Json(omit_empty: true) pub marks: Vec<u64> = []
-    /// What a press on a `gap` does.
+    /// It's picked out, such as the lines a note is being written on.
+    pub on: bool = false
+    /// What a press on a `gap` or on a line of code does.
     @std.Json(omit_empty: true) pub run: str = ""
     @std.Json(omit_empty: true) pub arg: str = ""
     /// The links of a `bar`, at its right end.
@@ -57,6 +59,7 @@ pub struct DiffLine {
 /// | `diff` | two versions of some code | `lines`, `lang`, and `split` for side by side where there's room |
 /// | `actions` | a row of buttons | `buttons`: spans with a `run`, the main one `bold` |
 /// | `said` | something a person said, set apart | `spans` |
+/// | `note` | a remark beside the code, and what was said back | `spans`, `tone` for the line down its side, `buttons`, `id` |
 /// | `step` | one thing that was done, in a line | `spans`, `mark` for a symbol, `tone` for its color, `run` and `arg` for a press on it, `open` for an arrow |
 ///
 /// A page with a `diff`, or with buttons beside a heading, is as wide as its window. Any other keeps to a width

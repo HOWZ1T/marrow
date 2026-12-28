@@ -52,6 +52,8 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
             s.store = "${s.config}/review"
             s.root = e.root.clone()
             s.list = load(s.store, s.root).map { r => Agent.from(r) }
+            // A round that Marrow closed on is over. The first tick says so, when the other plugins listen.
+            for i in 0..s.list.len() { s.list[i].left_off() }
             let out = commands()
             out.push(marrow_plugin.Act { verb: "tick" })
             s.show_work(mut out)
@@ -62,6 +64,7 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
             let soon = false
             for line in e.text.split("\n") { if !line.is_empty() && s.list[i].hear(line, s.now) { soon = true } }
             let out = s.post(i)
+            s.report(i, mut out)
             s.stale = true
             if soon || s.ms - s.drawn >= BEAT { s.redraw(e.id, mut out) }
             if soon { s.show_work(mut out) }
@@ -73,6 +76,7 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
             s.list[i].gone(e.text, s.now)
             s.keep(i)
             let out: Vec<marrow_plugin.Act> = []
+            s.report(i, mut out)
             s.redraw(e.id, mut out)
             s.show_work(mut out)
             out
@@ -95,12 +99,20 @@ fn commands() -> Vec<marrow_plugin.Act> {
         marrow_plugin.Act { verb: "command", id: "agents.next", title: "Go to an agent that needs you", keys: "Ctrl+Alt+A", menu: "Agents" }
         // For the review plugin, before it deletes a copy.
         marrow_plugin.Act { verb: "command", id: "agents.release" }
+        // For notes on its changes.
+        marrow_plugin.Act { verb: "command", id: "agents.tell" }
     ]
 }
 
 fn State.find(s: State, id: str) -> Option<u64> {
     for i in 0..s.list.len() { if s.list[i].rec.id == id { return .Some(i) } }
     .None
+}
+
+/// Give the review plugin what an agent said to your notes.
+fn State.report(mut s: State, i: u64, mut out: Vec<marrow_plugin.Act>) {
+    let id = s.list[i].rec.id.clone()
+    for h in std.mem.take(mut s.list[i].heard) { out.push(marrow_plugin.Act { verb: "run", run: "review.heard", arg: "$id\n${h.0}\n${h.1}" }) }
 }
 
 /// Send what an agent has to be told.
@@ -138,6 +150,7 @@ fn State.tick(mut s: State) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
         if s.list[i].dirty && s.ticks % 5 == 0 { s.keep(i) }
         // The time it's been at it goes on.
         if s.stale || s.list[i].phase is .Working | .Starting { s.redraw(id, mut out) }
+        s.report(i, mut out)
         i += 1
     }
     s.stale = false
@@ -242,6 +255,12 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             let (whose, talk) = halves(e.arg)
             s.open(whose, talk, mut out)
         }
+        "agents.tell" => {
+            let i = s.find(id) ?? return []
+            s.tell(i, e.arg[(id.len() + 1)..e.arg.len()].clone(), mut out)
+            s.keep(i)
+            s.after(i, mut out)
+        }
         "agents.release" => {
             let i = s.find(e.arg) ?? return []
             s.list[i].gone("", s.now)
@@ -314,6 +333,7 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
 
 /// Send what a press led to, and show it.
 fn State.after(mut s: State, i: u64, mut out: Vec<marrow_plugin.Act>) {
+    s.report(i, mut out)
     for a in s.post(i) { out.push(a.clone()) }
     let id = s.list[i].rec.id.clone()
     s.redraw(id, mut out)
@@ -322,17 +342,20 @@ fn State.after(mut s: State, i: u64, mut out: Vec<marrow_plugin.Act>) {
 
 fn State.reply(mut s: State, i: u64, text: str, mut out: Vec<marrow_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
     let id = s.list[i].rec.id.clone()
-    if s.list[i].wants_words() is .Some((w, f)) { s.list[i].pick(w, f, text.trim()) } else {
-        s.list[i].queue.push(text.trim())
-        if s.list[i].phase is .Off { s.launch(i, mut out) } else {
-            let now = s.now
-            s.list[i].speak(now)
-        }
-    }
+    if s.list[i].wants_words() is .Some((w, f)) { s.list[i].pick(w, f, text.trim()) } else { s.tell(i, text.trim(), mut out) }
     out.push(marrow_plugin.Act { verb: "clear", id: tab_of(id, "") })
     s.after(i, mut out)
     // Your own words are at the end, so go there.
     s.open(id, "", mut out)
+}
+
+/// Have an agent hear something as soon as it can.
+fn State.tell(mut s: State, i: u64, text: str, mut out: Vec<marrow_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
+    s.list[i].queue.push(text.clone())
+    if s.list[i].phase is .Off { s.launch(i, mut out) } else {
+        let now = s.now
+        s.list[i].speak(now)
+    }
 }
 
 /// Start an agent's program.

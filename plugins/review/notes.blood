@@ -1,0 +1,350 @@
+/// Notes: what you say about an agent's changes, and what it says back. They're kept in `notes.json` in the proposal's
+/// folder.
+///
+/// A note is a thread. It starts with your words, and grows with the agent's answers and your replies. Only you close it.
+namespace marrow.review
+
+@derive(std.Json)
+pub struct Note {
+    /// What the agent calls it by. Numbers aren't used again.
+    pub id: u64
+    /// It asks something, and isn't a request to change code.
+    pub question: bool = false
+    pub at: Spot = Spot {}
+    pub words: Vec<Word> = []
+    pub closed: bool = false
+}
+
+/// What a note is about: some lines, a piece, or the whole proposal when there's no `piece`.
+@derive(std.Json)
+pub struct Spot {
+    /// The piece's id and name, and the file it was in.
+    pub piece: str = ""
+    pub name: str = ""
+    pub path: str = ""
+    /// The lines, from the first to the last, in the new version, or in the old one with `old`. 0 means the whole piece.
+    pub from: u64 = 0
+    pub to: u64 = 0
+    pub old: bool = false
+    /// Those lines as they were, to find them again.
+    pub code: str = ""
+}
+
+@derive(std.Json)
+pub struct Word {
+    pub text: str
+    /// The agent said it, and how it answered: `fixed`, `explained`, `disagreed`, or nothing.
+    pub agent: bool = false
+    pub verdict: str = ""
+    /// The round it was sent or answered in. 0 means you haven't sent it.
+    pub round: u64 = 0
+}
+
+/// How the code was when a round began, to see what the agent did in it.
+@derive(std.Json)
+pub struct Before { pub id: str, pub name: str, pub text: str }
+
+@derive(std.Json)
+pub struct Notes {
+    pub list: Vec<Note> = []
+    pub next: u64 = 1
+    /// The last round that was sent, the ones the agent isn't done with, and how the code was before the last.
+    pub round: u64 = 0
+    pub open: Vec<u64> = []
+    pub before: Vec<Before> = []
+    /// Names of what changed in the last round, when all you had sent was questions.
+    pub uncalled: Vec<str> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum Stage {
+    /// Something you wrote hasn't been sent.
+    Draft
+    /// It's with the agent.
+    Sent
+    /// The round ended without an answer.
+    Missed
+    Answered
+    Closed
+}
+
+pub fn Notes.stage(n: Notes, k: Note) -> Stage {
+    if k.closed { return .Closed }
+    if k.words.is_empty() { return .Draft }
+    let last: view Word = k.words[k.words.len() - 1]
+    if last.agent { .Answered } else if last.round == 0 { .Draft } else if n.open.contains(last.round) { .Sent } else { .Missed }
+}
+
+pub fn Notes.many(n: Notes, s: Stage) -> u64 {
+    let c: u64 = 0
+    for k in n.list { if n.stage(k) == s { c += 1 } }
+    c
+}
+
+pub fn Notes.find(n: Notes, id: u64) -> Option<u64> {
+    for i in 0..n.list.len() { if n.list[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Notes.add(mut n: Notes, question: bool, at: Spot, text: str) -> u64 {
+    let id = n.next
+    n.next += 1
+    n.list.push(Note { id, question, at: at.clone(), words: [Word { text: text.trim() }] })
+    id
+}
+
+/// Say more in a note, or say what you haven't sent yet differently.
+pub fn Notes.reply(mut n: Notes, id: u64, text: str) {
+    let i = n.find(id) ?? return
+    let k = n.list[i].words.len()
+    n.list[i].closed = false
+    if k > 0 && !n.list[i].words[k - 1].agent && n.list[i].words[k - 1].round == 0 { n.list[i].words[k - 1].text = text.trim() } else { n.list[i].words.push(Word { text: text.trim() }) }
+}
+
+/// Take back what you haven't sent. A note with nothing else in it goes.
+pub fn Notes.drop(mut n: Notes, id: u64) {
+    let i = n.find(id) ?? return
+    let k = n.list[i].words.len()
+    if k > 0 && !n.list[i].words[k - 1].agent && n.list[i].words[k - 1].round == 0 { let _ = try n.list[i].words.pop() }
+    if n.list[i].words.is_empty() { let _ = try n.list.remove(i) }
+}
+
+// ---- finding the place again ----
+
+/// The piece a note is about now. A definition that moved to another file takes its notes along.
+pub fn home_of(s: Spot, all: Vec<Piece>) -> Option<u64> {
+    if s.piece.is_empty() { return .None }
+    for i in 0..all.len() { if all[i].id == s.piece || (!all[i].left.is_empty() && all[i].left == s.piece) { return .Some(i) } }
+    let key = after_hash(s.piece)
+    if key == "file" || key == "top" { return .None }
+    for i in 0..all.len() { if after_hash(all[i].id) == key && !(all[i].what is .Removed) { return .Some(i) } }
+    .None
+}
+
+fn after_hash(id: str) -> str {
+    let k = id.rfind("#") ?? return id.clone()
+    id[(k + 1)..id.len()].clone()
+}
+
+/// The last of a note's lines among a piece's, by its place in `lines`. The same code nearest to where it was wins.
+/// Nothing means the note belongs to the piece as a whole, or that its code is gone.
+pub fn line_of(s: Spot, lines: Vec<Line>) -> Option<u64> {
+    if s.from == 0 { return .None }
+    let want = cut(s.code)
+    if want.is_empty() { return .None }
+    let side: Vec<u64> = []
+    for i in 0..lines.len() { if (if s.old { lines[i].old } else { lines[i].new }) > 0 { side.push(i) } }
+    let best: Option<u64> = .None
+    let far: u64 = 0
+    for i in 0..side.len() {
+        if i + want.len() > side.len() { break }
+        let same = true
+        for k in 0..want.len() { if lines[side[i + k]].text.trim() != want[k].trim() { same = false } }
+        if !same { continue }
+        let at = if s.old { lines[side[i]].old } else { lines[side[i]].new }
+        let off = if at > s.from { at - s.from } else { s.from - at }
+        if best is .None || off < far {
+            best = .Some(side[i + want.len() - 1])
+            far = off
+        }
+    }
+    best
+}
+
+/// A spot in words, such as "`post` in src/main.blood, lines 4 to 6".
+pub fn Spot.said(s: Spot) -> str {
+    // Several pieces that were rejected together have only a name.
+    if s.piece.is_empty() { return if s.name.is_empty() { "the whole change" } else { s.name.clone() } }
+    let out = "`${s.name}`"
+    if s.path != s.name { out.push(" in ${s.path}") }
+    if s.from > 0 { out.push(if s.to > s.from { ", lines ${s.from} to ${s.to}" } else { ", line ${s.from}" }) }
+    if s.old && s.from > 0 { out.push(" of the version before your change") }
+    out
+}
+
+// ---- sending ----
+
+/// Every message of notes starts with this and the round's number, so that the answer can be matched to it.
+pub const OPENS: str = "Review notes, round "
+/// What follows is for the agent, and isn't shown in the conversation.
+pub const FOR_AGENT: str = "[For the agent]"
+
+/// Mark notes as sent, and write the message for the agent. Nothing comes back when there's nothing to send.
+pub fn Notes.send(mut n: Notes, ids: Vec<u64>, all: Vec<Piece>) -> str {
+    let round = n.round + 1
+    let body: str = ""
+    let changes: u64 = 0
+    let first: u64 = 0
+    for i in 0..n.list.len() {
+        if !ids.contains(n.list[i].id) || n.list[i].words.is_empty() { continue }
+        let k = n.list[i].words.len() - 1
+        if n.list[i].words[k].agent { continue }
+        n.list[i].words[k].round = round
+        if !n.list[i].question { changes += 1 }
+        if first == 0 { first = n.list[i].id }
+        body.push("\n\n")
+        body.push(told(n.list[i]))
+    }
+    if body.is_empty() { return "" }
+    n.round = round
+    n.open.push(round)
+    n.uncalled = []
+    n.before = all.map { p => Before { id: p.id.clone(), name: p.name.clone(), text: p.now.clone() } }
+    let ask = if changes == 0 { "These are questions, so don't change any code for them. " } else { "Notes that say they're a question want an answer, not a change to the code. " }
+    "$OPENS$round$body\n\n$FOR_AGENT\n${ask}Lines starting with > are the code a note is about. When you're done, end your reply with one line for every note above, in this form and with nothing else on it:\nNote $first: fixed - what you changed\nNote $first: explained - your answer\nNote $first: disagreed - why you'd rather not\nUse the note's own number and one of those three words."
+}
+
+/// One note as the agent reads it.
+priv fn told(n: Note) -> str {
+    let out = "Note ${n.id}, ${if n.question { "a question" } else { "a change request" }} about ${n.at.said()}:"
+    if n.at.from > 0 { for l in cut(n.at.code) { out.push("\n> $l") } }
+    for i in 0..n.words.len() {
+        let w: view Word = n.words[i]
+        // What was said before, so that a reply makes sense by itself.
+        out.push(if n.words.len() == 1 { "\n${w.text}" } else if w.agent { "\nYou: ${w.text}" } else { "\nMe: ${w.text}" })
+    }
+    out
+}
+
+/// The number of the round a message carries, or nothing when it isn't one of notes.
+pub fn round_in(text: str) -> Option<u64> {
+    if !text.starts_with(OPENS) { return .None }
+    let end = text.find("\n") ?? text.len()
+    (try std.num.parse_u64(text[OPENS.len()..end].trim())).ok()
+}
+
+// ---- answers ----
+
+pub struct Answer { pub id: u64, pub verdict: str, pub text: str }
+
+/// The answers in what an agent said. Agents dress these lines up in their own ways, so marks around them don't count.
+pub fn answers(text: str) -> Vec<Answer> {
+    let out: Vec<Answer> = []
+    let on = false
+    for line in text.split("\n") {
+        if read_answer(line) is .Some(a) {
+            // The last word on a note is the one that counts.
+            out.retain { o => o.id != a.id }
+            out.push(a.clone())
+            on = true
+            continue
+        }
+        let l = line.trim()
+        // An answer can run on over the next lines, up to a blank one.
+        if l.is_empty() { on = false }
+        if on && !out.is_empty() { out[out.len() - 1].text.push(if out[out.len() - 1].text.is_empty() { l } else { " $l" }) }
+    }
+    out
+}
+
+priv fn read_answer(line: str) -> Option<Answer> {
+    let l = line.replace("*", "").replace("`", "").trim()
+    while l.starts_with("-") || l.starts_with("#") || l.starts_with("|") || l.starts_with(">") { l = l[1..l.len()].trim() }
+    if !std.text.lower(l).starts_with("note ") { return .None }
+    let i: u64 = 5
+    if i < l.len() && l.byte(i) == '#' { i += 1 }
+    let from = i
+    while i < l.len() && l.byte(i) >= '0' && l.byte(i) <= '9' { i += 1 }
+    let id = (try std.num.parse_u64(l[from..i])).ok() ?? return .None
+    let rest = strip_lead(l[i..l.len()])
+    let low = std.text.lower(rest)
+    for v in ["fixed", "explained", "disagreed"] { if low.starts_with(v) {
+        // The marks are only dropped around the verdict. In what follows they can mean something.
+        let at = std.text.lower(line).find(v) ?? 0
+        let said = strip_lead(line[(at + v.len())..line.len()])
+        let ticks: u64 = 0
+        for i in 0..said.len() { if said.byte(i) == '`' { ticks += 1 } }
+        if ticks % 2 == 1 && said.starts_with("`") { said = strip_lead(said[1..said.len()]) }
+        if said.ends_with("|") { said = said[0..(said.len() - 1)].trim() }
+        return .Some(Answer { id, verdict: v.clone(), text: said })
+    } }
+    .None
+}
+
+/// Text without the colon, dash or bracket it starts with.
+priv fn strip_lead(text: str) -> str {
+    let out = text.trim()
+    loop {
+        let went = false
+        for m in [":", "-", "*", "\u{2013}", "\u{2014}", ".", "|", ")", "(", ","] {
+            if out.starts_with(m) {
+                out = out[m.len()..out.len()].trim()
+                went = true
+            }
+        }
+        if !went { return out }
+    }
+}
+
+/// Take in what the agent said in a round, and look at what it changed.
+pub fn Notes.hear(mut n: Notes, round: u64, text: str, all: Vec<Piece>) {
+    if !n.open.contains(round) { return }
+    n.open.retain { r => r != round }
+    let only_questions = true
+    for k in n.list { if (k.words.any { w => w.round == round && !w.agent }) && !k.question { only_questions = false } }
+    for a in answers(text) {
+        let i = n.find(a.id) ?? continue
+        // One it wasn't sent isn't one it can answer.
+        if !(n.list[i].words.any { w => w.round == round && !w.agent }) { continue }
+        n.list[i].words.push(Word { text: a.text.clone(), agent: true, verdict: a.verdict.clone(), round })
+    }
+    if only_questions && round == n.round { n.uncalled = n.touched(all) }
+}
+
+/// Names of the pieces that aren't as they were when the round began.
+pub fn Notes.touched(n: Notes, all: Vec<Piece>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in all {
+        let was: Option<str> = .None
+        for b in n.before { if b.id == p.id { was = .Some(b.text.clone()) } }
+        if was != .Some(p.now.clone()) && !out.contains(p.name) { out.push(p.name.clone()) }
+    }
+    for b in n.before { if !(all.any { p => p.id == b.id }) && !out.contains(b.name) { out.push(b.name.clone()) } }
+    out
+}
+
+// ---- on disk ----
+
+pub fn load_notes(home: str, id: str) -> Notes needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$home/$id/notes.json") ?? return Notes {}
+    (try std.json.decode<Notes>(text)).ok() ?? Notes {}
+}
+
+pub fn save_notes(home: str, id: str, n: Notes) -> bool needs { std.sys.Fs } {
+    let path = "$home/$id/notes.json"
+    (try {
+        std.sys.write_text("$path.new", std.json.encode(n))?
+        std.sys.Fs.rename("$path.new", path)?
+    }).is_ok()
+}
+
+/// Whether Marrow runs an agent on this proposal, so that notes can go straight to it.
+pub fn has_agent(home: str, id: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("$home/$id/agent.json") ?? false }
+
+// ---- rules ----
+
+/// Add a rule to the text of an `AGENTS.md`, or start one.
+pub fn with_rule(text: str, rule: str) -> str {
+    let end: str = if text.contains("\r\n") { "\r\n" } else { "\n" }
+    let line = "- ${rule.replace("\r", "").replace("\n", " ").trim()}"
+    if text.trim().is_empty() { return "# For agents\n\n$line\n" }
+    let out = text.clone()
+    while out.ends_with("\n") || out.ends_with("\r") { out = out[0..(out.len() - 1)].clone() }
+    let lines = cut(out)
+    // A list that's there already goes on. After anything else a new one starts.
+    let last = if lines.is_empty() { "" } else { lines[lines.len() - 1].trim() }
+    "$out$end${if last.starts_with("- ") || last.starts_with("* ") || lines[lines.len() - 1].starts_with("  ") { "" } else { end }}$line$end"
+}
+
+/// Add a rule to the project's `AGENTS.md`, and to the copy and its start alike, so that it isn't a change to review.
+pub fn add_rule(home: str, p: Proposal, rule: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    // Read them all before writing any, so that one that can't be read leaves the rest alone.
+    let out: Vec<(str, str)> = []
+    for path in ["${p.root}/AGENTS.md", "$home/${p.id}/base/AGENTS.md", "${p.copy}/AGENTS.md"] {
+        // A link could lead anywhere.
+        if (try std.sys.Fs.lstat(path)).ok() is .Some(s) && !(s.kind is .File) { continue }
+        let was = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+        out.push((path.clone(), with_rule(was, rule)))
+    }
+    for o in out { std.sys.write_text(o.0, o.1)? }
+}

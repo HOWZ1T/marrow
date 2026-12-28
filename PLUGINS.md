@@ -169,7 +169,8 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
   menu of your own, `Git: Commit` shows as `Commit`.
 - **A button** can have an `icon` in place of its label, and `on` when it's the choice in use.
 - **A field** has `hint` and `run`. Enter sends what's typed as `arg`. In a tab it's a box that grows with its text:
-  Shift+Enter starts a new line, `label` names its button, and `buttons` adds others.
+  Shift+Enter starts a new line, `label` names its button, `buttons` adds others, `text` is what it starts out with, and
+  `cancel` is what Escape runs. While `run` stays the same, what's typed stays too.
 - **Work** is a list of rows. One without an `indent` is a piece of work: a `call` dot says it's going on, and a `warn` or
   `bad` dot that it waits for the user, which the number on the project counts. Rows with an `indent` belong to the one above.
   When two plugins list a piece with the same `id`, it's one row: the first plugin's, with what waits in the other added once
@@ -199,6 +200,7 @@ preview is made this way, and so can any page of your own.
 | `diff` | two versions of some code | `lines`, `lang`, and `split` for side by side where there's room |
 | `actions` | a row of buttons | `buttons`: spans with a `run`, the main one `bold` |
 | `said` | something a person said, set apart | `spans` |
+| `note` | a remark beside the code, and what was said back | `spans`, `tone` for the line down its side, `buttons`, `id` |
 | `step` | one thing that was done, in a line | `spans`, `mark` for a symbol, `tone` for its color, `run` and `arg` for a press on it, `open` for an arrow |
 
 A line of a `diff` has `side` (`cut`, `add`, `gap` for lines left out, or none for a line on both sides), `old` and `new` for

@@ -53,6 +53,9 @@ pub struct Agent {
     /// When it last had nothing to do, in seconds.
     rested: i64 = 0
     dirty: bool = false
+    /// The rounds of review notes in the turn that's going on, and what it said to the ones that are over.
+    rounds: Vec<u64> = []
+    heard: Vec<(u64, str)> = []
 }
 
 pub const CLIENT: acp.Client = acp.Client { name: "marrow", title: "Marrow", version: "0.2.0" }
@@ -61,6 +64,13 @@ pub const CLIENT: acp.Client = acp.Client { name: "marrow", title: "Marrow", ver
 fn Agent.from(r: Record) -> Agent {
     let trouble = if r.trouble.is_empty() && !r.unsent.is_empty() { "Marrow closed before this was sent" } else { r.trouble.clone() }
     Agent { rec: r.clone(), queue: r.unsent.clone(), trouble, locked: r.locked }
+}
+
+/// Count the notes in its last turn as answered, as far as it got.
+fn Agent.left_off(mut a: Agent) {
+    let last: str = ""
+    for i in a.rec.talks[0].items { if i.kind == "you" { last = i.text.clone() } }
+    if marrow.review.round_in(last) is .Some(r) { a.heard.push((r, a.rec.talks[0].since_you())) }
 }
 
 fn Agent.name(a: Agent) -> str { if a.rec.kind.is_empty() { "The agent" } else { a.rec.kind.clone() } }
@@ -110,6 +120,7 @@ fn Agent.speak(mut a: Agent, now: i64) {
     let parts: Vec<str> = []
     for q in std.mem.take(mut a.queue) {
         a.rec.talks[0].items.push(Item { kind: "you", text: q.clone() })
+        if marrow.review.round_in(q) is .Some(r) { a.rounds.push(r) }
         parts.push(q.clone())
     }
     if first { parts.push(a.where_it_is()) }
@@ -220,9 +231,26 @@ fn Agent.ready(mut a: Agent, v: std.json.Value, now: i64) {
     a.speak(now)
 }
 
+/// The turn is over, well or not, so whoever sent notes in it can stop waiting.
+fn Agent.wrap(mut a: Agent) {
+    if a.rounds.is_empty() { return }
+    let said = a.rec.talks[0].since_you()
+    for r in std.mem.take(mut a.rounds) { a.heard.push((r, said.clone())) }
+}
+
+/// Everything it said since you last said something.
+fn Talk.since_you(t: Talk) -> str {
+    let from: u64 = 0
+    for i in 0..t.items.len() { if t.items[i].kind == "you" { from = i + 1 } }
+    let out: str = ""
+    for i in from..t.items.len() { if t.items[i].kind == "says" { out.push("${t.items[i].text}\n\n") } }
+    out
+}
+
 /// Its turn is over.
 fn Agent.rest(mut a: Agent, why: str, now: i64) {
     a.phase = .Idle
+    a.wrap()
     a.rested = now
     a.waits = []
     a.rec.talks[0].close(if why == "cancelled" { "stopped" } else { "idle" }, now)
@@ -261,6 +289,7 @@ fn Agent.refused(mut a: Agent, what: Asked, code: i64, message: str, now: i64) {
         a.locked = true
         // What you said is still to be answered.
         if what is .Say {
+            a.rounds = []
             let k = a.rec.talks[0].items.len()
             while k > 0 && a.rec.talks[0].items[k - 1].kind != "you" { k -= 1 }
             if k > 0 {
@@ -269,6 +298,7 @@ fn Agent.refused(mut a: Agent, what: Asked, code: i64, message: str, now: i64) {
             }
         }
     }
+    a.wrap()
     a.phase = if what is .Say && !a.locked { .Idle } else { .Off }
     a.rested = now
 }
@@ -343,6 +373,7 @@ fn Agent.gone(mut a: Agent, words: str, now: i64) {
     a.asked = Map.new()
     a.replays = false
     if was is .Off { return }
+    a.wrap()
     for i in 0..a.rec.talks.len() { if a.rec.talks[i].state != "idle" { a.rec.talks[i].close("stopped", now) } }
     a.dirty = true
     if was is .Idle || a.stopping {

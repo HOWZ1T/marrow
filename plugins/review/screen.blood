@@ -19,6 +19,12 @@ pub struct Screen {
     /// What you've decided so far, and what's waiting for an answer.
     pub done: Vec<Step> = []
     pub asked: Option<Asked> = .None
+    pub notes: Notes = Notes {}
+    pub writing: Option<Writing> = .None
+    /// Marrow runs an agent here, so notes go straight to it.
+    pub agent: bool = false
+    /// Counts the boxes that were opened, so that each starts out fresh.
+    pub boxes: u64 = 0
 }
 
 /// A definition that uses another.
@@ -37,11 +43,59 @@ fn group_of(p: Piece) -> str { if rank(p) == 4 { group(.File) } else { group(p.w
 /// The name of a proposal's tab.
 pub fn tab_of(p: Proposal) -> str { "review-${p.id}" }
 
+/// What the box at the foot of the page is for.
+pub struct Writing {
+    pub kind: Writes
+    /// The note that's changed or replied to.
+    pub id: u64 = 0
+    pub at: Spot = Spot {}
+    pub question: bool = false
+    /// What it starts out with.
+    pub text: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum Writes { New, Edit, Reply, Why, Rule }
+
+/// The box, when you're writing.
+pub fn field_of(s: Screen) -> Option<marrow_plugin.Field> {
+    let w = s.writing.clone() ?? return .None
+    let about = w.at.said().replace("`", "")
+    let f = marrow_plugin.Field { hint: "", run: "review.note-save/${s.boxes}", cancel: "review.note-cancel", text: w.text.clone() }
+    match w.kind {
+        .New => {
+            f.hint = if w.question { "What do you want to know about $about?" } else { "What should change about $about?" }
+            f.label = if w.question { "Add question" } else { "Add change request" }
+            f.buttons.push(marrow_plugin.Button { label: if w.question { "Make it a change request" } else { "Make it a question" }, run: "review.note-kind" })
+        }
+        .Edit => {
+            f.hint = "What do you want to say about $about?"
+            f.label = "Save"
+        }
+        .Reply => {
+            f.hint = "Reply about $about"
+            f.label = "Add reply"
+        }
+        .Why => {
+            f.hint = "Why did you reject $about? The agent gets this with your next notes. Escape skips it."
+            f.label = "Add the reason"
+        }
+        .Rule => {
+            f.hint = "A rule for every agent that works on this project"
+            f.label = "Add to AGENTS.md"
+        }
+    }
+    f.buttons.push(marrow_plugin.Button { label: if w.kind is .Why { "Skip" } else { "Cancel" }, run: "review.note-cancel" })
+    .Some(move f)
+}
+
 /// The whole page.
 pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec<page.Block> {
     let list = if s.fresh { since(all, looks) } else { all.clone() }
     let out: Vec<page.Block> = [page.Block { kind: "heading", level: 1, id: "top", spans: [say(p.title)] }]
     if all.is_empty() && list.is_empty() {
+        show_notes_bar(s, mut out)
+        show_homeless(all, s, mut out)
         if !s.done.is_empty() {
             out.push(page.Block { kind: "text", spans: [page.Span { text: "Nothing is left to decide.", bold: true }, say(" ${tally(s.done)} The agent can go on in the copy, and new changes show up here.")] })
             out.push(page.Block { kind: "actions", buttons: [link("Undo the last one", "review.undo", ""), link("Open a terminal there", "terminal.open", p.copy), link("Delete the proposal", "review.finish", p.id)] })
@@ -63,7 +117,9 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
     if (all.any { q => !is_seen(looks, q) }) { bar.push(link("Mark all as seen", "review.seen-all", "")) }
     if !s.done.is_empty() { bar.push(link("Undo the last one", "review.undo", "")) }
     out.push(page.Block { kind: "actions", buttons: move bar })
+    show_notes_bar(s, mut out)
     if s.asked is .Some(a) && a.picks.len() != 1 { show_asked(a, s, mut out) }
+    for n in s.notes.list { if n.at.piece.is_empty() { show_note(n, s, false, mut out) } }
     if list.is_empty() { out.push(page.Block { kind: "text", spans: [say("Nothing is new since you last looked.")] }) }
     let last: str = ""
     for q in list {
@@ -74,8 +130,9 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
             out.push(page.Block { kind: "heading", level: 2, id: "group-$g", spans: [say("$g ($n)")] })
             last = move g
         }
-        show_piece(q, p, is_seen(looks, q), s, mut out)
+        show_piece(q, p, is_seen(looks, q), s, all, mut out)
     }
+    show_homeless(all, s, mut out)
     if !s.fresh { show_files(all, mut out) }
     out
 }
@@ -94,12 +151,13 @@ pub fn summary(all: Vec<Piece>, looks: Vec<Look>) -> str {
     "$what, with ${count(add, "line")} added and $cut removed. $done".trim()
 }
 
-fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, mut out: Vec<page.Block>) {
+fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, all: Vec<Piece>, mut out: Vec<page.Block>) {
     let shut = seen && !s.open.contains(q.id)
     let buttons: Vec<page.Span> = []
     if !(q.what is .Undone) {
         buttons.push(link("Accept", "review.accept", q.id))
         buttons.push(link("Reject", "review.reject", q.id))
+        buttons.push(link("Note", "review.note", q.id))
     }
     if !q.full.is_empty() && !shut { buttons.push(link("Who uses it", "review.users", q.full)) }
     if seen { buttons.push(link(if shut { "Show" } else { "Hide" }, "review.open-piece", q.id)) }
@@ -113,6 +171,10 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, mut out: Vec<page.Bl
     }
     out.push(page.Block { kind: "heading", level: 4, id: q.id.clone(), mark: if seen { "check" } else { q.icon.clone() }, spans: move spans, buttons: move buttons })
     if s.asked is .Some(a) && a.picks.len() == 1 && a.picks[0].id == q.id { show_asked(a, s, mut out) }
+    let mine: Vec<Note> = []
+    for n in s.notes.list { if home_of(n.at, all) is .Some(k) && all[k].id == q.id { mine.push(n.clone()) } }
+    let plain = shut || q.what is .Moved | .Undone || q.lines.is_empty()
+    if plain { for n in mine { show_note(n, s, n.at.from > 0, mut out) } }
     if shut { return }
     if !q.from.is_empty() { out.push(page.Block { kind: "text", spans: [say("It moved here from "), page.Span { text: q.from.clone(), code: true }, say(", unchanged.")] }) }
     else if q.what is .Moved { out.push(page.Block { kind: "text", spans: [say("It moved within the file, unchanged.")] }) }
@@ -121,7 +183,151 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, mut out: Vec<page.Bl
     if q.what is .Moved | .Undone || q.lines.is_empty() { return }
     // With nothing on one side there's nothing to set beside it.
     let both = q.count(.Cut) > 0 && q.count(.Add) > 0
-    out.push(page.Block { kind: "diff", lang: ext_of(q.path), split: s.split && both, lines: if s.fresh || q.blocks() < 2 { shown(q, s.open) } else { with_bars(q, shown(q, s.open)) } })
+    let lines = shown(q, s.open)
+    for i in 0..lines.len() {
+        if lines[i].side == "gap" { continue }
+        let old = lines[i].side == "cut"
+        // Only what's new counts its old lines from another start.
+        if old && s.fresh { continue }
+        lines[i].run = "review.note-line"
+        lines[i].arg = "${q.id}\t${if old { "old" } else { "new" }}\t${if old { lines[i].old } else { lines[i].new }}"
+        if s.writing is .Some(w) && w.at.piece == q.id && w.at.from > 0 && w.at.old == old {
+            let at = if old { lines[i].old } else { lines[i].new }
+            lines[i].on = at >= w.at.from && at <= w.at.to
+        }
+    }
+    let split = s.split && both
+    // Notes on lines go right below them, and the rest above the code.
+    let below: Vec<(u64, Note)> = []
+    for n in mine { if n.closed || place_of(n, q, lines, split) is .None { show_note(n, s, n.at.from > 0 && line_of(n.at, q.lines) is .None, mut out) } else if place_of(n, q, lines, split) is .Some(k) { below.push((k, n.clone())) } }
+    if !(s.fresh || q.blocks() < 2) { lines = with_bars(q, lines) }
+    below.sort_by { x, y => x.0.cmp(y.0).then(x.1.id.cmp(y.1.id)) }
+    let from: u64 = 0
+    for k in 0..below.len() {
+        // The rows between the blocks moved the lines down, so look for the line itself.
+        let end = from
+        for i in from..lines.len() { if same_line(lines[i], below[k].0) { end = i + 1 } }
+        if end > from { out.push(page.Block { kind: "diff", lang: ext_of(q.path), split, lines: lines[from..end].to_vec() }) }
+        from = end
+        show_note(below[k].1, s, false, mut out)
+    }
+    if from < lines.len() { out.push(page.Block { kind: "diff", lang: ext_of(q.path), split, lines: lines[from..lines.len()].to_vec() }) }
+}
+
+/// A line's own number on the page: twice its new number, or its old one and a half step for a line that went.
+fn mark_of(l: page.DiffLine) -> u64 { if l.side == "cut" { l.old * 2 + 1 } else { l.new * 2 } }
+
+fn same_line(l: page.DiffLine, mark: u64) -> bool { l.side != "gap" && l.side != "bar" && mark_of(l) == mark }
+
+/// The line a note goes below. Side by side, that's the end of the block its line is in, which has to stay together.
+fn place_of(n: Note, q: Piece, lines: Vec<page.DiffLine>, split: bool) -> Option<u64> {
+    let k = line_of(n.at, q.lines) ?? return .None
+    let l: view Line = q.lines[k]
+    let want = if l.side is .Cut { l.old * 2 + 1 } else { l.new * 2 }
+    for i in 0..lines.len() {
+        if !same_line(lines[i], want) { continue }
+        let at = i
+        if split && !lines[i].side.is_empty() { while at + 1 < lines.len() && (lines[at + 1].side == "cut" || lines[at + 1].side == "add") { at += 1 } }
+        return .Some(mark_of(lines[at]))
+    }
+    .None
+}
+
+// ---- notes ----
+
+/// How your notes stand, and what you can do with them together.
+fn show_notes_bar(s: Screen, mut out: Vec<page.Block>) {
+    if !s.notes.uncalled.is_empty() {
+        let names: str = ""
+        for u in s.notes.uncalled { names.push(if names.is_empty() { "`$u`" } else { ", `$u`" }) }
+        out.push(page.Block { kind: "step", mark: "ask", tone: "warn", spans: marked("You only asked questions, and the agent changed code all the same: $names") })
+    }
+    let (new, sent, missed, done) = (s.notes.many(.Draft), s.notes.many(.Sent), s.notes.many(.Missed), s.notes.many(.Answered))
+    let said: Vec<str> = []
+    if new > 0 { said.push("${count(new, "note")} to send") }
+    if sent > 0 { said.push("$sent with the agent") }
+    if done > 0 { said.push("$done answered") }
+    if missed > 0 { said.push("$missed without an answer") }
+    let line: str = ""
+    for w in said { line.push(if line.is_empty() { w } else { ", $w" }) }
+    out.push(page.Block { kind: "text", spans: [page.Span { text: "Notes", bold: true }, say(if line.is_empty() { "  Press a line, or Note beside a name, to tell the agent what to change or ask about it." } else { "  $line." })] })
+    let bar: Vec<page.Span> = []
+    if new > 0 { bar.push(page.Span { text: if s.agent { if new == 1 { "Send the note" } else { "Send $new notes" } } else { if new == 1 { "Copy the note for your agent" } else { "Copy $new notes for your agent" } }, bold: true, run: "review.note-send" }) }
+    bar.push(link("Note on the whole change", "review.note", ""))
+    out.push(page.Block { kind: "actions", buttons: move bar })
+}
+
+/// Text in which `backticks` mark code.
+fn marked(text: str) -> Vec<page.Span> {
+    let out: Vec<page.Span> = []
+    let code = false
+    for part in text.split("`") {
+        if !part.is_empty() { out.push(page.Span { text: part.clone(), code }) }
+        code = !code
+    }
+    out
+}
+
+/// A note with everything said in it. With `quote`, its code goes first, because it isn't right above.
+fn show_note(n: Note, s: Screen, quote: bool, mut out: Vec<page.Block>) {
+    let stage = s.notes.stage(n)
+    let id = "${n.id}"
+    let what = if n.question { "Question" } else { "Change request" }
+    let first = if n.words.is_empty() { "" } else { n.words[0].text.clone() }
+    let key = "note-$id"
+    if stage is .Closed {
+        let open = s.open.contains(key)
+        out.push(page.Block { kind: "step", mark: "check", spans: [say("${n.id}. ${first.split("\n")[0]}")], open: .Some(open), run: "review.note-show", arg: id.clone() })
+        if !open { return }
+    }
+    let last = if n.words.is_empty() { "" } else { n.words[n.words.len() - 1].verdict.clone() }
+    let (word, tone) = match stage {
+        .Draft => ("not sent yet", "accent")
+        .Sent => ("with the agent", "call")
+        .Missed => ("the agent didn't answer this one", "warn")
+        .Answered => (last.clone(), if last == "disagreed" { "warn" } else { "good" })
+        .Closed => ("closed", "faint")
+    }
+    let spans: Vec<page.Span> = [page.Span { text: "$what ${n.id}", bold: true }, say("${if n.at.piece.is_empty() && !n.at.name.is_empty() { " about ${n.at.name}" } else { "" }} \u{b7} $word\n")]
+    if quote {
+        if n.at.old { spans.push(say("About the old code: ")) }
+        let code = cut(n.at.code)
+        for i in 0..(if code.len() > 6 { 6 } else { code.len() }) { spans.push(page.Span { text: "${code[i].trim()}\n", code: true }) }
+    }
+    for i in 0..n.words.len() {
+        let w: view Word = n.words[i]
+        if i > 0 { spans.push(page.Span { text: "\n${if w.agent { match w.verdict { "fixed" => "Fixed", "disagreed" => "Disagreed", _ => "Explained" } } else { "You" }}: ", bold: true }) }
+        if w.agent && w.text.is_empty() { spans.push(say("It didn't say more.")) } else { for m in marked(w.text) { spans.push(m.clone()) } }
+    }
+    let row: Vec<page.Span> = []
+    match stage {
+        .Draft => {
+            row.push(link(if s.agent { "Send now" } else { "Copy" }, "review.note-send", id))
+            row.push(link("Edit", "review.note-edit", id))
+            row.push(link("Delete", "review.note-drop", id))
+        }
+        .Sent => row.push(link("Close", "review.note-close", id))
+        .Closed => row.push(link("Reply", "review.note-reply", id))
+        _ => {
+            row.push(link("Reply", "review.note-reply", id))
+            if stage is .Missed { row.push(link(if s.agent { "Send again" } else { "Copy again" }, "review.note-send", id)) }
+            row.push(page.Span { text: "Close", run: "review.note-close", arg: id.clone(), bold: stage is .Answered && last != "disagreed" })
+        }
+    }
+    if !n.question && !(stage is .Sent) { row.push(link("Make it a rule", "review.note-rule", id)) }
+    out.push(page.Block { kind: "note", id: key, tone: tone.clone(), spans: move spans, buttons: move row })
+}
+
+/// Notes on code that isn't among the changes any more: it was decided on, or it's gone.
+fn show_homeless(all: Vec<Piece>, s: Screen, mut out: Vec<page.Block>) {
+    let list: Vec<Note> = []
+    for n in s.notes.list { if (!n.at.piece.is_empty() && home_of(n.at, all) is .None) || (all.is_empty() && n.at.piece.is_empty()) { list.push(n.clone()) } }
+    if list.is_empty() { return }
+    out.push(page.Block { kind: "heading", level: 2, id: "group-notes", spans: [say("Notes on what's settled or gone (${list.len()})")] })
+    for n in list {
+        if !n.closed && !n.at.piece.is_empty() { out.push(page.Block { kind: "text", spans: marked("About ${n.at.said()}:") }) }
+        show_note(n, s, n.at.from > 0, mut out)
+    }
 }
 
 fn ext_of(path: str) -> str {

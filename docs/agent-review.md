@@ -38,7 +38,7 @@ accept it, and your notes are how you talk back.
 
 ## Notes
 
-- A note goes on a line, a selection, a definition or the whole proposal.
+- A note goes on a line, several lines, a definition or the whole proposal. Press a line, then another to cover what's between.
 - It's a **change request** or a **question**. Marrow tells the agent that a question isn't a request to edit, and
   flags a round that edits code when all it was sent was questions.
 - A note is a draft until it's sent. You can change or delete a draft.
@@ -47,6 +47,8 @@ accept it, and your notes are how you talk back.
 - Only you can close a note. You can reply, which opens it again.
 - A note follows its definition by name when the code moves. If the definition is gone, the note stays on the proposal and
   shows the code it was about.
+- An agent that Marrow runs gets notes at once, or when it's done with its turn. For one you run yourself, Marrow copies
+  them for you to paste, and its answers stay in its own window.
 - **Make it a rule** adds the note to the project's `AGENTS.md`. You see the line and can edit it first.
 
 ## Deciding

@@ -177,6 +177,9 @@ fn longest(lines: Vec<str>) -> f32 {
     most.to_f32()
 }
 
+/// About what a box takes from the foot of a page. What's pressed there moves up, since a press can open one.
+const FOOT: f32 = 130.0
+
 /// Scrolled to the end means staying there, for a page that grows.
 fn at_end(move m: look.ScrollMsg, follows: bool, end: f32) -> look.ScrollMsg {
     match move m {
@@ -223,7 +226,7 @@ fn draw_page_tab(e: Editor, s: look.Scroller, p: look.Palette, width: f32, heigh
         if foot is .Some(b) {
             match i.kind {
                 .Down { button, clicks } if button is .Left && i.y >= b.top() => {
-                    if b.button_at(i.x, i.y) is .Some(m) { return if m is .Run { run: "@send", .. } { .Send(Msg.Key { key: .Enter, mods: ui.Mods {}, ext }) } else { .Send(press_on(m, owner, l.top)) } }
+                    if b.button_at(i.x, i.y) is .Some(m) { return if m is .Run { run: "@send", .. } { .Send(Msg.Key { key: .Enter, mods: ui.Mods {}, ext }) } else { .Send(press_on(m, owner, l.top, 0.0, d.follows)) } }
                     return if b.place(d.buf, i.x, i.y) is .Some(at) { .Send(Msg.BoxPress { at, clicks, mods: i.mods }) } else { .Take }
                 }
                 .Move if e.selecting => return if b.place(d.buf, i.x, std.num.max(i.y, b.top())) is .Some(at) { .Send(Msg.BoxDrag(at)) } else { .Take }
@@ -234,7 +237,7 @@ fn draw_page_tab(e: Editor, s: look.Scroller, p: look.Palette, width: f32, heigh
         match i.kind {
             .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext })
             .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
-            .Down { button, clicks: _ } => if button is .Left && i.y < room && pageview.hit_at(l.hits, i.x, i.y) is .Some(m) { .Send(press_on(move m, owner, l.top)) } else { .Take }
+            .Down { button, clicks: _ } => if button is .Left && i.y < room && pageview.hit_at(l.hits, i.x, i.y) is .Some(m) { .Send(press_on(move m, owner, l.top, if foot is .None && i.y > room - FOOT { i.y - (room - FOOT) } else { 0.0 }, d.follows)) } else { .Take }
             .Wheel { dx: _, dy, precise: _ } => .Send(Msg.Scroll(at_end(.To { what: "", top: look.clamp_f(l.top + dy, 0.0, l.end) }, d.follows, l.end)))
             _ => .Pass
         }
@@ -382,11 +385,11 @@ fn paint_welcome(hints: Vec<(str, str)>, p: look.Palette, width: f32, height: f3
 }
 
 /// What a press on a page asks for.
-fn press_on(move m: pageview.Press, owner: Option<u64>, top: f32) -> Msg {
+fn press_on(move m: pageview.Press, owner: Option<u64>, top: f32, lift: f32, follows: bool) -> Msg {
     match move m {
         .To(top) => .Scroll(.To { what: "", top })
-        .Run { run, arg, stays: true } => .Fold { run, arg, owner, top }
-        .Run { run, arg, .. } => .Act { run, arg, confirm: "", owner }
+        // A page that follows its end goes on doing so, unless something unfolds. Any other stays where it is.
+        .Run { run, arg, stays } => if stays || !follows { .Fold { run, arg, owner, top: if stays { top + lift } else { top } } } else { .Act { run, arg, confirm: "", owner } }
     }
 }
 
