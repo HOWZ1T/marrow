@@ -1,5 +1,5 @@
 /// The pages: a conversation, and the form that starts an agent.
-namespace marrow.agents
+namespace hemogen.agents
 
 /// What's folded out or picked, by name.
 pub struct Look {
@@ -24,7 +24,7 @@ fn line_of(text: str) -> Vec<page.Span> {
 }
 
 /// A message without the part that's only for the agent.
-fn for_you(text: str) -> str { text[0..(text.find("\n\n${marrow.review.FOR_AGENT}") ?? text.len())].clone() }
+fn for_you(text: str) -> str { text[0..(text.find("\n\n${hemogen.review.FOR_AGENT}") ?? text.len())].clone() }
 
 fn button(text: str, run: str, arg: str, main: bool) -> page.Span { page.Span { text: text.clone(), run: run.clone(), arg: arg.clone(), bold: main } }
 
@@ -65,7 +65,7 @@ fn Agent.tidy(a: Agent, text: str) -> str {
 
 /// The lines of a change, with three around each that didn't.
 fn diff_of(c: Change) -> page.Block {
-    let lines = marrow.review.compare(c.was, c.now, 0, 0)
+    let lines = hemogen.review.compare(c.was, c.now, 0, 0)
     let keep: Vec<bool> = Vec.filled(lines.len(), false)
     for i in 0..lines.len() {
         if lines[i].side is .Same { continue }
@@ -165,8 +165,8 @@ fn status_line(a: Agent, k: u64, look: Look, now: i64) -> page.Block {
         let (said, dot) = a.stand(now)
         words.push(if a.waits.is_empty() { if a.phase is .Working { "Working for ${span(now - t.from)}" } else if a.locked { "Not signed in" } else if !a.trouble.is_empty() { "Stopped" } else { said } } else { "Needs you" })
         tone = if dot == "good" || dot == "faint" { "" } else { dot }
-        let all = marrow.review.leaf(a.rec.root)
-        for m in a.rec.more { all.push(", ${marrow.review.leaf(m.root)}") }
+        let all = hemogen.review.leaf(a.rec.root)
+        for m in a.rec.more { all.push(", ${hemogen.review.leaf(m.root)}") }
         words.push("In a copy of $all")
         for s in a.settings { if s.kind == "mode" { words.push(name_of(s)) } }
         if !a.rec.cost.is_empty() { words.push(a.rec.cost.clone()) }
@@ -253,7 +253,7 @@ fn item_of(a: Agent, k: u64, i: u64, look: Look, mut out: Vec<page.Block>) {
 fn counts(changes: Vec<Change>) -> (u64, u64) {
     let plus: u64 = 0
     let less: u64 = 0
-    for c in changes { for l in marrow.review.compare(c.was, c.now, 0, 0) { match l.side { .Add => plus += 1, .Cut => less += 1, _ => {} } } }
+    for c in changes { for l in hemogen.review.compare(c.was, c.now, 0, 0) { match l.side { .Add => plus += 1, .Cut => less += 1, _ => {} } } }
     (plus, less)
 }
 
@@ -317,12 +317,12 @@ fn trouble_of(a: Agent, mut out: Vec<page.Block>) {
 }
 
 /// The box below an agent's conversation.
-fn field_of(a: Agent) -> marrow_plugin.Field {
+fn field_of(a: Agent) -> hemogen_plugin.Field {
     let busy = a.phase is .Working | .Starting
     let hint = if a.wants_words() is .Some(_) { "Your answer" } else if busy { "Add something for when it's done with this" } else { "Reply to ${a.name()}" }
-    let more: Vec<marrow_plugin.Button> = []
-    if busy { more.push(marrow_plugin.Button { label: if a.stopping { "End it now" } else { "Stop" }, run: "agents.stop", arg: a.rec.id.clone() }) }
-    marrow_plugin.Field { hint, run: "agents.say/${a.rec.id}", label: "Send", busy: busy && a.waits.is_empty(), buttons: move more }
+    let more: Vec<hemogen_plugin.Button> = []
+    if busy { more.push(hemogen_plugin.Button { label: if a.stopping { "End it now" } else { "Stop" }, run: "agents.stop", arg: a.rec.id.clone() }) }
+    hemogen_plugin.Field { hint, run: "agents.say/${a.rec.id}", label: "Send", busy: busy && a.waits.is_empty(), buttons: move more }
 }
 
 // ---- starting one ----
@@ -362,7 +362,7 @@ fn form_page(f: Form) -> Vec<page.Block> {
         }
     }
     out.push(page.Block { kind: "heading", level: 4, spans: [say("Where it works")] })
-    out.push(page.Block { kind: "actions", buttons: f.projects.map { p => button(marrow.review.leaf(p.0), "agents.project", p.0, p.1) } })
+    out.push(page.Block { kind: "actions", buttons: f.projects.map { p => button(hemogen.review.leaf(p.0), "agents.project", p.0, p.1) } })
     if f.projects.len() == 1 { out.push(page.Block { kind: "text", spans: [page.Span { text: "Open another project to let an agent work in both.", italic: true }] }) }
     let many = f.projects.filter({ p => p.1 }).len()
     if many > 1 { out.push(page.Block { kind: "text", spans: [page.Span { text: "It gets a copy of each, and you review what it does as one change.", italic: true }] }) }
@@ -374,4 +374,4 @@ fn form_page(f: Form) -> Vec<page.Block> {
     out
 }
 
-fn form_field(f: Form) -> marrow_plugin.Field { marrow_plugin.Field { hint: "What should it do?", run: "agents.start", label: "Start", busy: !f.busy.is_empty() } }
+fn form_field(f: Form) -> hemogen_plugin.Field { hemogen_plugin.Field { hint: "What should it do?", run: "agents.start", label: "Start", busy: !f.busy.is_empty() } }

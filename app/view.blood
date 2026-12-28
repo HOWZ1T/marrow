@@ -4,7 +4,7 @@
 /// `panel.blood`. The code is painted rather than built from nodes: `ui`'s own multi-line editor
 /// draws all its text in one style. One node, `focus_id`, hears every key, and `update` decides
 /// what it means.
-namespace marrow
+namespace hemogen
 
 const STATUS_H: f32 = 26.0
 
@@ -347,7 +347,7 @@ fn App.near(a: App) -> editor.Near {
         return near
     }
     let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
-    for q in a.desk.project.problems { if q.is_in(d.path) { near.problems.push(marrow_plugin.Mark { line: q.line + 1, tone: "bad", text: q.message.clone() }) } }
+    for q in a.desk.project.problems { if q.is_in(d.path) { near.problems.push(hemogen_plugin.Mark { line: q.line + 1, tone: "bad", text: q.message.clone() }) } }
     for k in d.defs { if project.verdict_of(a.desk.project.tests, k) is .Some(got) && !(got is .Left) { near.verdicts.push((k.line, outline.last_line(d.buf.lines, k.line), got is .Pass)) } }
     near.runs = a.gutter_runs()
     near

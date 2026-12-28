@@ -1,5 +1,5 @@
 /// The review screen: a page with every change, by definition.
-namespace marrow.review
+namespace hemogen.review
 
 /// Lines that didn't change around the ones that did.
 const AROUND: u64 = 3
@@ -23,7 +23,7 @@ pub struct Screen {
     pub asked: Option<Asked> = .None
     /// What's being tried on a copy right now, as picks.
     pub trying: str = ""
-    /// What Marrow found when it ran the checks and tests itself, and how far that is.
+    /// What Hemogen found when it ran the checks and tests itself, and how far that is.
     pub gate: Gate = Gate {}
     /// What the change can reach that the code couldn't before.
     pub reach: Reaches = Reaches {}
@@ -41,11 +41,11 @@ pub struct Screen {
     /// What was agreed before the code, and how the code keeps to it.
     pub contract: Contract = Contract {}
     pub holding: Holding = Holding { left: [], of: 0, list: [] }
-    /// An agent that Marrow runs is at work here.
+    /// An agent that Hemogen runs is at work here.
     pub busy: bool = false
     pub notes: Notes = Notes {}
     pub writing: Option<Writing> = .None
-    /// Marrow runs an agent here, so notes go straight to it.
+    /// Hemogen runs an agent here, so notes go straight to it.
     pub agent: bool = false
     /// Counts the boxes that were opened, so that each starts out fresh.
     pub boxes: u64 = 0
@@ -86,15 +86,15 @@ pub struct Writing {
 pub enum Writes { New, Edit, Reply, Why, Rule, Commit }
 
 /// The box, when you're writing.
-pub fn field_of(s: Screen) -> Option<marrow_plugin.Field> {
+pub fn field_of(s: Screen) -> Option<hemogen_plugin.Field> {
     let w = s.writing.clone() ?? return .None
     let about = w.at.said().replace("`", "")
-    let f = marrow_plugin.Field { hint: "", run: "review.note-save/${s.boxes}", cancel: "review.note-cancel", text: w.text.clone() }
+    let f = hemogen_plugin.Field { hint: "", run: "review.note-save/${s.boxes}", cancel: "review.note-cancel", text: w.text.clone() }
     match w.kind {
         .New => {
             f.hint = if w.question { "What do you want to know about $about?" } else { "What should change about $about?" }
             f.label = if w.question { "Add question" } else { "Add change request" }
-            f.buttons.push(marrow_plugin.Button { label: if w.question { "Make it a change request" } else { "Make it a question" }, run: "review.note-kind" })
+            f.buttons.push(hemogen_plugin.Button { label: if w.question { "Make it a change request" } else { "Make it a question" }, run: "review.note-kind" })
         }
         .Edit => {
             f.hint = "What do you want to say about $about?"
@@ -117,13 +117,13 @@ pub fn field_of(s: Screen) -> Option<marrow_plugin.Field> {
             f.label = "Commit"
         }
     }
-    f.buttons.push(marrow_plugin.Button { label: if w.kind is .Why { "Skip" } else { "Cancel" }, run: "review.note-cancel" })
+    f.buttons.push(hemogen_plugin.Button { label: if w.kind is .Why { "Skip" } else { "Cancel" }, run: "review.note-cancel" })
     .Some(move f)
 }
 
 /// Say it when one of the projects takes packages of another from Git.
 fn show_ties(s: Screen, mut out: Vec<page.Block>) {
-    for t in s.ties { out.push(page.Block { kind: "step", mark: "branch", spans: marked("`${leaf(t.from)}` takes `${t.name}` from Git. Marrow checks it with the version in this change. Your own goes on with the published one until you push `${leaf(t.to)}` and update it.") }) }
+    for t in s.ties { out.push(page.Block { kind: "step", mark: "branch", spans: marked("`${leaf(t.from)}` takes `${t.name}` from Git. Hemogen checks it with the version in this change. Your own goes on with the published one until you push `${leaf(t.to)}` and update it.") }) }
 }
 
 /// The whole page.

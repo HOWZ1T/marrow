@@ -1,5 +1,5 @@
 /// What you do with files in the tree: making, renaming, moving, copying and deleting them. Open tabs go along.
-namespace marrow
+namespace hemogen
 
 /// A file or folder on its way to another place.
 pub struct Carried { path: str, cut: bool }

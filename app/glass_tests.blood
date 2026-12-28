@@ -1,4 +1,4 @@
-namespace marrow
+namespace hemogen
 
 fn glassy(mut a: App) {
     a.glass = .Some(look.Glass { through: ui.ImageId.none(), w: 1200.0, h: 760.0, bright: ui.Color.from_rgb(0xba364c, 1.0), dark: ui.Color.from_rgb(0x16060a, 1.0), clear: 0.5 })

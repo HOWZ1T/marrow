@@ -1,4 +1,4 @@
-namespace marrow.review
+namespace hemogen.review
 
 const ONE: str = "namespace shop\n\npub fn a() -> u64 { 1 }\n\npub fn b() -> u64 { 2 }\n"
 

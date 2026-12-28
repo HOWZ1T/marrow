@@ -1,4 +1,4 @@
-namespace marrow.review
+namespace hemogen.review
 
 priv fn spot(name: str, from: u64, to: u64, code: str) -> Spot { Spot { piece: "src/a.blood#fn  $name", name: name.clone(), path: "src/a.blood", from, to, code: code.clone() } }
 

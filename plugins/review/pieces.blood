@@ -2,7 +2,7 @@
 ///
 /// The one rule that matters here: a change must never go missing. Whatever the pieces don't explain ends up in
 /// a piece of its own.
-namespace marrow.review
+namespace hemogen.review
 
 @derive(Copy, Eq, Show)
 pub enum What { Changed, New, Removed, Moved, File, Undone }

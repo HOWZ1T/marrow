@@ -1,6 +1,6 @@
 /// The stand-in for the C compiler. `blood` hands it the code of each function on the way to Clang. It fills in the
 /// marker, and passes everything on to the real one.
-namespace marrow.coverage
+namespace hemogen.coverage
 
 /// Run as the C compiler, with what `blood` would have given that. Returns its exit code.
 pub fn cc(real: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
@@ -26,13 +26,13 @@ pub fn cc(real: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, 
             if o.status is .Code { code } { code } else { 1 }
         }
         .Err(_) => {
-            let _ = try std.sys.Stdio.write_err_bytes("marrow: can't run $real\n")
+            let _ = try std.sys.Stdio.write_err_bytes("hemogen: can't run $real\n")
             1
         }
     }
 }
 
-const NAME: str = "marrow_cov.at$$"
+const NAME: str = "hemogen_cov.at$$"
 
 /// What Blood knows about a function that does nothing, and stops being true.
 const CLAIMS: [str; 6] = [" memory(none)", " memory(read)", " willreturn", " nofree", " nosync", " nounwind"]
@@ -56,7 +56,7 @@ pub fn fill(text: str) -> Option<str> {
         if declared { return .Some("${text[0..line]}$first${head[open..head.len()]}") }
         let close = head.find("\n}\n") ?? return .None
         let kind = if first.contains(" i8 @") { "ret i8 0" } else { "ret void" }
-        return .Some("${text[0..line]}declare void @marrow_cov_hit(i32)\n$first{\n  call void @marrow_cov_hit(i32 ${argument(first)})\n  $kind${head[close..head.len()]}")
+        return .Some("${text[0..line]}declare void @hemogen_cov_hit(i32)\n$first{\n  call void @hemogen_cov_hit(i32 ${argument(first)})\n  $kind${head[close..head.len()]}")
     }
 }
 

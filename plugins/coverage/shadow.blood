@@ -1,4 +1,4 @@
-/// The copy of the project that's measured. It has a marker in every block, and lives in Marrow's own folder:
+/// The copy of the project that's measured. It has a marker in every block, and lives in Hemogen's own folder:
 ///
 /// | Name | Holds |
 /// |---|---|
@@ -9,7 +9,7 @@
 ///
 /// A test in Blood can't count things on the side: a function that has effects has to say so. So a marker is a call to
 /// a function that does nothing, and the stand-in for the C compiler fills in what it does (see `cc.blood`).
-namespace marrow.coverage
+namespace hemogen.coverage
 
 /// One file of code that's measured.
 pub struct Source {
@@ -38,7 +38,7 @@ pub fn is_code(path: str) -> bool {
 pub fn follow(root: str, copy: str, leave: Vec<str>) -> Vec<Source> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<Source> = []
     let own: Set<str> = Set.new()
-    for f in ["package.blood", "cov.blood", "cov.c"] { let _ = own.insert("marrow_cov/$f") }
+    for f in ["package.blood", "cov.blood", "cov.c"] { let _ = own.insert("hemogen_cov/$f") }
     for f in mirror.files(root) {
         let name = leaf(f.path)
         if name == "package.blood" || name == "workspace.blood" { let _ = own.insert(f.path.clone()) }
@@ -77,11 +77,11 @@ pub fn write_marks(root: str, copy: str, hits: str, list: Vec<Source>) needs { s
         for s in list { if package_of(root, s.path) == here { let _ = uses.insert(here.clone()) } }
         mirror.put("$copy/${f.path}", if uses.contains(here) { with_dep(text) } else { text })?
     }
-    let own = if (try std.sys.Fs.read_text("$root/workspace.blood")).ok() is .Some(t) { with_member(t) } else { "Workspace { members: [\".\", \"marrow_cov\"] }\n" }
+    let own = if (try std.sys.Fs.read_text("$root/workspace.blood")).ok() is .Some(t) { with_member(t) } else { "Workspace { members: [\".\", \"hemogen_cov\"] }\n" }
     mirror.put("$copy/workspace.blood", own)?
-    mirror.put("$copy/marrow_cov/package.blood", MARKER_PACKAGE)?
-    mirror.put("$copy/marrow_cov/cov.blood", MARKER)?
-    mirror.put("$copy/marrow_cov/cov.c", COUNTER.replace("@HITS@", hits))?
+    mirror.put("$copy/hemogen_cov/package.blood", MARKER_PACKAGE)?
+    mirror.put("$copy/hemogen_cov/cov.blood", MARKER)?
+    mirror.put("$copy/hemogen_cov/cov.c", COUNTER.replace("@HITS@", hits))?
 }
 
 fn package_of(root: str, path: str) -> str needs { std.sys.Fs } {
@@ -95,7 +95,7 @@ fn package_of(root: str, path: str) -> str needs { std.sys.Fs } {
 
 /// A package's description with the marker among its dependencies.
 pub fn with_dep(text: str) -> str {
-    let dep = "Dep { name: \"marrow_cov\", allow_ffi: true }"
+    let dep = "Dep { name: \"hemogen_cov\", allow_ffi: true }"
     let c = Code.read(text)
     for i in 0..c.toks.len() {
         if !c.is(i, "Package") || !c.is(i + 1, "{") { continue }
@@ -119,7 +119,7 @@ pub fn with_member(text: str) -> str {
     for i in 0..c.toks.len() {
         if c.is(i, "members") && c.is(i + 1, ":") && c.is(i + 2, "[") {
             let at = c.toks[i + 2].to
-            return "${text[0..at]}\"marrow_cov\", ${text[at..text.len()]}"
+            return "${text[0..at]}\"hemogen_cov\", ${text[at..text.len()]}"
         }
     }
     text.clone()
@@ -127,18 +127,18 @@ pub fn with_member(text: str) -> str {
 
 const MARKER_PACKAGE: str = """
     Package {
-        name: "marrow_cov"
+        name: "hemogen_cov"
         version: "0.1.0"
         caps: []
-        ffi: Ffi { symbols: ["marrow_cov_hit"], common: Link { c_sources: ["cov.c"], c_flags: ["-std=c11"] } }
+        ffi: Ffi { symbols: ["hemogen_cov_hit"], common: Link { c_sources: ["cov.c"], c_flags: ["-std=c11"] } }
     }
 
     """
 
 const MARKER: str = """
-    namespace marrow_cov
+    namespace hemogen_cov
 
-    /// Does nothing here. The stand-in for the C compiler has it call `marrow_cov_hit`.
+    /// Does nothing here. The stand-in for the C compiler has it call `hemogen_cov_hit`.
     @inline(never)
     pub fn at(n: u32) {}
 
@@ -149,7 +149,7 @@ const COUNTER: str = """
     #include <stdint.h>
     #include <stdio.h>
     static unsigned char seen[1 << 20];
-    void marrow_cov_hit(uint32_t n) {
+    void hemogen_cov_hit(uint32_t n) {
         if (n >= sizeof seen || seen[n]) return;
         seen[n] = 1;
         FILE *f = fopen("@HITS@", "ab");

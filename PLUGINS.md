@@ -1,7 +1,7 @@
-# Changing and extending Marrow
+# Changing and extending Hemogen
 
-Two things live in one folder: `settings.json` and a `plugins` folder. `marrow --config` prints where
-that is. On Windows it's `%APPDATA%\marrow`; elsewhere it's `~/.config/marrow`.
+Two things live in one folder: `settings.json` and a `plugins` folder. `hemogen --config` prints where
+that is. On Windows it's `%APPDATA%\hemogen`; elsewhere it's `~/.config/hemogen`.
 
 ## Settings
 
@@ -29,7 +29,7 @@ it applies it.
 - **`theme`** is `system`, `light`, `dark`, or the name of a theme that a plugin brings.
 - **`layout`** puts panels in slots, in order. Several in one slot become tabs. A panel you don't list
   goes where it asks to.
-- **`keys`** runs any command by name. An empty name frees the key. Your keys come first, then Marrow's,
+- **`keys`** runs any command by name. An empty name frees the key. Your keys come first, then Hemogen's,
   then plugins'.
 - **`colors`** replaces the theme's: `code`, `side`, `raised`, `line`, `text`, `muted`, `faint`,
   `accent`, `select`, `current`, `hover`, `match`, `good`, `bad`, `warn`, `keyword`, `string`,
@@ -44,12 +44,12 @@ is whether the blood behind it moves. `keys` holds the Default profile's changes
 
 ## Plugins
 
-A plugin is a program that Marrow starts and talks to in lines of JSON. It can be written in any
-language. It runs apart from the editor, so if it's slow or crashes, Marrow carries on without it.
+A plugin is a program that Hemogen starts and talks to in lines of JSON. It can be written in any
+language. It runs apart from the editor, so if it's slow or crashes, Hemogen carries on without it.
 **Show Plugins** in the command palette lists them, with buttons to stop and restart each one.
 
 > A plugin is an ordinary program with all of your access: your files, your network, everything. Only
-> install one you trust. Marrow never runs plugins from a project you open, only from your own folder.
+> install one you trust. Hemogen never runs plugins from a project you open, only from your own folder.
 
 Give each one a folder under `plugins`, with a `plugin.json`:
 
@@ -71,7 +71,7 @@ Give each one a folder under `plugins`, with a `plugin.json`:
 }
 ```
 
-Colors you leave out come from Marrow's own light or dark theme.
+Colors you leave out come from Hemogen's own light or dark theme.
 
 ### Writing one in Blood
 
@@ -81,10 +81,10 @@ Colors you leave out come from Marrow's own light or dark theme.
 namespace hello
 
 pub fn main() needs { std.sys.Stdio } {
-    let port = marrow.plugin.Port.new()
+    let port = hemogen.plugin.Port.new()
     while port.next() is .Some(e) {
-        if e.on == "start" { marrow.plugin.send(marrow.plugin.Act { verb: "command", id: "hello.greet", title: "Say hello", keys: "Ctrl+H" }) }
-        if e.on == "run" { marrow.plugin.send(marrow.plugin.Act { verb: "note", text: "Hello from ${e.path}" }) }
+        if e.on == "start" { hemogen.plugin.send(hemogen.plugin.Act { verb: "command", id: "hello.greet", title: "Say hello", keys: "Ctrl+H" }) }
+        if e.on == "run" { hemogen.plugin.send(hemogen.plugin.Act { verb: "note", text: "Hello from ${e.path}" }) }
     }
 }
 ```
@@ -92,7 +92,7 @@ pub fn main() needs { std.sys.Stdio } {
 To install the sample on Windows, from this folder:
 
 ```powershell
-$to = "$env:APPDATA\marrow\plugins\todos"
+$to = "$env:APPDATA\hemogen\plugins\todos"
 mkdir $to
 blood build todos.main -o "$to\todos.exe"
 copy examples\todos\plugin.json $to
@@ -112,7 +112,7 @@ for line in sys.stdin:
         print(json.dumps({"do": "note", "text": "Saved " + event["path"]}), flush=True)
 ```
 
-## What Marrow tells a plugin
+## What Hemogen tells a plugin
 
 | `on` | When | Fields |
 |---|---|---|
@@ -190,7 +190,7 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
 - **A tone** is `muted`, `faint`, `accent`, `good`, `bad`, `warn`, `keyword`, `string`, `number`,
   `kind` or `call`.
 
-`libs/marrow_plugin/wire.blood` is the full definition.
+`libs/hemogen_plugin/wire.blood` is the full definition.
 
 ## Pages
 
@@ -226,7 +226,7 @@ Every block can also have a `quote`: how many quotes it's inside. A span is `tex
 ]}
 ```
 
-`app.browse` opens a web page, `window.open` opens a folder in another Marrow window, `go.file` opens a file, `clip.copy` copies `arg`, and `page.go` scrolls to
+`app.browse` opens a web page, `window.open` opens a folder in another Hemogen window, `go.file` opens a file, `clip.copy` copies `arg`, and `page.go` scrolls to
 the heading with that `id`.
 
 ## Commands

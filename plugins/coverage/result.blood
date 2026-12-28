@@ -1,5 +1,5 @@
 /// What a measurement says: how much of each file ran, and where the rest is.
-namespace marrow.coverage
+namespace hemogen.coverage
 
 /// Code that no test ran.
 @derive(std.Json)

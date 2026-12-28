@@ -1,6 +1,6 @@
 /// Running and building programs, and running tests on request. A program runs in a terminal of its own, so it can be
 /// typed to and stopped.
-namespace marrow
+namespace hemogen
 
 /// The programs in a project: every `main` that isn't in a test, by its full name, with its file.
 fn programs_in(root: str) -> Vec<(str, str)> needs { std.sys.Fs } {
@@ -53,7 +53,7 @@ fn App.launch_act(mut a: App, run: str, arg: str, mut asks: Vec<Ask>) -> bool ne
         "run.program" | "run.build" => {
             let job: str = if run == "run.build" { "build" } else { "run" }
             if a.is_copy() {
-                a.desk.note = "Marrow doesn't run programs from an agent's copy, since the agent may have written them. Its tests can run"
+                a.desk.note = "Hemogen doesn't run programs from an agent's copy, since the agent may have written them. Its tests can run"
                 return true
             }
             a.find_programs()
@@ -134,12 +134,12 @@ fn App.gutter_runs(a: App) -> Vec<editor.Runs> {
 }
 
 /// The buttons at the top right.
-pub fn App.launch_bar(a: App) -> Vec<marrow_plugin.Button> {
+pub fn App.launch_bar(a: App) -> Vec<hemogen_plugin.Button> {
     if a.desk.project.root.is_empty() || a.home is .Some(_) || a.desk.programs.is_empty() { return [] }
-    let out: Vec<marrow_plugin.Button> = []
-    if a.desk.programs.len() > 1 { out.push(marrow_plugin.Button { label: if a.program() is .Some(p) { p } else { "Choose a program" }, run: "run.choose" }) }
-    if a.launched("run") { out.push(marrow_plugin.Button { icon: "stop", label: "Stop", run: "run.stop" }) }
-    else { out.push(marrow_plugin.Button { icon: "play", label: "Run", run: "run.program" }) }
-    out.push(marrow_plugin.Button { icon: "build", label: if a.launched("build") { "Building" } else { "Build" }, run: if a.launched("build") { "run.stop" } else { "run.build" } })
+    let out: Vec<hemogen_plugin.Button> = []
+    if a.desk.programs.len() > 1 { out.push(hemogen_plugin.Button { label: if a.program() is .Some(p) { p } else { "Choose a program" }, run: "run.choose" }) }
+    if a.launched("run") { out.push(hemogen_plugin.Button { icon: "stop", label: "Stop", run: "run.stop" }) }
+    else { out.push(hemogen_plugin.Button { icon: "play", label: "Run", run: "run.program" }) }
+    out.push(hemogen_plugin.Button { icon: "build", label: if a.launched("build") { "Building" } else { "Build" }, run: if a.launched("build") { "run.stop" } else { "run.build" } })
     out
 }

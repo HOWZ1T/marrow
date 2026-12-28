@@ -1,7 +1,7 @@
 /// An agent at work: what it was asked, what it's waiting for, and what its messages mean for the record.
 ///
 /// Nothing here reads or writes. Lines for the agent collect in `out`, and `serve` sends them.
-namespace marrow.agents
+namespace hemogen.agents
 
 @derive(Copy, Eq)
 pub enum Phase {
@@ -56,7 +56,7 @@ pub struct Agent {
     /// The rounds of review notes in the turn that's going on, and what it said to the ones that are over.
     rounds: Vec<u64> = []
     heard: Vec<(u64, str)> = []
-    /// Marrow's own program, which gives the agent Blood tools. Empty when it isn't known.
+    /// Hemogen's own program, which gives the agent Blood tools. Empty when it isn't known.
     tools: str = ""
     /// The review plugin has been told that it's at work.
     told_busy: bool = false
@@ -73,11 +73,11 @@ pub struct Agent {
     cutting: bool = false
 }
 
-pub const CLIENT: acp.Client = acp.Client { name: "marrow", title: "Marrow", version: "0.2.0" }
+pub const CLIENT: acp.Client = acp.Client { name: "hemogen", title: "Hemogen", version: "0.2.0" }
 
 /// Take up an agent from its record, as it was left.
 fn Agent.from(r: Record) -> Agent {
-    let trouble = if r.trouble.is_empty() && !r.unsent.is_empty() { "Marrow closed before this was sent" } else { r.trouble.clone() }
+    let trouble = if r.trouble.is_empty() && !r.unsent.is_empty() { "Hemogen closed before this was sent" } else { r.trouble.clone() }
     Agent { rec: r.clone(), queue: r.unsent.clone(), trouble, locked: r.locked }
 }
 
@@ -85,7 +85,7 @@ fn Agent.from(r: Record) -> Agent {
 fn Agent.left_off(mut a: Agent) {
     let last: str = ""
     for i in a.rec.talks[0].items { if i.kind == "you" { last = i.text.clone() } }
-    if marrow.review.round_in(last) is .Some(r) { a.heard.push((r, a.rec.talks[0].since_you())) }
+    if hemogen.review.round_in(last) is .Some(r) { a.heard.push((r, a.rec.talks[0].since_you())) }
 }
 
 fn Agent.name(a: Agent) -> str { if a.rec.kind.is_empty() { "The agent" } else { a.rec.kind.clone() } }
@@ -120,20 +120,20 @@ fn Agent.wake(mut a: Agent, now: i64) {
 /// The other folders it may work in.
 fn Agent.folders(a: Agent) -> Vec<str> { a.rec.more.map { m => m.copy.clone() } }
 
-/// The tools it gets: `marrow --tools` in each of its copies.
+/// The tools it gets: `hemogen --tools` in each of its copies.
 fn Agent.offered(a: Agent) -> Vec<acp.Tools> {
     if a.tools.is_empty() { return [] }
     let args: Vec<str> = ["--tools", a.rec.copy.clone()]
     for f in a.folders() { args.push(f.clone()) }
-    [acp.Tools { name: "marrow", run: a.tools.clone(), args: move args }]
+    [acp.Tools { name: "hemogen", run: a.tools.clone(), args: move args }]
 }
 
 /// What the agent has to know about where it is. It goes with the first message and isn't shown.
 fn Agent.where_it_is(a: Agent) -> str {
-    let out = "[From Marrow, the code editor this task comes from]\nYou're working in a separate copy of the project, at ${a.rec.copy}."
-    for m in a.rec.more { out.push(" The task also covers ${marrow.review.leaf(m.root)}, and your copy of that is at ${m.copy}.") }
-    if !a.rec.more.is_empty() { out.push(" They lie as the originals do, so a path from one to another leads to the other copy. A change that needs more than one of them is reviewed as one. Marrow calls a file by its path from ${folder_above(a.rec.copy, a.rec.more)}. If one takes packages of another from Git, `blood` by itself uses the published version. Marrow's check and test tools use the one in your copies.") }
-    out.push(" Make your changes there and nowhere else. The person looks through them in Marrow and decides which to keep, so there's no need to commit or push them, or to copy them anywhere.")
+    let out = "[From Hemogen, the code editor this task comes from]\nYou're working in a separate copy of the project, at ${a.rec.copy}."
+    for m in a.rec.more { out.push(" The task also covers ${hemogen.review.leaf(m.root)}, and your copy of that is at ${m.copy}.") }
+    if !a.rec.more.is_empty() { out.push(" They lie as the originals do, so a path from one to another leads to the other copy. A change that needs more than one of them is reviewed as one. Hemogen calls a file by its path from ${folder_above(a.rec.copy, a.rec.more)}. If one takes packages of another from Git, `blood` by itself uses the published version. Hemogen's check and test tools use the one in your copies.") }
+    out.push(" Make your changes there and nowhere else. The person looks through them in Hemogen and decides which to keep, so there's no need to commit or push them, or to copy them anywhere.")
     out
 }
 
@@ -151,7 +151,7 @@ fn Agent.speak(mut a: Agent, now: i64) {
     let parts: Vec<str> = []
     for q in std.mem.take(mut a.queue) {
         a.rec.talks[0].items.push(Item { kind: "you", text: q.clone() })
-        if marrow.review.round_in(q) is .Some(r) { a.rounds.push(r) }
+        if hemogen.review.round_in(q) is .Some(r) { a.rounds.push(r) }
         parts.push(q.clone())
     }
     if first { parts.push(a.where_it_is()) }
@@ -290,7 +290,7 @@ fn Agent.steered(mut a: Agent, went: bool, now: i64) {
         let _ = try a.queue.insert(0, move text)
         return a.speak(now)
     }
-    if marrow.review.round_in(text) is .Some(r) { a.rounds.push(r) }
+    if hemogen.review.round_in(text) is .Some(r) { a.rounds.push(r) }
     a.rec.talks[0].items.push(Item { kind: "you", text: move text, tool: "now" })
     if !a.aside.is_empty() {
         a.aside = ""

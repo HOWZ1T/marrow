@@ -1,6 +1,6 @@
 /// The programs behind the terminals. Like plugins, nothing here waits: the window loop calls `Crew.serve` between
 /// frames.
-namespace marrow
+namespace hemogen
 
 /// One terminal's program. It must be ended, never dropped.
 linear struct Shell { id: u64, pty: pty.Pty }
@@ -21,7 +21,7 @@ fn shells_of(chosen: str, usual: str) -> Vec<Vec<str>> {
     out
 }
 
-/// How to start a program of Marrow's own. On Windows `blood` can be a script, which only `cmd` knows how to run.
+/// How to start a program of Hemogen's own. On Windows `blood` can be a script, which only `cmd` knows how to run.
 fn ways_to_run(line: Vec<str>) -> Vec<Vec<str>> {
     let out: Vec<Vec<str>> = [line.clone()]
     if std.os.target() is .Windows {
@@ -43,7 +43,7 @@ fn Crew.open_shell(mut c: Crew, mut a: App, id: u64) -> str needs { pty.PtySys, 
         a.desk.terms.list[i].feed(std.bytes.of_str("\x1b[2m$said\x1b[0m\r\n").view_of())
     }
     for line in if own.is_empty() { shells_of(a.settings.shell, a.shell) } else { ways_to_run(own) } {
-        let options = pty.SpawnOptions { cwd: a.desk.terms.list[i].folder.clone(), env: .Overlay { set: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Marrow")], unset: [] }, size }
+        let options = pty.SpawnOptions { cwd: a.desk.terms.list[i].folder.clone(), env: .Overlay { set: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Hemogen")], unset: [] }, size }
         let got = try pty.Pty.spawn(line[0], line[1..line.len()], options)
         match move got {
             .Ok(p) => {

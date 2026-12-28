@@ -1,5 +1,5 @@
 /// What only the system can answer.
-namespace marrow
+namespace hemogen
 
 /// Whether the system prefers light windows. The answer comes from the settings tool of each
 /// system, because the UI library can set a window's theme but can't report the system's.

@@ -1,6 +1,6 @@
 /// Tooltips: what each one says. The modules say what the pointer is on, and `look.Tips` when to speak up. Only here are
 /// the commands, their keys and the project at hand to say something with.
-namespace marrow
+namespace hemogen
 
 /// A tooltip that's up.
 pub struct Bubble { card: pageview.Card, at: ui.Rect, above: bool = false }

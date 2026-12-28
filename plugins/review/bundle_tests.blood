@@ -1,4 +1,4 @@
-namespace marrow.review
+namespace hemogen.review
 
 const FIRST: str = "namespace a\n\nconst A: u64 = 1\n/// B.\nconst B: u64 = 2\nconst C: u64 = 3\nconst D: u64 = 4\n\nconst FAR: u64 = 9\n\nfn f() {}\n"
 

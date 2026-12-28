@@ -1,5 +1,5 @@
 /// Files between the editor and the disk: opening, saving, taking in outside changes, and finding a place by name.
-namespace marrow
+namespace hemogen
 
 pub fn App.open_file(mut a: App, path: str) -> bool needs { std.sys.Fs } {
     a.desk.panels.typing = ""

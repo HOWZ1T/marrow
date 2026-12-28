@@ -6,7 +6,7 @@
 ///
 /// To do something for another project, `enter` it, call what you'd call for any project, and `enter` the old one again.
 /// `App.front` stays on the one the user is looking at.
-namespace marrow
+namespace hemogen
 
 pub struct Desk {
     id: u64 = 0
@@ -63,7 +63,7 @@ pub struct Desk {
 }
 
 /// What a plugin says is going on, such as agents at work.
-pub struct Work { owner: u64, id: str, rows: Vec<marrow_plugin.Row> }
+pub struct Work { owner: u64, id: str, rows: Vec<hemogen_plugin.Row> }
 
 pub fn Desk.open(id: u64, root: str, name: str) -> Desk needs { std.sys.Fs } {
     Desk { id, project: project.Project { root: root.clone(), name: name.clone(), tree: if root.is_empty() { [] } else { open_tree(root) } }, panels: panels.Panels { list: own_panels() } }
@@ -264,8 +264,8 @@ pub fn letters(name: str) -> str {
 
 /// What's going on in a project. Rows that two plugins have under one `id` are one piece of work: the first says what it
 /// is, and the other adds what waits there, once the first is done.
-fn work_of(d: Desk) -> Vec<marrow_plugin.Row> {
-    let out: Vec<marrow_plugin.Row> = []
+fn work_of(d: Desk) -> Vec<hemogen_plugin.Row> {
+    let out: Vec<hemogen_plugin.Row> = []
     for k in 0..d.work.len() {
         let before = out.len()
         for i in 0..d.work[k].rows.len() {
@@ -298,7 +298,7 @@ fn work_of(d: Desk) -> Vec<marrow_plugin.Row> {
 /// Whether a row with this dot waits for the user.
 fn waits(dot: str) -> bool { dot == "warn" || dot == "bad" }
 
-/// How many agents that run in Marrow are at work here. They stop with the project.
+/// How many agents that run in Hemogen are at work here. They stop with the project.
 fn Desk.at_work(d: Desk) -> u64 {
     if d.helpers == 0 { return 0 }
     let n: u64 = 0
@@ -308,16 +308,16 @@ fn Desk.at_work(d: Desk) -> u64 {
 
 fn agents_here(n: u64) -> str { if n == 1 { "An agent is" } else { "$n agents are" } }
 
-fn work_rows(d: Desk, front: u64, mut out: Vec<marrow_plugin.Row>) {
+fn work_rows(d: Desk, front: u64, mut out: Vec<hemogen_plugin.Row>) {
     let rows = work_of(d)
     if rows.is_empty() { return }
-    out.push(marrow_plugin.Row { id: "p${d.id}", text: d.project.name.clone(), detail: if d.id == front { "" } else { "in another project" }, heading: true })
+    out.push(hemogen_plugin.Row { id: "p${d.id}", text: d.project.name.clone(), detail: if d.id == front { "" } else { "in another project" }, heading: true })
     for r in rows { out.push(r.clone()) }
 }
 
 /// The work going on in every project, and how much of it waits.
-fn App.all_work(a: App) -> (Vec<marrow_plugin.Row>, u64) {
-    let out: Vec<marrow_plugin.Row> = []
+fn App.all_work(a: App) -> (Vec<hemogen_plugin.Row>, u64) {
+    let out: Vec<hemogen_plugin.Row> = []
     let n: u64 = 0
     for id in a.order {
         if a.desk.id == id { work_rows(a.desk, a.front, mut out) }

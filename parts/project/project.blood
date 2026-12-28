@@ -11,7 +11,7 @@ pub struct Project {
     pub name: str = ""
     pub tree: Vec<Entry> = []
     /// Tones that plugins give files in the tree, with who gave them.
-    pub paths: Vec<(u64, marrow_plugin.Mark)> = []
+    pub paths: Vec<(u64, hemogen_plugin.Mark)> = []
     pub problems: Vec<Problem> = []
     pub tests: Vec<TestRow> = []
     pub checked: bool = false

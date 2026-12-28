@@ -1,11 +1,11 @@
 # Working with agents
 
-Marrow starts coding agents, shows what they and their subagents do, and lets you talk with them. An agent always works in
+Hemogen starts coding agents, shows what they and their subagents do, and lets you talk with them. An agent always works in
 a copy of your project, and [review](agent-review.md) is where you decide what comes back.
 
 ## Setting one up
 
-Marrow talks to agents over the [Agent Client Protocol](https://agentclientprotocol.com). Claude Code and Codex each need a
+Hemogen talks to agents over the [Agent Client Protocol](https://agentclientprotocol.com). Claude Code and Codex each need a
 small program that speaks it, which installs with npm (it comes with [Node.js](https://nodejs.org) 22 or newer):
 
 ```sh
@@ -22,12 +22,12 @@ Any other agent that speaks the protocol goes in `settings.json`, with a name an
 "agents": {"My agent": "my-agent --acp"}
 ```
 
-A name Marrow knows, such as `Claude Code`, replaces the command it would use.
+A name Hemogen knows, such as `Claude Code`, replaces the command it would use.
 
 ## Starting one
 
 `Ctrl+Shift+A`, or **New agent** in the **Agents** panel. Pick the agent and the projects, write the task in the box, and press
-Enter. Marrow makes a copy of each project and starts the agent there. With several projects it's one task with one
+Enter. Hemogen makes a copy of each project and starts the agent there. With several projects it's one task with one
 review: see [Several projects](agent-review.md#several-projects).
 
 **Contract first** has it propose signatures, access and test names before it writes any code. See
@@ -36,7 +36,7 @@ review: see [Several projects](agent-review.md#several-projects).
 ## Talking with it
 
 - Each step shows as a line. One with an arrow folds out to show the change or the output.
-- Press the line under the title for the agent's own settings, such as its model and what it may do without asking. Marrow
+- Press the line under the title for the agent's own settings, such as its model and what it may do without asking. Hemogen
   starts it with whatever the agent uses by itself.
 - What you send while it works waits until its turn is over. **Send now** beside a waiting message, or `Ctrl+Shift+Enter`, gives it
   to the agent right away: it takes that in at its next step and works on. Claude Code and Codex can both do this. An agent that
@@ -53,12 +53,12 @@ The **Agents** panel lists every agent in every open project, its subagents belo
 long. Press one to open its tab. The number on a project counts the agents there that wait: for an answer, for a sign-in, or for you
 to review what they changed. `Ctrl+Alt+A` goes to one that asked something.
 
-An agent stops when you close its project or Marrow, and both ask first while it works. One with nothing to do for ten
+An agent stops when you close its project or Hemogen, and both ask first while it works. One with nothing to do for ten
 minutes lets go of its memory, and starts again when you reply.
 
 ## The tools it gets
 
-Every agent that Marrow starts gets these, over the [Model Context Protocol](https://modelcontextprotocol.io):
+Every agent that Hemogen starts gets these, over the [Model Context Protocol](https://modelcontextprotocol.io):
 
 | Tool | What it does |
 |---|---|
@@ -77,15 +77,15 @@ An agent that you start yourself can have them too. In the copy that **Terminal 
 the line for yours once:
 
 ```sh
-claude mcp add marrow -- marrow --tools .
-codex mcp add marrow -- marrow --tools .
+claude mcp add hemogen -- hemogen --tools .
+codex mcp add hemogen -- hemogen --tools .
 ```
 
-Use the full path of `marrow.exe` in place of the second `marrow` if it isn't on your PATH. Notes are only there in a copy.
+Use the full path of `hemogen.exe` in place of the second `hemogen` if it isn't on your PATH. Notes are only there in a copy.
 
 ## What to know
 
 - The copy keeps an agent's edits away from your files, but it isn't a locked room. A command the agent runs can do whatever
   you can do. That's what its own permission setting is for.
 - You can't write to a subagent. Only the agent that started it can. You can stop one if the agent allows it.
-- What Marrow shows of subagents comes from the agent. One that doesn't report them shows each as a step.
+- What Hemogen shows of subagents comes from the agent. One that doesn't report them shows each as a step.

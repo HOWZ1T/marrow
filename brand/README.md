@@ -1,7 +1,10 @@
-# The Marrow brand
+# The Hemogen brand
 
 The mark is a slice of bone with blood cells in the marrow. `slice.svg` is the mark, `logo.svg` has the
-name beside it, and `app/marrow.ico` is the Windows icon.
+name beside it, and `app/hemogen.ico` is the Windows icon.
+
+Hemogen is what makes blood, and marrow is where that happens. The editor was called Marrow before, so the mark and its colors
+stayed.
 
 | Color | Hex | Where |
 |---|---|---|

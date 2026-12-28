@@ -1,4 +1,4 @@
-namespace marrow.agents
+namespace hemogen.agents
 
 priv fn fresh() -> Agent {
     let a = Agent { rec: Record { id: "1-x", title: "X", kind: "Pretend", root: "/p", copy: "/c/p", talks: [Talk { name: "Pretend" }] }, queue: ["Do it"] }
@@ -116,7 +116,7 @@ test "one that needs you to sign in keeps what you said" {
 test "what wasn't sent is still there next time" {
     provide { std.sys.MemFs } {
         let _ = try std.sys.Fs.make_dir_all("/s/1-x")
-        let _ = try std.sys.write_text("/s/1-x/proposal.json", std.json.encode(marrow.review.Proposal { id: "1-x", root: "/p", copy: "/c/p" }))
+        let _ = try std.sys.write_text("/s/1-x/proposal.json", std.json.encode(hemogen.review.Proposal { id: "1-x", root: "/p", copy: "/c/p" }))
         let s = State { store: "/s", root: "/p" }
         let a = started()
         let _ = a.hear("{\"id\":3,\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}", 12)
@@ -184,12 +184,12 @@ test "a program is found along the PATH, the way each system does it" {
     }
 }
 
-test "steps with Marrow's own tools say what they do, and an agent gets the tools for all its copies" {
-    assert own_tool("mcp__marrow__check") == .Some("Check the project") && own_tool("marrow.answer_note({...})") == .Some("Answer a note")
-    assert own_tool("Edit marrow.blood") is .None && own_tool("mcp__other__check") is .None && own_tool("marrow") is .None
+test "steps with Hemogen's own tools say what they do, and an agent gets the tools for all its copies" {
+    assert own_tool("mcp__hemogen__check") == .Some("Check the project") && own_tool("hemogen.answer_note({...})") == .Some("Answer a note")
+    assert own_tool("Edit hemogen.blood") is .None && own_tool("mcp__other__check") is .None && own_tool("hemogen") is .None
     let a = fresh()
     assert a.offered().is_empty()
-    a.tools = "C:/marrow.exe"
+    a.tools = "C:/hemogen.exe"
     a.rec.more = [Place { id: "2-y", root: "/q", copy: "/c/q" }]
     assert a.offered()[0].args == ["--tools", "/c/p", "/c/q"]
 }

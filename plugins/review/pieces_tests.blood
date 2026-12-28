@@ -1,4 +1,4 @@
-namespace marrow.review
+namespace hemogen.review
 
 priv struct Dice { at: u64 }
 

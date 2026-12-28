@@ -1,4 +1,4 @@
-namespace marrow.git
+namespace hemogen.git
 
 test "status sorts files onto the right side, spaces and renames included" {
     let z: str = "\0"

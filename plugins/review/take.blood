@@ -3,7 +3,7 @@
 /// Accepting puts pieces of the copy into your files, and rejecting puts pieces of the start back into the copy. Both are
 /// the same step: of what differs between `was` and `now`, take these pieces over to a third text, which may have changed in
 /// its own way since. It works by definition, so what you did to one function never stands in the way of another.
-namespace marrow.review
+namespace hemogen.review
 
 /// A piece to take, or one block of its lines, counted from 0.
 @derive(Eq)

@@ -1,11 +1,11 @@
 /// Saving without being asked: once typing pauses, when another tab or window comes to the front, and before anything
 /// that would lose the work.
-namespace marrow
+namespace hemogen
 
 /// How long typing has to pause.
 const PAUSE: i64 = 1_000_000_000
 
-/// Whether Marrow may save this file by itself. Settings take effect as they're saved, so half a line of those would
+/// Whether Hemogen may save this file by itself. Settings take effect as they're saved, so half a line of those would
 /// do harm.
 fn App.saves_alone(a: App, i: u64) -> bool {
     let d: view editor.Doc = a.desk.editor.docs[i]

@@ -1,4 +1,4 @@
-namespace marrow
+namespace hemogen
 
 /// Two projects open, with the second in front. The first has a file open with unsaved work.
 priv fn two() -> App needs { std.sys.Fs } {
@@ -69,8 +69,8 @@ test "work on another project goes to that one, and the front stays" {
         assert !a.in_front()
         a.desk.plugins = [Plugin { name: "x", live: true }]
         let asks: Vec<Ask> = []
-        a.take(0, marrow_plugin.Act { verb: "note", text: "for the ledger" }, mut asks)
-        a.take(0, marrow_plugin.Act { verb: "work", id: "w", rows: [marrow_plugin.Row { text: "Refuse totals", detail: "3 changes to review", dot: "warn", run: "go.file", arg: "/u/ledger/main.blood" }] }, mut asks)
+        a.take(0, hemogen_plugin.Act { verb: "note", text: "for the ledger" }, mut asks)
+        a.take(0, hemogen_plugin.Act { verb: "work", id: "w", rows: [hemogen_plugin.Row { text: "Refuse totals", detail: "3 changes to review", dot: "warn", run: "go.file", arg: "/u/ledger/main.blood" }] }, mut asks)
         let _ = a.enter(back)
         a.rebuild()
         assert a.in_front() && a.desk.project.name == "shop-tools"

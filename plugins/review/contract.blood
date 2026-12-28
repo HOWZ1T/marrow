@@ -2,11 +2,11 @@
 /// Blood, in the copy: signatures and types with nothing in the bodies, and tests with only a name. So the compiler checks
 /// that they fit together, and the review shows them like any change.
 ///
-/// Once you agree, Marrow remembers the contract, and points out where the code comes to differ from it.
+/// Once you agree, Hemogen remembers the contract, and points out where the code comes to differ from it.
 ///
 /// Blood has no word for a body that isn't written yet. `assert false` fits any result, and it fails when it runs, which
 /// makes the tests fail until they're written.
-namespace marrow.review
+namespace hemogen.review
 
 /// Kept in `contract.json` in the proposal's folder. Without that file there's no contract.
 @derive(std.Json)
@@ -238,7 +238,7 @@ const ASK: str = "Propose the contract first, before you write any code. Work on
 - Every test you'll write, with a name that says what has to hold and `{ assert false }` as its body.
 - In package.blood, any new package or `caps` it takes.
 Don't write bodies, and don't change what existing functions do yet. Run `blood check`: the contract has to check without problems. Tests that fail are expected.
-Then stop, and say in a few sentences how it fits together, what you left open, and which existing functions will change inside. I review the contract in Marrow, and may send notes on it. Write the code only when I say that I agree."
+Then stop, and say in a few sentences how it fits together, what you left open, and which existing functions will change inside. I review the contract in Hemogen, and may send notes on it. Write the code only when I say that I agree."
 
 /// Ask for a contract, for the end of the task.
 pub fn contract_ask() -> str { "$FOR_AGENT\n$ASK" }

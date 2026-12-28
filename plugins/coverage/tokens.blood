@@ -1,5 +1,5 @@
 /// Blood code as a list of tokens: enough to tell code from text and comments, and to pair up its brackets.
-namespace marrow.coverage
+namespace hemogen.coverage
 
 @derive(Copy, Eq, Show)
 pub enum Kind { Word, Text, Mark }

@@ -1,5 +1,5 @@
 /// Blood's guide, looked through a page at a time. `blood` has it built in, so it always fits the version in use.
-namespace marrow.tools
+namespace hemogen.tools
 
 pub struct Guide {
     pages: Vec<Page> = []

@@ -45,7 +45,7 @@ pub struct Settings {
     pub keys: Map<str, str> = Map.new()
     /// Colors that replace the theme's, by name, as `#rrggbb`.
     pub colors: Map<str, str> = Map.new()
-    /// Agent programs besides the ones Marrow knows, by name: the program and its arguments, which has to speak the Agent
+    /// Agent programs besides the ones Hemogen knows, by name: the program and its arguments, which has to speak the Agent
     /// Client Protocol.
     pub agents: Map<str, str> = Map.new()
     /// Plugins to leave off, by name.

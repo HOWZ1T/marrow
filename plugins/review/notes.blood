@@ -2,7 +2,7 @@
 /// folder.
 ///
 /// A note is a thread. It starts with your words, and grows with the agent's answers and your replies. Only you close it.
-namespace marrow.review
+namespace hemogen.review
 
 @derive(std.Json)
 pub struct Note {
@@ -358,7 +358,7 @@ pub fn save_notes(home: str, id: str, n: Notes) -> bool needs { std.sys.Fs } {
     }).is_ok()
 }
 
-/// Whether Marrow runs an agent on this proposal, so that notes can go straight to it.
+/// Whether Hemogen runs an agent on this proposal, so that notes can go straight to it.
 pub fn has_agent(home: str, id: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("$home/$id/agent.json") ?? false }
 
 // ---- answers from the tool ----

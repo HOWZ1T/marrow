@@ -15,7 +15,7 @@ pub struct Doc {
     /// Shown by a plugin. It isn't a file and can't be changed.
     read_only: bool = false
     /// A box to type in, below the page. What's typed is in `buf`.
-    field: Option<marrow_plugin.Field> = .None
+    field: Option<hemogen_plugin.Field> = .None
     /// Something is going on in it.
     live: bool = false
     /// It stays at its end as it grows, unless you scroll up.

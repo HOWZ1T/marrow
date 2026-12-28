@@ -1,4 +1,4 @@
-namespace marrow
+namespace hemogen
 
 priv const CODE: str = "namespace shop\n\nfn main() {\n}\n\ntest \"one\" {\n    assert true\n}\n\ntest \"two\" {\n    assert true\n}\n"
 

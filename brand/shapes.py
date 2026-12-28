@@ -4,7 +4,7 @@
     python brand/shapes.py
 
 Change the outlines and cells here, or the letters in name.svg, then run it. It writes logo.svg,
-slice.svg, app/marrow.ico and parts/look/logo_shapes.blood.
+slice.svg, app/hemogen.ico and parts/look/logo_shapes.blood.
 """
 import io, math, re
 from pathlib import Path
@@ -142,7 +142,7 @@ def main():
         art = draw_slice(CELLS) if px >= 32 else draw_slice(FEW_CELLS, 3.2)
         png = cairosvg.svg2png(svg("1.6 1.6 60.8 60.8", art).encode(), output_width=px, output_height=px)
         icons.append(Image.open(io.BytesIO(png)).convert("RGBA"))
-    icons[0].save(APP / "marrow.ico", sizes=[i.size for i in icons], append_images=icons[1:])
+    icons[0].save(APP / "hemogen.ico", sizes=[i.size for i in icons], append_images=icons[1:])
 
     flat, ends = [], []
     for d in letters:

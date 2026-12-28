@@ -1,5 +1,5 @@
 /// What a right press offers, and what comes of it.
-namespace marrow
+namespace hemogen
 
 priv fn labels(list: Vec<commands.MenuItem>) -> Vec<str> { list.map { i => "${if i.gap { "- " } else { "" }}${if i.off { "(${i.label})" } else { i.label.clone() }}" } }
 
@@ -154,8 +154,8 @@ test "plugins offer commands for files, and say what a row of theirs offers" {
         let a = App.open("/p", "p")
         a.desk.plugins.push(Plugin { name: "x", live: true })
         let asks: Vec<Ask> = []
-        a.take(0, marrow_plugin.Act { verb: "command", id: "x.leave", title: "X: Leave out", offer: ["file", "folder"], lang: "blood", args: ["/p/b.blood"], text: "Count again" }, mut asks)
-        a.take(0, marrow_plugin.Act { verb: "panel", id: "x", title: "X", rows: [marrow_plugin.Row { text: "one", menu: [marrow_plugin.Button { label: "Drop", run: "x.drop", arg: "1", confirm: "It's gone then." }], buttons: [marrow_plugin.Button { label: "Drop", run: "x.drop" }, marrow_plugin.Button { label: "Look", run: "x.look" }] }] }, mut asks)
+        a.take(0, hemogen_plugin.Act { verb: "command", id: "x.leave", title: "X: Leave out", offer: ["file", "folder"], lang: "blood", args: ["/p/b.blood"], text: "Count again" }, mut asks)
+        a.take(0, hemogen_plugin.Act { verb: "panel", id: "x", title: "X", rows: [hemogen_plugin.Row { text: "one", menu: [hemogen_plugin.Button { label: "Drop", run: "x.drop", arg: "1", confirm: "It's gone then." }], buttons: [hemogen_plugin.Button { label: "Drop", run: "x.drop" }, hemogen_plugin.Button { label: "Look", run: "x.look" }] }] }, mut asks)
         assert a.last_for("a.blood") == "- Leave out" && a.last_for("b.blood") == "- Count again" && a.last_for("c.md") == "Show in the file manager"
         a.desk.outbox.clear()
         a.right_on(a.row("files", "a.blood"))

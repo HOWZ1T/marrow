@@ -1,6 +1,6 @@
 /// What the menus and the palette offer. Every item is a command that already has a name, so a menu is only a list.
 /// A plugin puts a command in one by naming the menu.
-namespace marrow
+namespace hemogen
 
 /// The IDE's own menus: a command and what to call it there. `-` draws a line, and `panels` lists them.
 fn own_menus() -> Vec<(str, Vec<(str, str)>)> {
@@ -11,7 +11,7 @@ fn own_menus() -> Vec<(str, Vec<(str, str)>)> {
         ("Go", [("find.file", "Go to file"), ("find.definition", "Go to a definition in this file"), ("go.definition", "Go to definition"), ("go.usages", "Find usages"), ("-", ""), ("go.back", "Back"), ("go.forward", "Forward"), ("go.problem", "Next problem"), ("-", ""), ("project.next", "Next project"), ("project.previous", "Previous project"), ("-", ""), ("find.command", "Run any command")])
         ("Run", [("run.program", "Run"), ("run.build", "Build"), ("run.stop", "Stop"), ("run.choose", "Choose a program"), ("-", ""), ("check.run", "Checks and tests"), ("test.here", "Test at the cursor"), ("test.file", "Tests in this file"), ("test.failed", "Tests that failed"), ("-", ""), ("plugins.reload", "Reload settings and plugins")])
         ("Terminal", [("terminal.new", "New terminal"), ("terminal.show", "Show or hide"), ("terminal.next", "Next terminal"), ("terminal.close", "Close terminal")])
-        ("Help", [("app.browse https://github.com/anomalyco/blood", "Blood on GitHub"), ("app.about", "About Marrow")])
+        ("Help", [("app.browse https://github.com/anomalyco/blood", "Blood on GitHub"), ("app.about", "About Hemogen")])
     ]
 }
 

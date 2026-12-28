@@ -1,6 +1,6 @@
 /// `blood lsp`, which knows what names mean, and `blood show`, which knows who uses what. One of each for a project, started
 /// when there's something to ask.
-namespace marrow
+namespace hemogen
 
 /// The language server. It must be ended, never dropped.
 linear struct Guide {

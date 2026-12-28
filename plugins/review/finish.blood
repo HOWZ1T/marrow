@@ -2,7 +2,7 @@
 ///
 /// Each accept kept the file as it was and as it became. Put on top of your last commit, those changes alone make the file that
 /// goes into the next one. Your own changes in the same files stay where they are, uncommitted. Nothing in your files changes.
-namespace marrow.review
+namespace hemogen.review
 
 /// How a file goes into the commit.
 @derive(Copy, Eq, Show)

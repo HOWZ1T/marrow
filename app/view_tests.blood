@@ -1,5 +1,5 @@
 /// The whole window without a window: `ui` lays out real frames and routes real input to them.
-namespace marrow
+namespace hemogen
 
 /// `ui` hands messages to callbacks that can't reach files, so they queue in `sent` first.
 struct Held { app: App, sent: Vec<Msg> = [] }
@@ -151,23 +151,23 @@ test "a plugin's panel takes presses and typing like any other" {
         let r = Rig.open("fn a() {}")
         r.held.app.desk.plugins = [Plugin { name: "x", run: ["x"], live: true }]
         let asks: Vec<Ask> = []
-        r.held.app.take(0, marrow_plugin.Act { verb: "panel", id: "todo", title: "To do", slot: "right", field: .Some(marrow_plugin.Field { hint: "Add", run: "todo.add" })
-            rows: [marrow_plugin.Row { text: "One", run: "todo.open", arg: "1", buttons: [marrow_plugin.Button { label: "Done", run: "todo.done", arg: "1", confirm: "Sure?" }] }] }, mut asks)
+        r.held.app.take(0, hemogen_plugin.Act { verb: "panel", id: "todo", title: "To do", slot: "right", field: .Some(hemogen_plugin.Field { hint: "Add", run: "todo.add" })
+            rows: [hemogen_plugin.Row { text: "One", run: "todo.open", arg: "1", buttons: [hemogen_plugin.Button { label: "Done", run: "todo.done", arg: "1", confirm: "Sure?" }] }] }, mut asks)
         r.scene.invalidate()
         r.frame()
         let slot = ui.key("root").child("body").child("right").child("panels")
         r.click(slot.child("field").child("box"), 40.0, 10.0)
         r.send(.Commit { text: "milk" })
         r.send(.Key { key: .Enter })
-        let sent = marrow_plugin.Event.decode(r.held.app.desk.outbox[0].1)?
+        let sent = hemogen_plugin.Event.decode(r.held.app.desk.outbox[0].1)?
         assert sent.run == "todo.add" && sent.arg == "milk"
 
         r.click(slot.child("todo").index(0), 40.0, 10.0)
-        assert marrow_plugin.Event.decode(r.held.app.desk.outbox[1].1)?.run == "todo.open"
+        assert hemogen_plugin.Event.decode(r.held.app.desk.outbox[1].1)?.run == "todo.open"
         r.click(slot.child("todo").index(0).index(0), 8.0, 8.0)
         assert r.held.app.desk.outbox.len() == 2 && r.held.app.desk.note == "Sure?"
         r.click(slot.child("todo").index(0).index(0), 8.0, 8.0)
-        assert marrow_plugin.Event.decode(r.held.app.desk.outbox[2].1)?.run == "todo.done"
+        assert hemogen_plugin.Event.decode(r.held.app.desk.outbox[2].1)?.run == "todo.done"
     }
 }
 
@@ -210,7 +210,7 @@ test "a page follows its links, copies code and scrolls no further than its end"
         blocks.push(page.Block { kind: "heading", level: 2, id: "end", spans: [word("End", "", "")] })
         r.held.app.desk.plugins.push(Plugin { name: "x", run: [] })
         let asks: Vec<Ask> = []
-        r.held.app.take(0, marrow_plugin.Act { verb: "show", id: "p", title: "Page", blocks: move blocks }, mut asks)
+        r.held.app.take(0, hemogen_plugin.Act { verb: "show", id: "p", title: "Page", blocks: move blocks }, mut asks)
         r.frame()
         assert r.held.app.desk.editor.on_page()
         let code = code_id()
@@ -233,7 +233,7 @@ test "dragging over lines of a page picks them, up or down, and only ones that g
         for i in 1..61u64 { lines.push(page.DiffLine { old: i, new: i, text: "line $i", run: "x.pick", arg: "$i", drag: if i == 6 { "other" } else { "one" } }) }
         r.held.app.desk.plugins.push(Plugin { name: "x", run: [] })
         let asks: Vec<Ask> = []
-        r.held.app.take(0, marrow_plugin.Act { verb: "show", id: "p", title: "Page", blocks: [page.Block { kind: "diff", lines: move lines }] }, mut asks)
+        r.held.app.take(0, hemogen_plugin.Act { verb: "show", id: "p", title: "Page", blocks: [page.Block { kind: "diff", lines: move lines }] }, mut asks)
         r.frame()
         let at = r.scene.rect_of(code_id()) ?? return assert false
         let (x, y) = (at.x + 200.0, at.y + pageview.page_top(at.w) + 8.0)

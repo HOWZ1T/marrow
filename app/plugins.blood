@@ -1,6 +1,6 @@
 /// Plugins, as the IDE sees them: finding them, telling them what happened, and doing what they ask. `crew.blood` runs
 /// their programs.
-namespace marrow
+namespace hemogen
 
 /// `plugin.json`, in a folder of its own under `plugins`.
 @derive(std.Json)
@@ -58,7 +58,7 @@ pub fn find_plugins(config: str) -> (Vec<Plugin>, Vec<settings.ThemeDef>) needs 
 /// Something a plugin shows in the status bar.
 pub struct StatusItem { owner: u64, id: str, text: str, tone: str, run: str, tip: str = "" }
 
-fn App.event(a: App, on: str) -> marrow_plugin.Event { marrow_plugin.Event { on: on.clone(), root: a.desk.project.root.clone() } }
+fn App.event(a: App, on: str) -> hemogen_plugin.Event { hemogen_plugin.Event { on: on.clone(), root: a.desk.project.root.clone() } }
 
 /// The folders of the open projects, without agents' copies.
 fn App.roots(a: App) -> Vec<str> {
@@ -97,7 +97,7 @@ pub fn App.tell_time(mut a: App) {
 /// The first thing a plugin hears.
 pub fn App.greeting(a: App, i: u64) -> str {
     let e = a.event("start")
-    e.version = marrow_plugin.VERSION
+    e.version = hemogen_plugin.VERSION
     e.home = a.desk.plugins[i].folder.clone()
     if a.desk.editor.has_doc() && !a.desk.editor.docs[a.desk.editor.active].read_only { e.path = a.desk.editor.docs[a.desk.editor.active].path.clone() }
     e.encode()
@@ -131,7 +131,7 @@ pub fn App.tell_edits(mut a: App) -> bool {
 }
 
 /// Do what plugin `i` asks.
-pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+pub fn App.take(mut a: App, i: u64, act: hemogen_plugin.Act, mut asks: Vec<Ask>) needs { std.sys.Fs } {
     if a.desk.editor.take(i, act) {
         if act.verb == "edit" { a.desk.armed = "" }
         // A tab that comes to the front is there to be read and typed in.
@@ -223,16 +223,16 @@ pub fn App.drop_plugin(mut a: App, i: u64, why: str) {
     a.rebuild()
 }
 
-fn plugin_rows(plugins: Vec<Plugin>) -> Vec<marrow_plugin.Row> {
-    let out: Vec<marrow_plugin.Row> = []
+fn plugin_rows(plugins: Vec<Plugin>) -> Vec<hemogen_plugin.Row> {
+    let out: Vec<hemogen_plugin.Row> = []
     for p in plugins {
         let detail: str = if p.run.is_empty() { "Theme" } else if p.live { "Running" } else if !p.why.is_empty() { "Stopped: ${p.why}" } else { "Off" }
-        let buttons: Vec<marrow_plugin.Button> = []
+        let buttons: Vec<hemogen_plugin.Button> = []
         if !p.run.is_empty() {
-            buttons.push(marrow_plugin.Button { label: if p.live { "Restart" } else { "Start" }, run: "plugins.start", arg: p.name.clone() })
-            if p.live { buttons.push(marrow_plugin.Button { label: "Stop", run: "plugins.stop", arg: p.name.clone() }) }
+            buttons.push(hemogen_plugin.Button { label: if p.live { "Restart" } else { "Start" }, run: "plugins.start", arg: p.name.clone() })
+            if p.live { buttons.push(hemogen_plugin.Button { label: "Stop", run: "plugins.stop", arg: p.name.clone() }) }
         }
-        out.push(marrow_plugin.Row { text: p.name.clone(), detail: move detail, dot: if p.live || p.run.is_empty() { "good" } else if !p.why.is_empty() { "bad" } else { "faint" }, buttons: move buttons })
+        out.push(hemogen_plugin.Row { text: p.name.clone(), detail: move detail, dot: if p.live || p.run.is_empty() { "good" } else if !p.why.is_empty() { "bad" } else { "faint" }, buttons: move buttons })
     }
     out
 }

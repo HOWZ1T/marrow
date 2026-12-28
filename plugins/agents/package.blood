@@ -1,12 +1,12 @@
-/// `marrow.agents`: start coding agents, talk with them, and see what they and their subagents are doing.
+/// `hemogen.agents`: start coding agents, talk with them, and see what they and their subagents are doing.
 Package {
-    name: "marrow.agents"
+    name: "hemogen.agents"
     version: "0.1.0"
     caps: [.Clock, .Env, .Fs, .Process, .Stdio]
     deps: [
         Dep { name: "acp", source: .Path { path: "../../libs/acp" } }
-        Dep { name: "marrow.review", source: .Path { path: "../review" }, caps: [.Fs, .Process, .Stdio] }
-        Dep { name: "marrow_plugin", source: .Path { path: "../../libs/marrow_plugin" }, caps: [.Stdio] }
+        Dep { name: "hemogen.review", source: .Path { path: "../review" }, caps: [.Fs, .Process, .Stdio] }
+        Dep { name: "hemogen_plugin", source: .Path { path: "../../libs/hemogen_plugin" }, caps: [.Stdio] }
         Dep { name: "page", source: .Path { path: "../../libs/page" } }
         Dep { name: "page.md", source: .Path { path: "../../libs/page/md" } }
     ]

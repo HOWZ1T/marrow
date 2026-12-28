@@ -21,17 +21,17 @@ fn group_name(k: outline.DefKind) -> str {
 fn def_id(d: outline.Def) -> str { "${d.line}:${d.name}" }
 
 /// The open file's definitions, grouped by what they are and in file order within a group.
-pub fn defs_rows(defs: Vec<outline.Def>, tests: Vec<TestRow>) -> Vec<marrow_plugin.Row> {
-    let out: Vec<marrow_plugin.Row> = []
+pub fn defs_rows(defs: Vec<outline.Def>, tests: Vec<TestRow>) -> Vec<hemogen_plugin.Row> {
+    let out: Vec<hemogen_plugin.Row> = []
     for k in GROUPS {
         let count: u64 = 0
         for d in defs { if d.kind == k { count += 1 } }
         if count == 0 { continue }
-        out.push(marrow_plugin.Row { id: group_name(k), text: group_name(k), detail: "$count", heading: true })
+        out.push(hemogen_plugin.Row { id: group_name(k), text: group_name(k), detail: "$count", heading: true })
         for d in defs {
             if d.kind != k { continue }
             let (icon, tone) = icon_of(k, verdict_of(tests, d))
-            out.push(marrow_plugin.Row {
+            out.push(hemogen_plugin.Row {
                 id: def_id(d), text: d.name.clone(), icon: move icon, tone: move tone, indent: 1
                 run: "go.line", arg: "${d.line + 1}"
             })
@@ -50,8 +50,8 @@ pub fn verdict_of(tests: Vec<TestRow>, d: outline.Def) -> Option<Verdict> {
     .None
 }
 
-fn tree_rows(tree: Vec<Entry>, paths: Vec<marrow_plugin.Mark>, problems: Vec<Problem>) -> Vec<marrow_plugin.Row> {
-    let out: Vec<marrow_plugin.Row> = Vec.with_capacity(tree.len())
+fn tree_rows(tree: Vec<Entry>, paths: Vec<hemogen_plugin.Mark>, problems: Vec<Problem>) -> Vec<hemogen_plugin.Row> {
+    let out: Vec<hemogen_plugin.Row> = Vec.with_capacity(tree.len())
     for e in tree {
         let tone: str = if e.dir || e.name.ends_with(".blood") { "" } else { "muted" }
         let tip: str = ""
@@ -68,7 +68,7 @@ fn tree_rows(tree: Vec<Entry>, paths: Vec<marrow_plugin.Mark>, problems: Vec<Pro
                 tip = "${if wrong == 1 { "1 problem" } else { "$wrong problems" }}${if tip.is_empty() { "" } else { "\n$tip" }}"
             }
         }
-        out.push(marrow_plugin.Row {
+        out.push(hemogen_plugin.Row {
             id: e.path.clone(), text: e.name.clone(), indent: e.depth, tone: move tone, tip: move tip
             open: if e.dir { .Some(e.open) } else { .None }
             run: if e.dir { "files.toggle" } else { "go.file" }, arg: e.path.clone()
@@ -79,10 +79,10 @@ fn tree_rows(tree: Vec<Entry>, paths: Vec<marrow_plugin.Mark>, problems: Vec<Pro
 
 fn place_of(q: Problem) -> str { if q.file.is_empty() { "" } else { "${q.file}:${q.line + 1}" } }
 
-fn problem_rows(problems: Vec<Problem>) -> Vec<marrow_plugin.Row> {
-    let out: Vec<marrow_plugin.Row> = []
+fn problem_rows(problems: Vec<Problem>) -> Vec<hemogen_plugin.Row> {
+    let out: Vec<hemogen_plugin.Row> = []
     for q in problems {
-        out.push(marrow_plugin.Row {
+        out.push(hemogen_plugin.Row {
             text: q.message.clone(), dot: "bad"
             detail: if q.code.is_empty() { place_of(q) } else { "${q.code}  ${place_of(q)}" }
             run: "go.place", arg: "${q.file}:${q.line + 1}:${q.col + 1}"
@@ -91,12 +91,12 @@ fn problem_rows(problems: Vec<Problem>) -> Vec<marrow_plugin.Row> {
     out
 }
 
-fn test_rows(tests: Vec<TestRow>) -> Vec<marrow_plugin.Row> {
-    let out: Vec<marrow_plugin.Row> = []
+fn test_rows(tests: Vec<TestRow>) -> Vec<hemogen_plugin.Row> {
+    let out: Vec<hemogen_plugin.Row> = []
     for t in tests {
         let detail: str = match t.verdict { .Pass => "Passed", .Fail => "Failed", .Refused => "Didn't compile", .Left => "Needs the real disk, network or another program, so it doesn't run in an agent's copy" }
         if t.why is .Some(q) { detail = "${q.message}  ${place_of(q)}" }
-        out.push(marrow_plugin.Row { text: t.name.clone(), detail: move detail, dot: match t.verdict { .Pass => "good", .Left => "faint", _ => "bad" }, run: "go.test", arg: t.name.clone(), buttons: [marrow_plugin.Button { icon: "play", label: "Run", run: "test.run", arg: t.name.clone() }] })
+        out.push(hemogen_plugin.Row { text: t.name.clone(), detail: move detail, dot: match t.verdict { .Pass => "good", .Left => "faint", _ => "bad" }, run: "go.test", arg: t.name.clone(), buttons: [hemogen_plugin.Button { icon: "play", label: "Run", run: "test.run", arg: t.name.clone() }] })
     }
     out
 }

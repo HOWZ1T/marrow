@@ -84,7 +84,8 @@ fn draw_slice<M>(mut v: ui.View<M>, key: str, size: f32, cells: [f32], ink: Slic
 
 /// The name, with capitals `size` points tall.
 fn draw_name<M>(mut v: ui.View<M>, size: f32, ink: ui.Color) {
-    let box = ui.Size { w: WORD_W * size, h: size * 1.1 }
+    // As much room above the capitals as below them, where the g goes.
+    let box = ui.Size { w: WORD_W * size, h: size * 1.8 }
     v.stack("word", ui.Box.fixed(box.w, box.h)) { mut v =>
         for j in 0..WORD_ENDS.len() {
             let from = if j == 0 { 0 } else { WORD_ENDS[j - 1] }
@@ -93,7 +94,7 @@ fn draw_name<M>(mut v: ui.View<M>, size: f32, ink: ui.Color) {
                 let edge = hairline(ink)
                 for i in from..to {
                     let t = i * 7
-                    let up = size * 0.05
+                    let up = size * 0.4
                     let q = [
                         pt(WORD_TRIS[t] * size, WORD_TRIS[t + 1] * size + up)
                         pt(WORD_TRIS[t + 2] * size, WORD_TRIS[t + 3] * size + up)

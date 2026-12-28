@@ -1,7 +1,7 @@
-/// `marrow.git`: the Git plugin. It knows the plugin library and nothing else about the IDE.
+/// `hemogen.git`: the Git plugin. It knows the plugin library and nothing else about the IDE.
 Package {
-    name: "marrow.git"
+    name: "hemogen.git"
     version: "0.1.0"
     caps: [.Fs, .Process, .Stdio]
-    deps: [Dep { name: "marrow_plugin", source: .Path { path: "../../libs/marrow_plugin" }, caps: [.Stdio] }]
+    deps: [Dep { name: "hemogen_plugin", source: .Path { path: "../../libs/hemogen_plugin" }, caps: [.Stdio] }]
 }

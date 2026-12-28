@@ -1,10 +1,10 @@
-/// The gate: once an agent rests, Marrow runs the checks and tests on its version itself, and says so before you accept.
+/// The gate: once an agent rests, Hemogen runs the checks and tests on its version itself, and says so before you accept.
 /// What an agent says of its tests is never what counts.
 ///
 /// Tests run in Blood's interpreter, where nothing can reach the real machine, and `blood` keeps its files beside the copy and
 /// not in it, so an agent can't leave a result there. Whatever fails is tried on how things were before too: a test that
 /// already failed isn't the agent's doing.
-namespace marrow.review
+namespace hemogen.review
 
 /// What came of it. Kept in `gate.json` in the proposal's folder.
 @derive(std.Json)
@@ -37,7 +37,7 @@ pub struct Failure {
     /// The input it failed on, for a test that takes one, and what `blood` needs to run just that again.
     pub seed: Option<u64> = .None
     pub replay: str = ""
-    /// The tests pass by themselves. Marrow found this with more inputs, or with one that was kept.
+    /// The tests pass by themselves. Hemogen found this with more inputs, or with one that was kept.
     pub found: bool = false
     /// The project it's in, when there are several.
     @std.Json(omit_empty: true) pub at: str = ""
@@ -190,7 +190,7 @@ fn Trip.take(mut r: Trip, text: str) -> bool {
     match r.doing {
         .Check => {
             let c = (try std.json.decode<CheckReport>(text.trim())).ok() ?? {
-                r.gate.trouble = "Marrow couldn't run blood on this version."
+                r.gate.trouble = "Hemogen couldn't run blood on this version."
                 return false
             }
             if c.ok {
@@ -213,7 +213,7 @@ fn Trip.take(mut r: Trip, text: str) -> bool {
         }
         .Test => {
             let t = read_run(text) ?? {
-                r.gate.trouble = "The checks pass, but Marrow couldn't run the tests."
+                r.gate.trouble = "The checks pass, but Hemogen couldn't run the tests."
                 return false
             }
             let (list, left) = failures_in(t)
@@ -339,7 +339,7 @@ fn Gate.good_news(g: Gate) -> str {
 
 /// What to tell the agent about what's wrong.
 pub fn Gate.for_agent(g: Gate, kept: Vec<Kept>) -> str {
-    let out: str = "Marrow ran the checks and tests on your version. "
+    let out: str = "Hemogen ran the checks and tests on your version. "
     if !g.problems.is_empty() {
         out.push("It doesn't check:\n")
         for p in g.problems { out.push("\n$p\n") }
@@ -366,7 +366,7 @@ fn show_gate(s: Screen, p: Proposal, mut out: Vec<page.Block>) {
             return
         }
         .Waiting => {
-            out.push(page.Block { kind: "step", mark: "play", spans: [say(if s.contract.asked() { "Marrow checks that it fits together once the agent is done" } else { "Marrow runs the checks and tests once the agent is done" })] })
+            out.push(page.Block { kind: "step", mark: "play", spans: [say(if s.contract.asked() { "Hemogen checks that it fits together once the agent is done" } else { "Hemogen runs the checks and tests once the agent is done" })] })
             return
         }
         .Stale => {

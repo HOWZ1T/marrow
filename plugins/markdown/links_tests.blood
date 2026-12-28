@@ -1,4 +1,4 @@
-namespace marrow.markdown
+namespace hemogen.markdown
 
 priv fn goes(text: str) -> str {
     for s in render(text, "/p/docs", "/p")[0].spans { if !s.run.is_empty() { return "${s.run} ${s.arg}" } }

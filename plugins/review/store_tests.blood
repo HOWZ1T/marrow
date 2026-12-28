@@ -1,5 +1,5 @@
 /// These use a real folder and a real Git, since that's what they're about.
-namespace marrow.review
+namespace hemogen.review
 
 priv fn put(path: str, text: str) needs { std.sys.Fs } {
     let _ = try std.sys.Fs.make_dir_all(folder_of(path))

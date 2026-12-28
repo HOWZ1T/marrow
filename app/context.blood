@@ -1,6 +1,6 @@
 /// What a right press offers: the commands that fit what's under the pointer. Each one already has a name, so this only picks
 /// them and says what they're about. Plugins add theirs by naming a place (`Act.offer`), or on their own rows (`Row.menu`).
-namespace marrow
+namespace hemogen
 
 /// What was pressed.
 pub enum About {
@@ -181,7 +181,7 @@ fn App.offer_row(a: App, k: u64, row: Option<u64>, mut o: Offers) needs { std.sy
     if q.id == "files" { return a.offer_file(if row is .Some(i) && i < q.rows.len() { q.rows[i].arg.clone() } else { a.desk.project.root.clone() }, mut o) }
     let i = row ?? return
     if i >= q.rows.len() { return }
-    let r: view marrow_plugin.Row = q.rows[i]
+    let r: view hemogen_plugin.Row = q.rows[i]
     if r.heading {
         if !r.id.is_empty() { o.add(a, "panel.fold", panels.fold_key(q.id, r.id), if r.open == .Some(true) { "Fold" } else { "Unfold" }) }
         return

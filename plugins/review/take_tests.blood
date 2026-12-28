@@ -1,4 +1,4 @@
-namespace marrow.review
+namespace hemogen.review
 
 priv fn picked(ids: Vec<str>) -> Vec<Pick> { ids.map { i => Pick { id: i.clone() } } }
 

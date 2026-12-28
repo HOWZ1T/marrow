@@ -1,5 +1,5 @@
 /// The shortest way from one list to another, by Myers' method: what stays, what goes and what comes.
-namespace marrow.review
+namespace hemogen.review
 
 /// A stretch of one kind. `Same` covers `len` items of both lists, and the others of only one.
 @derive(Copy, Eq, Show)

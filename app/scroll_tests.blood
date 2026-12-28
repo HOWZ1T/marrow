@@ -1,4 +1,4 @@
-namespace marrow
+namespace hemogen
 
 priv fn long_file() -> str {
     let text: str = ""

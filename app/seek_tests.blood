@@ -1,5 +1,5 @@
 /// Going to definitions and finding usages, with the answers of `blood` played by the test.
-namespace marrow
+namespace hemogen
 
 const LINE: str = "namespace shop\n\npub struct Line { pub price: u64, pub qty: u64 = 1 }\n\npub fn Line.total(l: Line) -> u64 { l.price * l.qty }\n\npub fn cost(line: Line) -> u64 {\n    let base = line.total()\n    base + line.price\n}\n"
 const USE: str = "namespace shop\n\nfn cost_of_two() -> u64 {\n    let v = [1, 2]\n    cost(Line { price: v.len() }) + shop.cost(Line { price: 2 })\n}\n"

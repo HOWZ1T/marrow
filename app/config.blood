@@ -1,5 +1,5 @@
 /// Settings between memory and `settings.json`.
-namespace marrow
+namespace hemogen
 
 pub fn settings_path(config: str) -> str { std.path.join(config, "settings.json") }
 
@@ -14,8 +14,8 @@ pub fn load_settings(config: str) -> (settings.Settings, str) needs { std.sys.Fs
     }
 }
 
-/// Marrow used to be called bide. The first time it runs under this name, copy what's in the old
-/// settings folder. The old one stays, so that an older version still works.
+/// Hemogen used to be called Marrow, and bide before that. The first time it runs under this name, copy what's in the old
+/// settings folder, agents' work included. The old one stays, so that an older version still works.
 pub fn adopt(old: str, new: str) needs { std.sys.Fs } {
     if (std.sys.Fs.exists(new) ?? true) || !(std.sys.Fs.exists(old) ?? false) { return }
     // A copy that stops halfway must not pass for the whole thing.
@@ -27,11 +27,16 @@ pub fn adopt(old: str, new: str) needs { std.sys.Fs } {
     if done.is_err() { let _ = try std.sys.Fs.remove_tree(part) }
 }
 
+/// What a proposal's folder holds besides the work itself.
+const REMADE: [str; 6] = ["store", "store-start", "joined", "joined-start", "joined-agent", "trial"]
+
 fn copy_folder(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(to)?
     for e in std.sys.Fs.list(from)? {
         let a = std.path.join(from, e.name)
         let b = std.path.join(to, e.name)
+        // Left out is what gets made again by itself, and can be large.
+        if e.kind is .Dir && (REMADE.any { r => r == e.name }) && (std.sys.Fs.exists(std.path.join(from, "proposal.json")) ?? false) { continue }
         if e.kind is .Dir { copy_folder(a, b)? } else if e.kind is .File { let _ = std.sys.Fs.copy_file(a, b)? }
     }
 }

@@ -1,12 +1,12 @@
-/// `marrow.review`: proposals. An agent works in a copy of the project, and you decide what comes back.
+/// `hemogen.review`: proposals. An agent works in a copy of the project, and you decide what comes back.
 Package {
-    name: "marrow.review"
+    name: "hemogen.review"
     version: "0.1.0"
     caps: [.Fs, .Process, .Stdio]
     test_caps: [.Clock, .Env]
     deps: [
         Dep { name: "job", source: .Path { path: "../../libs/job" }, caps: [.Process] }
-        Dep { name: "marrow_plugin", source: .Path { path: "../../libs/marrow_plugin" }, caps: [.Stdio] }
+        Dep { name: "hemogen_plugin", source: .Path { path: "../../libs/hemogen_plugin" }, caps: [.Stdio] }
         Dep { name: "outline", source: .Path { path: "../../libs/outline" } }
         Dep { name: "mirror", source: .Path { path: "../../libs/mirror" }, caps: [.Fs] }
         Dep { name: "page", source: .Path { path: "../../libs/page" } }

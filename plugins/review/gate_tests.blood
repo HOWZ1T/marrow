@@ -1,4 +1,4 @@
-namespace marrow.review
+namespace hemogen.review
 
 priv fn trip() -> Trip { Trip { id: "1-x", home: "/r/1-x", top: "/r/1-x/copy/p", gate: Gate { print: "7" } } }
 
@@ -143,13 +143,13 @@ priv fn real_run(at: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } f
     assert s.screen.gating is .Done && s.wants.is_empty()
     // Accepting asks once. After that it's your call.
     let pick = write_picks([Pick { id: s.pieces[0].id.clone() }])
-    let ask = marrow_plugin.Event { on: "run", run: "review.accept", arg: pick.clone() }
+    let ask = hemogen_plugin.Event { on: "run", run: "review.accept", arg: pick.clone() }
     let _ = s.hear(ask)
     assert s.screen.asked is .Some(a) && a.kind == "gate" && read("$at/shop/shop.blood").contains("{ 2 }")
-    let _ = s.hear(marrow_plugin.Event { on: "run", run: "review.accept-over", arg: pick })
+    let _ = s.hear(hemogen_plugin.Event { on: "run", run: "review.accept-over", arg: pick })
     assert s.screen.asked is .None && read("$at/shop/shop.blood").contains("{ 3 }")
     // Another change, and what's known is about a version that's gone.
     std.sys.write_text("${p.copy}/shop.blood", "namespace shop\n\npub fn two() -> u64 { 4 }\n")?
-    let _ = s.hear(marrow_plugin.Event { on: "tick" })
+    let _ = s.hear(hemogen_plugin.Event { on: "tick" })
     assert s.screen.gating is .Stale
 }

@@ -1,4 +1,4 @@
-/// `look`: colors, fonts, icons, plain widgets and scrolling. It knows nothing of what Marrow does.
+/// `look`: colors, fonts, icons, plain widgets and scrolling. It knows nothing of what Hemogen does.
 Package {
     name: "look"
     version: "0.2.0"

@@ -5,7 +5,7 @@ Package {
     // The messages it shares with plugins come from the package that also sends them.
     caps: [.Stdio]
     deps: [
-        Dep { name: "marrow_plugin", source: .Path { path: "../../libs/marrow_plugin" }, caps: [.Stdio] }
+        Dep { name: "hemogen_plugin", source: .Path { path: "../../libs/hemogen_plugin" }, caps: [.Stdio] }
         Dep { name: "page", source: .Path { path: "../../libs/page" } }
         Dep { name: "look", source: .Path { path: "../look" } }
         Dep { name: "pageview", source: .Path { path: "../pageview" } }

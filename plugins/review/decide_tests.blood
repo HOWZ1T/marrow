@@ -1,5 +1,5 @@
 /// Decisions on a real folder, with a real Git, and with `blood` to check what they lead to.
-namespace marrow.review
+namespace hemogen.review
 
 struct Desk { home: str, root: str, p: Proposal }
 
@@ -178,7 +178,7 @@ test "from the buttons: accept, answer a question, reject and undo" {
 
 priv fn press(mut s: State, run: str, arg: str, unsaved: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } {
     let said: str = ""
-    for a in s.hear(marrow_plugin.Event { on: "run", run: run.clone(), arg: arg.clone(), unsaved: unsaved.clone() }) { if a.verb == "note" || a.verb == "reload" { said.push("${a.verb} ${a.text}|") } }
+    for a in s.hear(hemogen_plugin.Event { on: "run", run: run.clone(), arg: arg.clone(), unsaved: unsaved.clone() }) { if a.verb == "note" || a.verb == "reload" { said.push("${a.verb} ${a.text}|") } }
     said
 }
 
@@ -186,7 +186,7 @@ priv fn buttons(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.I
     let d = started(at)?
     put("${d.p.copy}/lib.blood", LIB.replace("n <= LIMIT", "n <= limit()").replace("pub fn twice", "pub fn limit() -> u64 { LIMIT * 2 }\n\npub fn twice").replace("n + n", "n * 2"))
     let s = State {}
-    let _ = s.hear(marrow_plugin.Event { on: "start", home: d.home.clone(), root: d.root.clone() })
+    let _ = s.hear(hemogen_plugin.Event { on: "start", home: d.home.clone(), root: d.root.clone() })
     let _ = press(mut s, "review.open", d.p.id, [])
     assert names_in(s.pieces) == "fits twice limit "
     let fits = id_of(s.pieces, "fits").id

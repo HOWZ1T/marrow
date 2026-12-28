@@ -1,6 +1,6 @@
 /// Failing inputs. Once the tests pass, the gate tries many more inputs on those that take any. One that fails is made as
 /// small as it goes, and kept: every later version has to get past it, also after its test looks fine again.
-namespace marrow.review
+namespace hemogen.review
 
 /// An input that made a test fail. They're in `inputs.json` in the proposal's folder.
 @derive(std.Json)
@@ -11,7 +11,7 @@ pub struct Kept {
     pub why: str = ""
     /// What was in the test's variables when it failed, by name where that's known.
     pub values: Vec<Local> = []
-    /// Marrow found it by trying more inputs than the test does by itself.
+    /// Hemogen found it by trying more inputs than the test does by itself.
     pub found: bool = false
     pub stands: Stands = .Fails
     /// The project it's in, when there are several.
@@ -144,7 +144,7 @@ fn show_card(k: Kept, busy: str, mut out: Vec<page.Block>) {
         spans.push(page.Span { text: k.input(), code: true })
     }
     if k.stands is .Gone { spans.push(say("\nThis test failed on an input, and then it was taken out or changed to take other input.")) }
-    else if k.found { spans.push(say("\nMarrow found this by trying more inputs than the test does.")) }
+    else if k.found { spans.push(say("\nHemogen found this by trying more inputs than the test does.")) }
     let row: Vec<page.Span> = [link(if busy == k.token { "Replaying..." } else { "Replay" }, "review.replay", k.token), link("Show the test", "review.test", k.of)]
     if k.stands is .Gone { row = [] }
     out.push(page.Block { kind: "note", tone: match k.stands { .Fails => "bad", .Holds => "good", .Gone => "warn" }, live: busy == k.token, spans: move spans, buttons: move row })

@@ -1,5 +1,5 @@
-/// Where Marrow's links lead: a heading, a web page, another Markdown file or any file.
-namespace marrow.markdown
+/// Where Hemogen's links lead: a heading, a web page, another Markdown file or any file.
+namespace hemogen.markdown
 
 /// `folder` is the Markdown file's own, and `root` the project's.
 pub fn render(text: str, folder: str, root: str) -> Vec<page.Block> {

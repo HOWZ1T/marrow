@@ -1,12 +1,12 @@
 /// One measurement, from the copy to the result. It takes a few steps, with a program running in each, so `step`
 /// is called again and again and never waits.
-namespace marrow.coverage
+namespace hemogen.coverage
 
 pub enum Stage { Idle, Checking, Testing }
 
 pub struct Measure {
     pub root: str
-    /// Marrow's folder for this project.
+    /// Hemogen's folder for this project.
     pub home: str
     pub leave: Vec<str> = []
     pub list: Vec<Source> = []
@@ -112,10 +112,10 @@ fn Measure.test(mut m: Measure, mut j: job.Job) -> Went needs { std.sys.Env, std
     m.stage = .Testing
     // `blood` can compile tests by itself too, but then the stand-in has no say.
     // Tests that need Blood's own interpreter can't be counted, and are refused here.
-    let env: Vec<str> = ["BLOOD_CC=$tool", "MARROW_CC=$real", "BLOOD_NO_VERDICT_CACHE=1", "BLOOD_TEST_CC=clang"]
+    let env: Vec<str> = ["BLOOD_CC=$tool", "HEMOGEN_CC=$real", "BLOOD_NO_VERDICT_CACHE=1", "BLOOD_TEST_CC=clang"]
     for v in std.sys.Env.vars() {
         let name = std.text.upper(v.0)
-        if !name.is_empty() && name != "BLOOD_CC" && name != "MARROW_CC" && name != "BLOOD_NO_VERDICT_CACHE" && name != "BLOOD_TEST_CC" && name != "BLOOD_TEST_VM" { env.push("${v.0}=${v.1}") }
+        if !name.is_empty() && name != "BLOOD_CC" && name != "HEMOGEN_CC" && name != "BLOOD_NO_VERDICT_CACHE" && name != "BLOOD_TEST_CC" && name != "BLOOD_TEST_VM" { env.push("${v.0}=${v.1}") }
     }
     if m.run(mut j, ["--json", "test", "--engine", "native"], env) { .On } else { .Wrong("Can't run blood") }
 }

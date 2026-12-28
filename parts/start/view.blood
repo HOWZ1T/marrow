@@ -334,7 +334,7 @@ fn page_keys(a: Around, h: Home, p: look.Palette, w: f32, tall: f32, mut v: ui.V
         if s.naming is .None {
             look.push_button(p, "new", "Save as", false, press("keys.name", ""), mut v)
             if named { look.ask_button(p, "delete", "Delete", Msg.Act { run: "keys.delete", arg: a.settings.profile.clone(), confirm: "Delete the ${a.settings.profile} profile? Press Delete again to go ahead." }, mut v) }
-            look.ask_button(p, "reset", "Reset all", Msg.Act { run: "keys.reset-all", arg: "", confirm: "Go back to the keys Marrow comes with in this profile? Press Reset all again to go ahead." }, mut v)
+            look.ask_button(p, "reset", "Reset all", Msg.Act { run: "keys.reset-all", arg: "", confirm: "Go back to the keys Hemogen comes with in this profile? Press Reset all again to go ahead." }, mut v)
         }
     }
     if s.naming is .Some(n) {

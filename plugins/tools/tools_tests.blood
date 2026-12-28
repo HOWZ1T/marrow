@@ -1,4 +1,4 @@
-namespace marrow.tools
+namespace hemogen.tools
 
 priv fn told(s: Said) -> str { "${if s.ok { "ok" } else { "no" }}: ${s.text}" }
 
@@ -52,14 +52,14 @@ priv fn use_it(mut s: State, line: str) -> str needs { std.sys.Clock, std.sys.Fs
 
 test "an agent reads its notes and answers one, and the review takes the answer in" {
     provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs } {
-        let n = marrow.review.Notes {}
-        let a = n.add(false, marrow.review.Spot {}, "Say why")
-        let b = n.add(true, marrow.review.Spot {}, "Is this safe?")
+        let n = hemogen.review.Notes {}
+        let a = n.add(false, hemogen.review.Spot {}, "Say why")
+        let b = n.add(true, hemogen.review.Spot {}, "Is this safe?")
         let _ = n.send([a, b], [])
-        let _ = n.add(false, marrow.review.Spot {}, "A secret draft")
+        let _ = n.add(false, hemogen.review.Spot {}, "A secret draft")
         std.sys.Fs.make_dir_all("/r/1-x/copy/shop")?
         std.sys.write_text("/r/1-x/proposal.json", "{\"id\":\"1-x\",\"title\":\"X\",\"root\":\"/shop\",\"copy\":\"/r/1-x/copy/shop\",\"left\":[]}")?
-        assert marrow.review.save_notes("/r", "1-x", n)
+        assert hemogen.review.save_notes("/r", "1-x", n)
         let s = State { places: places(["/r/1-x/copy/shop", "/work/lib"]) }
         assert s.places[0].proposal == "/r/1-x" && s.places[1].proposal.is_empty()
         assert s.hear("{\"id\":1,\"method\":\"tools/list\"}").contains("answer_note")
@@ -71,7 +71,7 @@ test "an agent reads its notes and answers one, and the review takes the answer 
             assert use_it(mut s, "{\"name\":\"answer_note\",\"arguments\":$bad}").contains("\"isError\":true")
         }
         // Only the review writes the notes themselves.
-        let now = marrow.review.load_notes("/r", "1-x")
+        let now = hemogen.review.load_notes("/r", "1-x")
         assert now.list[0].words.len() == 1 && now.take_left("/r/1-x") && !now.take_left("/r/1-x")
         assert now.stage(now.list[0]) is .Answered && now.stage(now.list[1]) is .Sent
         // The turn's last words don't say it twice.

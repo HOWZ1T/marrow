@@ -11,4 +11,4 @@ workspace is allowed. `vt` uses a part of `ui`, so a downloaded one would clash 
 
 When you update Blood, replace these folders with the ones from the same version, then take the
 `test_deps`, `test_caps` and `tests` lines out of each `package.blood`. Don't edit the code here: put
-what Marrow needs in `app/`.
+what Hemogen needs in `app/`.

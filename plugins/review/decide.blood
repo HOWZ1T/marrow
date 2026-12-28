@@ -4,7 +4,7 @@
 /// Then the files as they are go into the proposal's `undo` folder, and only then do they change. Accepting changes your
 /// file and the start in the same way, so what's accepted no longer differs, and comes back only if the agent changes it
 /// again. Rejecting changes the agent's copy.
-namespace marrow.review
+namespace hemogen.review
 
 /// Whose file it is: yours, the start's or the agent's.
 @derive(Copy, Eq, Show, std.Json)

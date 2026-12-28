@@ -1,9 +1,9 @@
 /// Checking several projects together. A program takes a library from a Git repository, at a version that was published. For a
-/// task that changes both, that's the wrong one. So Marrow tries them in a folder of its own, as the packages of one workspace,
+/// task that changes both, that's the wrong one. So Hemogen tries them in a folder of its own, as the packages of one workspace,
 /// where the program gets the library as it is in the copy beside it.
 ///
 /// Only the manifests differ there. Nothing is fetched: what the projects need besides each other is what they were locked to.
-namespace marrow.review
+namespace hemogen.review
 
 /// A field of a manifest: its name, where it starts and ends in the text, and where its value starts.
 priv struct Slot { name: str, from: u64, value: u64, to: u64 }
@@ -226,7 +226,7 @@ pub fn tie_in(top: str, sites: Vec<Site>, dir: str) -> bool needs { std.sys.Fs, 
     went ?? false
 }
 
-/// The copies of a proposal as one workspace, for the tools an agent has. `name` tells it from Marrow's own.
+/// The copies of a proposal as one workspace, for the tools an agent has. `name` tells it from Hemogen's own.
 pub fn as_tied(folder: str, name: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
     let p = (try std.json.decode<Proposal>(std.sys.Fs.read_text("$folder/proposal.json") ?? "")).ok() ?? return .None
     let sites = p.checked()

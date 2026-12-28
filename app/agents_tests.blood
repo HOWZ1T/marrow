@@ -1,5 +1,5 @@
 /// What agents need of the window: a box to type in, programs that work with a plugin, and one list of work.
-namespace marrow
+namespace hemogen
 
 priv fn with_box() -> App needs { std.sys.Fs } {
     let _ = try std.sys.Fs.make_dir_all("/p")
@@ -11,8 +11,8 @@ priv fn with_box() -> App needs { std.sys.Fs } {
     a
 }
 
-priv fn tab(verb: str) -> marrow_plugin.Act {
-    marrow_plugin.Act { verb: verb.clone(), id: "t", title: "Talk", at: "@end", blocks: [page.Block { kind: "text", spans: [page.Span { text: "Hello" }] }], field: .Some(marrow_plugin.Field { hint: "Reply", run: "x.say", label: "Send" }) }
+priv fn tab(verb: str) -> hemogen_plugin.Act {
+    hemogen_plugin.Act { verb: verb.clone(), id: "t", title: "Talk", at: "@end", blocks: [page.Block { kind: "text", spans: [page.Span { text: "Hello" }] }], field: .Some(hemogen_plugin.Field { hint: "Reply", run: "x.say", label: "Send" }) }
 }
 
 priv fn put(mut a: App, text: str) needs { std.sys.Fs } {
@@ -44,7 +44,7 @@ test "the box below a page takes several lines, and Enter sends them" {
         assert !a.desk.editor.docs[a.desk.editor.active].buf.is_dirty()
         hit(mut a, .Enter, ui.Mods {})
         assert a.desk.outbox.len() == 1 && a.desk.outbox[0].0 == 0
-        let e = marrow_plugin.Event.decode(a.desk.outbox[0].1)?
+        let e = hemogen_plugin.Event.decode(a.desk.outbox[0].1)?
         assert e.run == "x.say" && e.arg == "one (\ntwo" && e.projects == ["/p"]
     }
 }
@@ -56,9 +56,9 @@ test "what's typed stays while the page changes, until the plugin clears it" {
         let asks: Vec<Ask> = []
         a.take(0, tab("refresh"), mut asks)
         assert typed(a) == "draft"
-        a.take(1, marrow_plugin.Act { verb: "clear", id: "t" }, mut asks)
+        a.take(1, hemogen_plugin.Act { verb: "clear", id: "t" }, mut asks)
         assert typed(a) == "draft"
-        a.take(0, marrow_plugin.Act { verb: "clear", id: "t" }, mut asks)
+        a.take(0, hemogen_plugin.Act { verb: "clear", id: "t" }, mut asks)
         assert typed(a).is_empty()
         hit(mut a, .Enter, ui.Mods {})
         assert a.desk.outbox.is_empty()
@@ -82,24 +82,24 @@ test "two plugins on one piece of work make one row" {
     provide { std.sys.MemFs } {
         let a = with_box()
         let asks: Vec<Ask> = []
-        let agent = marrow_plugin.Row { id: "1", text: "Fix it", detail: "Reading", dot: "call", run: "x.open", arg: "1", buttons: [marrow_plugin.Button { label: "Stop", run: "x.stop", arg: "1" }] }
-        let review = marrow_plugin.Row { id: "1", text: "Fix it", detail: "2 changes to review", dot: "warn", run: "y.go", arg: "1", buttons: [marrow_plugin.Button { label: "Review", run: "y.go", arg: "1" }] }
+        let agent = hemogen_plugin.Row { id: "1", text: "Fix it", detail: "Reading", dot: "call", run: "x.open", arg: "1", buttons: [hemogen_plugin.Button { label: "Stop", run: "x.stop", arg: "1" }] }
+        let review = hemogen_plugin.Row { id: "1", text: "Fix it", detail: "2 changes to review", dot: "warn", run: "y.go", arg: "1", buttons: [hemogen_plugin.Button { label: "Review", run: "y.go", arg: "1" }] }
         // Whichever answers first.
-        a.take(1, marrow_plugin.Act { verb: "work", id: "r", rows: [review.clone()] }, mut asks)
-        a.take(0, marrow_plugin.Act { verb: "work", id: "a", rows: [agent.clone(), marrow_plugin.Row { id: "1/c", text: "Helper", indent: 1, dot: "call" }] }, mut asks)
+        a.take(1, hemogen_plugin.Act { verb: "work", id: "r", rows: [review.clone()] }, mut asks)
+        a.take(0, hemogen_plugin.Act { verb: "work", id: "a", rows: [agent.clone(), hemogen_plugin.Row { id: "1/c", text: "Helper", indent: 1, dot: "call" }] }, mut asks)
         let (rows, waiting) = a.all_work()
         assert rows.len() == 3 && rows[1].detail == "Reading" && rows[1].dot == "call" && rows[1].buttons.len() == 1 && rows[2].text == "Helper" && waiting == 0
         // Once it's done, what waits in Review shows.
         agent.dot = "good"
         agent.buttons = []
-        a.take(0, marrow_plugin.Act { verb: "work", id: "a", rows: [agent.clone()] }, mut asks)
+        a.take(0, hemogen_plugin.Act { verb: "work", id: "a", rows: [agent.clone()] }, mut asks)
         let (after, waits) = a.all_work()
         assert after.len() == 2 && after[1].detail == "2 changes to review" && waits == 1
         // A failure is no less worth knowing.
-        a.take(1, marrow_plugin.Act { verb: "work", id: "r", rows: [marrow_plugin.Row { dot: "bad", detail: "1 test fails", ..review.clone() }] }, mut asks)
+        a.take(1, hemogen_plugin.Act { verb: "work", id: "r", rows: [hemogen_plugin.Row { dot: "bad", detail: "1 test fails", ..review.clone() }] }, mut asks)
         let (failing, _) = a.all_work()
         assert failing[1].detail == "1 test fails" && failing[1].dot == "bad"
-        a.take(1, marrow_plugin.Act { verb: "work", id: "r", rows: [review.clone()] }, mut asks)
+        a.take(1, hemogen_plugin.Act { verb: "work", id: "r", rows: [review.clone()] }, mut asks)
         a.desk.outbox = []
         a.act(after[1].run, after[1].arg, .None, mut asks, Extent {})
         a.act(after[1].buttons[0].run, after[1].buttons[0].arg, .None, mut asks, Extent {})
@@ -111,8 +111,8 @@ test "closing or quitting asks first while an agent works" {
     provide { std.sys.MemFs } {
         let a = with_box()
         let asks: Vec<Ask> = []
-        a.take(0, marrow_plugin.Act { verb: "work", id: "a", rows: [marrow_plugin.Row { id: "1", text: "Fix it", dot: "call" }] }, mut asks)
-        // Work that Marrow doesn't run goes on without it.
+        a.take(0, hemogen_plugin.Act { verb: "work", id: "a", rows: [hemogen_plugin.Row { id: "1", text: "Fix it", dot: "call" }] }, mut asks)
+        // Work that Hemogen doesn't run goes on without it.
         assert a.desk.at_work() == 0
         a.desk.helpers = 1
         a.act("app.quit", "", .None, mut asks, Extent {})
@@ -131,14 +131,14 @@ test "a plugin's program hears it, answers in whole lines, and says why it ended
         let a = App { desk: Desk { plugins: [Plugin { name: "x", run: ["x"], live: true }] } }
         let c = Crew.new(0)
         let asks: Vec<Ask> = []
-        a.take(0, marrow_plugin.Act { verb: "program", id: "h", args: ["sh", "-c", "read l; printf 'got '; sleep 0.1; echo \"$$l\"; echo sad >&2; exit 3"], path: "/" }, mut asks)
-        a.take(0, marrow_plugin.Act { verb: "send", id: "h", text: "hi" }, mut asks)
-        a.take(0, marrow_plugin.Act { verb: "program", id: "none", args: ["/no/such/program"], path: "/" }, mut asks)
+        a.take(0, hemogen_plugin.Act { verb: "program", id: "h", args: ["sh", "-c", "read l; printf 'got '; sleep 0.1; echo \"$$l\"; echo sad >&2; exit 3"], path: "/" }, mut asks)
+        a.take(0, hemogen_plugin.Act { verb: "send", id: "h", text: "hi" }, mut asks)
+        a.take(0, hemogen_plugin.Act { verb: "program", id: "none", args: ["/no/such/program"], path: "/" }, mut asks)
         let heard: Vec<str> = []
         for _ in 0..200u64 {
             c.obey(mut a)
             c.listen(mut a)
-            for m in std.mem.take(mut a.desk.outbox) { if (try marrow_plugin.Event.decode(m.1)).ok() is .Some(e) { heard.push("${e.on} ${e.id} ${e.text.trim()}") } }
+            for m in std.mem.take(mut a.desk.outbox) { if (try hemogen_plugin.Event.decode(m.1)).ok() is .Some(e) { heard.push("${e.on} ${e.id} ${e.text.trim()}") } }
             if heard.len() >= 3 { break }
             std.sys.Clock.sleep(std.time.millis(10))
         }

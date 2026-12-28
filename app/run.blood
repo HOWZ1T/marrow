@@ -2,7 +2,7 @@
 ///
 /// Everything a user can press runs a command by name, with an argument. That's one path for the palette, keys,
 /// menus, panel rows, buttons and plugins, so whatever the IDE can do, a plugin can too.
-namespace marrow
+namespace hemogen
 
 @derive(Copy, Eq)
 pub enum Cmd {
@@ -158,7 +158,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             a.desk.note = "Copied"
         }
         "app.browse" => asks.push(.Url(arg.clone()))
-        "app.about" => a.desk.note = "Marrow $VERSION, an IDE for Blood written in Blood"
+        "app.about" => a.desk.note = "Hemogen $VERSION, an IDE for Blood written in Blood"
         "window.open" => asks.push(.Window(arg.clone()))
         "go.line" => if a.desk.editor.has_doc() {
             let line = words.less_one(words.number(arg) ?? 1)

@@ -1,5 +1,5 @@
 /// The tools: what there is, and what each does.
-namespace marrow.tools
+namespace hemogen.tools
 
 /// What a tool says, and whether it could do it.
 pub struct Said { pub ok: bool, pub text: str }
@@ -57,7 +57,7 @@ pub fn tools(places: Vec<Place>) -> Vec<mcp.Tool> {
         mcp.Tool { name: "definition", title: "Read a definition", about: "The source of a function, type, constant or test, in the project or in a library it uses. Takes its name, or its full name such as `shop.Cart.total` when several share one.", input: schema(places, [("name", "\"type\":\"string\"", true), ("signature", "\"type\":\"boolean\",\"description\":\"Only its signature and docs.\"", false)]) }
         mcp.Tool { name: "users", title: "Who uses it", about: "Everything that uses a definition: calls, types, traits and tests, with file and line.", input: schema(places, [("name", "\"type\":\"string\"", true)]) }
         mcp.Tool { name: "check", title: "Check the project", about: "Check types and ownership in the whole project. Each problem comes with what the guide says of it.", input: schema(places, []) }
-        mcp.Tool { name: "test", title: "Run tests", about: "Run the project's tests, or some by name, in Blood's interpreter. Tests that need the real disk, network, clock or other programs don't run here and are listed.", input: schema(places, [("names", "\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Full names of tests, or of definitions to run the tests of.\"", false), ("replay", "\"type\":\"string\",\"description\":\"A token from a failure, to run the test on just that input again.\"", false), ("more", "\"type\":\"boolean\",\"description\":\"Try a thousand inputs on tests that take any, in place of eight. Marrow does this before the person accepts.\"", false)]) }
+        mcp.Tool { name: "test", title: "Run tests", about: "Run the project's tests, or some by name, in Blood's interpreter. Tests that need the real disk, network, clock or other programs don't run here and are listed.", input: schema(places, [("names", "\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Full names of tests, or of definitions to run the tests of.\"", false), ("replay", "\"type\":\"string\",\"description\":\"A token from a failure, to run the test on just that input again.\"", false), ("more", "\"type\":\"boolean\",\"description\":\"Try a thousand inputs on tests that take any, in place of eight. Hemogen does this before the person accepts.\"", false)]) }
     ]
     if (places.any { p => !p.proposal.is_empty() }) {
         out.push(mcp.Tool { name: "notes", title: "Read the review notes", about: "The person's notes on your changes that still wait for an answer.", input: schema(places, []) })
@@ -126,9 +126,9 @@ pub fn State.use_tool(mut s: State, tool: str, args: std.json.Value) -> Said nee
             if text.is_empty() { return no("Say something in `text`") }
             // Try it on what's there, to tell the agent now when the review would turn it away.
             let n = notes_in(home)
-            if !marrow.review.is_verdict(verdict) { return no("`answer` is one of fixed, explained and disagreed") }
+            if !hemogen.review.is_verdict(verdict) { return no("`answer` is one of fixed, explained and disagreed") }
             if !n.answer(id, verdict, text) { return no("There's no note $id that waits for you. `notes` lists those that do.") }
-            if (try marrow.review.leave_answer(home, std.time.wall_ns(), marrow.review.Left { note: id, verdict, text })).is_err() { return no("Couldn't save the answer") }
+            if (try hemogen.review.leave_answer(home, std.time.wall_ns(), hemogen.review.Left { note: id, verdict, text })).is_err() { return no("Couldn't save the answer") }
             let left = n.waiting().len()
             yes(if left == 0 { "Answered. No other notes wait." } else { "Answered. ${if left == 1 { "One more waits" } else { "$left more wait" }}." })
         }
@@ -140,7 +140,7 @@ pub fn State.use_tool(mut s: State, tool: str, args: std.json.Value) -> Said nee
 /// Then there's something to say about it first.
 fn Place.room(p: Place) -> (str, str) needs { std.sys.Fs, std.sys.Process } {
     if p.proposal.is_empty() { return (p.folder.clone(), "") }
-    let dir = marrow.review.as_tied(p.proposal, "joined-agent") ?? return (p.folder.clone(), "")
+    let dir = hemogen.review.as_tied(p.proposal, "joined-agent") ?? return (p.folder.clone(), "")
     (dir, "This is about all projects of the task together, each with the others as they are in your copies. Paths are from ${p.proposal}/copy.\n\n")
 }
 
@@ -154,9 +154,9 @@ priv fn names_of(list: Vec<Place>) -> str {
 }
 
 /// The notes as they are, with the answers that the review hasn't taken in yet.
-priv fn notes_in(home: str) -> marrow.review.Notes needs { std.sys.Fs } {
-    let cut = home.rfind("/") ?? return marrow.review.Notes {}
-    let n = marrow.review.load_notes(home[0..cut], home[(cut + 1)..home.len()])
+priv fn notes_in(home: str) -> hemogen.review.Notes needs { std.sys.Fs } {
+    let cut = home.rfind("/") ?? return hemogen.review.Notes {}
+    let n = hemogen.review.load_notes(home[0..cut], home[(cut + 1)..home.len()])
     n.peek_left(home)
     n
 }

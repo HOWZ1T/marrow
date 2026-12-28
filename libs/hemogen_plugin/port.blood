@@ -1,12 +1,12 @@
 /// The plugin's end of the pipe. A plugin is a loop:
 ///
 /// ```blood
-/// let port = marrow_plugin.Port.new()
+/// let port = hemogen_plugin.Port.new()
 /// while port.next() is .Some(e) {
-///     if e.on == "saved" { marrow_plugin.send(marrow_plugin.Act { verb: "note", text: "Saved" }) }
+///     if e.on == "saved" { hemogen_plugin.send(hemogen_plugin.Act { verb: "note", text: "Saved" }) }
 /// }
 /// ```
-namespace marrow_plugin
+namespace hemogen_plugin
 
 pub struct Port {
     priv held: std.bytes.Bytes

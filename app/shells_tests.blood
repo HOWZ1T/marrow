@@ -1,5 +1,5 @@
 /// The terminal in the window, first without a program and then with a real one.
-namespace marrow
+namespace hemogen
 
 test "the terminal opens, takes the keyboard and gives it back" {
     provide { std.sys.MemFs } {

@@ -4,14 +4,14 @@
 /// |---|---|
 /// | `proposal.json` | its title, the project it's for, and what was left out |
 /// | `copy/NAME` | the copy an agent works in |
-/// | `base` | the same files as they were at the start, which only Marrow touches |
+/// | `base` | the same files as they were at the start, which only Hemogen touches |
 /// |  | For several projects, `copy` and `base` hold one folder for each: see `several.blood` |
 /// | `looked.json` | the pieces you've seen, as they were then |
-/// | `judge` | an empty Git repository of Marrow's own, to ask what Git would ignore |
+/// | `judge` | an empty Git repository of Hemogen's own, to ask what Git would ignore |
 ///
-/// Nothing the agent writes is ever run or trusted here. In particular Marrow doesn't use the Git
+/// Nothing the agent writes is ever run or trusted here. In particular Hemogen doesn't use the Git
 /// repository inside the copy, whose settings and hooks the agent can change.
-namespace marrow.review
+namespace hemogen.review
 
 @derive(std.Json)
 pub struct Proposal {
@@ -25,7 +25,7 @@ pub struct Proposal {
     @std.Json(omit_empty: true) pub parts: Vec<Site> = []
     /// What isn't in the copy: files Git ignores, links, and nested repositories.
     pub left: Vec<str> = []
-    /// The proposal this one goes with. Marrow used to make one for each project of a task.
+    /// The proposal this one goes with. Hemogen used to make one for each project of a task.
     @std.Json(omit_empty: true) pub part_of: str = ""
 }
 
@@ -131,7 +131,7 @@ fn choose(root: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Process
     (move out, move left)
 }
 
-/// Make a proposal: a copy for the agent, and one for Marrow to compare with.
+/// Make a proposal: a copy for the agent, and one for Hemogen to compare with.
 pub fn create(home: str, root: str, title: str) -> Proposal needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } { create_for(home, [root.clone()], title)? }
 
 /// The same for a task in several projects. It's kept with the first.
@@ -166,7 +166,7 @@ pub fn create_for(home: str, roots: Vec<str>, title: str) -> Proposal needs { st
 
 fn under_name(at: str, name: str) -> str { if at.is_empty() { name.clone() } else { "$at/$name" } }
 
-/// Copy a project for the agent, and for Marrow. Returns what was left out.
+/// Copy a project for the agent, and for Hemogen. Returns what was left out.
 fn copy_in(root: str, copy: str, base: str, title: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let (files, left) = choose(root)
     for to in [copy.clone(), base.clone()] {
@@ -184,7 +184,7 @@ fn copy_in(root: str, copy: str, base: str, title: str) -> Vec<str> needs { std.
     // The agent gets a repository with one commit, so its own Git shows what it did.
     if git(copy, ["init", "-q", "--template="]).ok {
         let _ = git(copy, ["add", "-A", "-f"])
-        let _ = git(copy, ["-c", "user.name=Marrow", "-c", "user.email=marrow@localhost", "commit", "-q", "--allow-empty", "-m", "Before: $title"])
+        let _ = git(copy, ["-c", "user.name=Hemogen", "-c", "user.email=hemogen@localhost", "commit", "-q", "--allow-empty", "-m", "Before: $title"])
     }
     left
 }
@@ -197,13 +197,20 @@ fn number_of(name: str) -> u64 {
 /// The proposals for one project, newest first.
 pub fn all(home: str, root: str) -> Vec<Proposal> needs { std.sys.Fs } { every(home).filter { p => p.root == root } }
 
+/// A path in a proposal's folder, as it is now. The folder with the settings can have moved since it was written down, such as when
+/// Hemogen got its name.
+pub fn here(home: str, id: str, path: str) -> str {
+    let cut = path.find("/$id/") ?? return path.clone()
+    "$home${path[cut..path.len()]}"
+}
+
 /// The proposals there are, newest first.
 fn every(home: str) -> Vec<Proposal> needs { std.sys.Fs } {
     let out: Vec<Proposal> = []
     for e in std.sys.Fs.list(home) ?? [] {
         if !(e.kind is .Dir) || e.name.ends_with(".part") || e.name.ends_with(".gone") { continue }
         let text = std.sys.Fs.read_text("$home/${e.name}/proposal.json") ?? continue
-        if (try std.json.decode<Proposal>(text)).ok() is .Some(p) && p.id == e.name { out.push(p.clone()) }
+        if (try std.json.decode<Proposal>(text)).ok() is .Some(p) && p.id == e.name { out.push(Proposal { copy: here(home, p.id, p.copy), ..p.clone() }) }
     }
     out.sort_by { a, b => number_of(b.id).cmp(number_of(a.id)) }
     out
@@ -224,7 +231,7 @@ pub struct Change {
     pub path: str
     pub was: bool
     pub now: bool
-    /// A link the agent made. Marrow never follows one.
+    /// A link the agent made. Hemogen never follows one.
     pub link: bool = false
     /// Git would have ignored it when the proposal started.
     pub ignored: bool = false

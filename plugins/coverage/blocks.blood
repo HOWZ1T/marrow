@@ -3,7 +3,7 @@
 /// Every function has a block, and so has each branch, loop, match arm and closure in it. Where a statement may leave
 /// early, what comes after it is a block too. This reads the text and guesses a little. A guess that's wrong makes code
 /// that doesn't compile, and then that function goes without being measured.
-namespace marrow.coverage
+namespace hemogen.coverage
 
 pub struct Block {
     /// The function it's in.
@@ -309,10 +309,10 @@ pub fn Blocks.mark(b: Blocks, first: u64, skip: Set<u64>) -> str {
         let k: view Block = b.list[i]
         if skip.contains(k.fun) { continue }
         if k.wrap is .Some(to) {
-            puts.push((k.put, i, "{ marrow_cov.at(${first + i}); "))
+            puts.push((k.put, i, "{ hemogen_cov.at(${first + i}); "))
             // A later block's end comes first, since it's inside.
             puts.push((to, 1_000_000 - i, " }"))
-        } else { puts.push((k.put, 2_000_000 + i, " marrow_cov.at(${first + i}); ")) }
+        } else { puts.push((k.put, 2_000_000 + i, " hemogen_cov.at(${first + i}); ")) }
     }
     puts.sort_by { x, y => x.0.cmp(y.0).then(rank(x).cmp(rank(y))) }
     let out: str = ""

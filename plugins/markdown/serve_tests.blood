@@ -1,11 +1,11 @@
-namespace marrow.markdown
+namespace hemogen.markdown
 
-priv fn on(what: str, path: str, text: str) -> marrow_plugin.Event { marrow_plugin.Event { on: what.clone(), path: path.clone(), text: text.clone(), root: "/p" } }
+priv fn on(what: str, path: str, text: str) -> hemogen_plugin.Event { hemogen_plugin.Event { on: what.clone(), path: path.clone(), text: text.clone(), root: "/p" } }
 
-priv fn press(run: str, path: str) -> marrow_plugin.Event { marrow_plugin.Event { on: "run", run: run.clone(), path: path.clone() } }
+priv fn press(run: str, path: str) -> hemogen_plugin.Event { hemogen_plugin.Event { on: "run", run: run.clone(), path: path.clone() } }
 
 /// What was asked for, in short, with the button that's on.
-priv fn said(list: Vec<marrow_plugin.Act>) -> str {
+priv fn said(list: Vec<hemogen_plugin.Act>) -> str {
     let out: str = ""
     for a in list {
         out.push(a.verb)
@@ -57,7 +57,7 @@ test "opening in a tab closes the preview beside the code and keeps up afterward
         assert said(s.hear(press("markdown.tab", "/p/a.md"))) == "tools:pencil view:code remove show tools:eye "
         assert said(s.hear(on("changed", "/p/a.md", "y"))) == "refresh "
         // A button on that tab leads back to the file.
-        let back = marrow_plugin.Event { on: "run", run: "markdown.split", arg: "/p/a.md" }
+        let back = hemogen_plugin.Event { on: "run", run: "markdown.split", arg: "/p/a.md" }
         let got = s.hear(back)
         assert got[got.len() - 1].run == "go.file" && got[got.len() - 1].arg == "/p/a.md"
     }

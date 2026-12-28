@@ -1,4 +1,4 @@
-namespace marrow.review
+namespace hemogen.review
 
 const LIB_WAS: str = "namespace shop\n\npub fn total(n: u64) -> u64 { n }\n\nfn odd(n: u64) -> bool { n % 2 == 1 }\n"
 const LIB_ASK: str = "namespace shop\n\n/// What's left to pay.\npub fn total(n: u64, off: u64) -> u64 { assert false }\n\nfn odd(n: u64) -> bool { n % 2 == 1 }\n\npub enum Trouble { Missing { path: str }, Broken }\n\n/// Read them.\npub fn load(\n    path: str,\n) -> Vec<u64> needs { std.sys.Fs } fails { Trouble } {\n    // Not yet.\n    assert false\n}\n\ntest \"a {missing} file is told apart\" { assert false }\n"

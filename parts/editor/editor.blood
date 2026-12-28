@@ -22,12 +22,12 @@ pub struct Extent {
 const FAR: f32 = 1.0e9
 
 /// Buttons a plugin shows at the end of the tab bar, for one tab.
-pub struct Tools { owner: u64, path: str, buttons: Vec<marrow_plugin.Button> }
+pub struct Tools { owner: u64, path: str, buttons: Vec<hemogen_plugin.Button> }
 
 /// Marks a plugin, or the IDE itself, has put on a file.
 pub struct Tag {
     owner: Option<u64>
-    mark: marrow_plugin.Mark
+    mark: hemogen_plugin.Mark
 }
 
 pub struct Search {
@@ -410,7 +410,7 @@ pub fn Editor.settle(mut e: Editor) -> Option<Moved> {
 // ---- what plugins ask for ----
 
 /// Do what a plugin asks, when it's about tabs. Returns false for anything else.
-pub fn Editor.take(mut e: Editor, owner: u64, act: marrow_plugin.Act) -> bool {
+pub fn Editor.take(mut e: Editor, owner: u64, act: hemogen_plugin.Act) -> bool {
     match act.verb {
         "marks" => {
             e.marks.retain { t => !(t.owner == .Some(owner) && t.mark.path == act.path) }
@@ -460,7 +460,7 @@ pub fn Editor.take(mut e: Editor, owner: u64, act: marrow_plugin.Act) -> bool {
 }
 
 /// Put a plugin's text or page in a tab of its own.
-priv fn Editor.show(mut e: Editor, owner: u64, act: marrow_plugin.Act, front: bool) {
+priv fn Editor.show(mut e: Editor, owner: u64, act: hemogen_plugin.Act, front: bool) {
     let path = "show:$owner:${act.id}"
     let d = Doc.open(path, act.text)
     d.name = act.title.clone()

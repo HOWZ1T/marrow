@@ -1,4 +1,4 @@
-namespace marrow.coverage
+namespace hemogen.coverage
 
 test "a place is read from a diagnostic" {
     assert place_in("--> src/a.blood:4:10") == .Some(("src/a.blood", 4))
@@ -11,17 +11,17 @@ test "a function that doesn't compile with markers goes without" {
     let m = Measure { root: "", home: "", list: [Source { path: "src/a.blood", blocks: Blocks.read(text), first: 1 }] }
     assert m.spare(["[check] rejected untyped_literal: no (b) at src/a.blood:5:9 (expr 2)\n   --> src/a.blood:5:9\n    |\n  5 |     (if"])
     let out = m.list[0].blocks.mark(1, m.list[0].plain)
-    assert out.starts_with("fn a() -> u64 { marrow_cov.at(1);")
+    assert out.starts_with("fn a() -> u64 { hemogen_cov.at(1);")
     assert out.contains("(if x > 1 { x } else { 0 })")
     assert !m.spare(["   --> src/a.blood:5:9"])
 }
 
 test "the marker counts where it's defined, and its calls stay where it isn't" {
-    let sig = "fastcc i8 @blood$$marrow_cov_marrow_cov.at$$88a9(i32 noundef"
+    let sig = "fastcc i8 @blood$$hemogen_cov_hemogen_cov.at$$88a9(i32 noundef"
     let defined = "define hidden fastcc i8 @other(i32 %a) memory(none) {\n  ret i8 0\n}\ndefine hidden $sig %arg_0) noinline memory(none) willreturn #0 {\nbb:\n  ret i8 0\n}\n; end\n"
     let now = fill(defined) ?? ""
     assert now.contains("@other(i32 %a) memory(none) {")
-    assert now.contains("define hidden $sig %arg_0) noinline #0 {\n  call void @marrow_cov_hit(i32 %arg_0)\n  ret i8 0\n}\n; end\n")
+    assert now.contains("define hidden $sig %arg_0) noinline #0 {\n  call void @hemogen_cov_hit(i32 %arg_0)\n  ret i8 0\n}\n; end\n")
     let called = "define void @f() {\n  %r = call $sig 3)\n  ret void\n}\ndeclare hidden $sig) memory(none) willreturn mustprogress #0\n"
     assert (fill(called) ?? "").contains("declare hidden $sig) mustprogress #0\n")
     assert fill("define void @f() {\n}\n") is .None
@@ -31,15 +31,15 @@ test "the marker counts where it's defined, and its calls stay where it isn't" {
 fn marked(text: str) -> str { Blocks.read(text).mark(1, Set.new()) }
 
 test "every way through a function gets a marker" {
-    assert marked("fn a(x: u64) -> u64 { if x > 1 { 2 } else { 3 } }\n") == "fn a(x: u64) -> u64 { marrow_cov.at(1);  if x > 1 { marrow_cov.at(2);  2 } else { marrow_cov.at(3);  3 } }\n"
+    assert marked("fn a(x: u64) -> u64 { if x > 1 { 2 } else { 3 } }\n") == "fn a(x: u64) -> u64 { hemogen_cov.at(1);  if x > 1 { hemogen_cov.at(2);  2 } else { hemogen_cov.at(3);  3 } }\n"
     let arms = marked("fn a(x: Option<u64>) -> u64 { match x { .Some(n) => n, .None => 0 } }\n")
-    assert arms.contains(".Some(n) => { marrow_cov.at(2); n }")
-    assert arms.contains(".None => { marrow_cov.at(3); 0 }")
+    assert arms.contains(".Some(n) => { hemogen_cov.at(2); n }")
+    assert arms.contains(".None => { hemogen_cov.at(3); 0 }")
 }
 
 test "what follows an early way out counts by itself" {
     let out = marked("fn a(x: bool) -> u64 {\n    if x { return 1 }\n    let y = 2\n    y\n}\n")
-    assert out == "fn a(x: bool) -> u64 { marrow_cov.at(1); \n    if x { marrow_cov.at(2);  return 1 }\n     marrow_cov.at(3); let y = 2\n    y\n}\n"
+    assert out == "fn a(x: bool) -> u64 { hemogen_cov.at(1); \n    if x { hemogen_cov.at(2);  return 1 }\n     hemogen_cov.at(3); let y = 2\n    y\n}\n"
 }
 
 test "tests, texts and comments get no markers" {
@@ -82,9 +82,9 @@ test "folders add up what's in them" {
 }
 
 test "a package learns where the marker comes from" {
-    assert with_dep("Package {\n    name: \"a\"\n    deps: [\n        Dep { name: \"b\" }\n    ]\n}\n").contains("deps: [Dep { name: \"marrow_cov\", allow_ffi: true }, \n")
-    assert with_dep("Package { name: \"a\", test_deps: [Dep { name: \"b\" }] }").starts_with("Package {\n    deps: [Dep { name: \"marrow_cov\", allow_ffi: true }]")
-    assert with_member("Workspace { members: [\"a\"] }") == "Workspace { members: [\"marrow_cov\", \"a\"] }"
+    assert with_dep("Package {\n    name: \"a\"\n    deps: [\n        Dep { name: \"b\" }\n    ]\n}\n").contains("deps: [Dep { name: \"hemogen_cov\", allow_ffi: true }, \n")
+    assert with_dep("Package { name: \"a\", test_deps: [Dep { name: \"b\" }] }").starts_with("Package {\n    deps: [Dep { name: \"hemogen_cov\", allow_ffi: true }]")
+    assert with_member("Workspace { members: [\"a\"] }") == "Workspace { members: [\"hemogen_cov\", \"a\"] }"
 }
 
 test "only code is measured, less what's left out" {
@@ -116,7 +116,7 @@ test "the panel is a tree that opens down to the code no test runs" {
 
 fn next_from(s: State, path: str, line: u64) -> str {
     let t = s.clone()
-    t.next(marrow_plugin.Event { on: "run", path: path.clone(), line, col: 1 })[0].arg.clone()
+    t.next(hemogen_plugin.Event { on: "run", path: path.clone(), line, col: 1 })[0].arg.clone()
 }
 
 test "the next gap is after the caret, then in the next file, then back at the first" {

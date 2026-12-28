@@ -1,5 +1,5 @@
 /// The plugin itself: when to measure, and what to show.
-namespace marrow.coverage
+namespace hemogen.coverage
 
 pub struct State {
     home: str = ""
@@ -25,17 +25,17 @@ pub struct State {
 }
 
 pub fn serve() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let port = marrow_plugin.Port.new()
+    let port = hemogen_plugin.Port.new()
     let s = State {}
     let m = Measure { root: "", home: "" }
     let j = job.Job.new()
     while port.next() is .Some(e) {
-        for a in s.hear(e, mut m, mut j) { marrow_plugin.send(a) }
+        for a in s.hear(e, mut m, mut j) { hemogen_plugin.send(a) }
     }
     job.Job.close(move j)
 }
 
-fn note(text: str) -> marrow_plugin.Act { marrow_plugin.Act { verb: "note", text: text.clone() } }
+fn note(text: str) -> hemogen_plugin.Act { hemogen_plugin.Act { verb: "note", text: text.clone() } }
 
 /// A folder's name for a project, so that each has its own copy.
 fn slug(root: str) -> str {
@@ -44,7 +44,7 @@ fn slug(root: str) -> str {
     "${leaf(root)}-$h"
 }
 
-fn State.hear(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn State.hear(mut s: State, e: hemogen_plugin.Event, mut m: Measure, mut j: job.Job) -> Vec<hemogen_plugin.Act> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     match e.on {
         "start" => {
             s.home = "${e.home.replace("\\", "/")}/${slug(e.root)}"
@@ -55,8 +55,8 @@ fn State.hear(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: job.J
                 for f in o.files { if (try std.sys.Fs.lstat("${s.root}/${f.path}")).ok() is .Some(now) && now.modified.ns / 1_000_000_000 > o.at { let _ = s.newer.insert(f.path.clone()) } }
                 s.result = .Some(o.clone())
             }
-            let out: Vec<marrow_plugin.Act> = [marrow_plugin.Act { verb: "tick" }]
-            for c in [("coverage.run", "Run tests and measure coverage", "Shift+F5"), ("coverage.next", "Go to the next code no test runs", "Shift+F8"), ("coverage.always", "Measure after every test run, or only F5", "")] { out.push(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Run" }) }
+            let out: Vec<hemogen_plugin.Act> = [hemogen_plugin.Act { verb: "tick" }]
+            for c in [("coverage.run", "Run tests and measure coverage", "Shift+F5"), ("coverage.next", "Go to the next code no test runs", "Shift+F8"), ("coverage.always", "Measure after every test run, or only F5", "")] { out.push(hemogen_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Run" }) }
             out.append_move(s.all(m))
             out
         }
@@ -75,7 +75,7 @@ fn State.hear(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: job.J
     }
 }
 
-fn State.begin(mut s: State, mut m: Measure, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+fn State.begin(mut s: State, mut m: Measure, mut j: job.Job) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
     m.root = s.root.clone()
     m.home = s.home.clone()
     m.leave = s.leave.clone()
@@ -83,7 +83,7 @@ fn State.begin(mut s: State, mut m: Measure, mut j: job.Job) -> Vec<marrow_plugi
     s.after(m.start(mut j), mut m)
 }
 
-fn State.go_on(mut s: State, mut m: Measure, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn State.go_on(mut s: State, mut m: Measure, mut j: job.Job) -> Vec<hemogen_plugin.Act> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     if m.stage is .Idle { return [] }
     let went = m.step(mut j)
     if went is .Done {
@@ -101,7 +101,7 @@ fn State.go_on(mut s: State, mut m: Measure, mut j: job.Job) -> Vec<marrow_plugi
     s.after(went, mut m)
 }
 
-fn State.after(mut s: State, went: Went, mut m: Measure) -> Vec<marrow_plugin.Act> {
+fn State.after(mut s: State, went: Went, mut m: Measure) -> Vec<hemogen_plugin.Act> {
     if went is .Wrong(why) {
         s.why = why.clone()
         m.stage = .Idle
@@ -109,10 +109,10 @@ fn State.after(mut s: State, went: Went, mut m: Measure) -> Vec<marrow_plugin.Ac
     [s.panel(m)]
 }
 
-fn State.obey(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+fn State.obey(mut s: State, e: hemogen_plugin.Event, mut m: Measure, mut j: job.Job) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
     match e.run {
         "coverage.run" => if m.stage is .Idle {
-            let out: Vec<marrow_plugin.Act> = [marrow_plugin.Act { verb: "run", run: "panel.reveal", arg: "coverage" }]
+            let out: Vec<hemogen_plugin.Act> = [hemogen_plugin.Act { verb: "run", run: "panel.reveal", arg: "coverage" }]
             out.append_move(s.begin(mut m, mut j))
             out
         } else { [note("Coverage is being measured already")] }
@@ -147,8 +147,8 @@ fn State.obey(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: job.J
             if what.starts_with("${s.root}/") { what = what[(s.root.len() + 1)..what.len()].clone() }
             if what.is_empty() || what.starts_with("/") { return [note("Open a file of this project first")] }
             if s.leave.contains(what) { s.leave.retain { l => l != what } } else { s.leave.push(what) }
-            let out: Vec<marrow_plugin.Act> = []
-            if !write_leave(s.root, s.leave) { out.push(note("Can't write marrow.json")) }
+            let out: Vec<hemogen_plugin.Act> = []
+            if !write_leave(s.root, s.leave) { out.push(note("Can't write hemogen.json")) }
             // What's left out goes from the result at once. What's taken back in needs measuring.
             if s.result is .Some(r) {
                 let now = r.clone()
@@ -164,7 +164,7 @@ fn State.obey(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: job.J
 }
 
 /// Go to the next gap after the caret, or to the next file with one.
-fn State.next(s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> {
+fn State.next(s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.Act> {
     let r = s.result ?? return [note("Nothing is measured yet. Press Shift+F5.")]
     let here = e.path.replace("\\", "/")
     let all: Vec<(str, u64, u64, str)> = []
@@ -181,44 +181,44 @@ fn State.next(s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> {
             break
         }
     }
-    [marrow_plugin.Act { verb: "run", run: "go.place", arg: "${all[to].0}:${all[to].1}:${all[to].2}" }, note("No test runs this part of ${all[to].3}")]
+    [hemogen_plugin.Act { verb: "run", run: "go.place", arg: "${all[to].0}:${all[to].1}:${all[to].2}" }, note("No test runs this part of ${all[to].3}")]
 }
 
 /// Everything there is to show: the panel, and the marks in the file in front.
-fn State.all(mut s: State, m: Measure) -> Vec<marrow_plugin.Act> {
-    let out: Vec<marrow_plugin.Act> = [s.panel(m), s.leaver()]
-    for p in s.shaded { out.push(marrow_plugin.Act { verb: "marks", path: p.clone() }) }
+fn State.all(mut s: State, m: Measure) -> Vec<hemogen_plugin.Act> {
+    let out: Vec<hemogen_plugin.Act> = [s.panel(m), s.leaver()]
+    for p in s.shaded { out.push(hemogen_plugin.Act { verb: "marks", path: p.clone() }) }
     s.shaded.clear()
     out.append_move(s.mark())
     out
 }
 
 /// The command that leaves something out, or counts what's left out again.
-fn State.leaver(s: State) -> marrow_plugin.Act { marrow_plugin.Act { verb: "command", id: "coverage.leave", title: "Coverage: Leave out of coverage", menu: "", offer: ["file", "folder"], lang: "blood", args: s.leave.map { l => "${s.root}/$l" }, text: "Count in coverage again" } }
+fn State.leaver(s: State) -> hemogen_plugin.Act { hemogen_plugin.Act { verb: "command", id: "coverage.leave", title: "Coverage: Leave out of coverage", menu: "", offer: ["file", "folder"], lang: "blood", args: s.leave.map { l => "${s.root}/$l" }, text: "Count in coverage again" } }
 
 /// Mark the file in front: a bar down every block, for what ran and what didn't, and shading on the exact code that
 /// didn't. Once per result, since from then on the editor keeps marks in place as lines come and go.
-fn State.mark(mut s: State) -> Vec<marrow_plugin.Act> {
+fn State.mark(mut s: State) -> Vec<hemogen_plugin.Act> {
     if !s.shade || s.shaded.contains(s.front) { return [] }
-    let marks: Vec<marrow_plugin.Mark> = []
+    let marks: Vec<hemogen_plugin.Mark> = []
     if s.result is .Some(r) {
         for f in r.files {
             if "${s.root}/${f.path}" != s.front || s.newer.contains(f.path) { continue }
-            for b in f.bars { marks.push(marrow_plugin.Mark { line: b.line, end: b.last, tone: if b.ran { "good" } else { "warn" }, outer: true, tip: if b.ran { "Tests run this" } else { "No test runs this" } }) }
-            for g in f.gaps { marks.push(marrow_plugin.Mark { line: g.line, end: g.last, col: g.col, end_col: g.end_col, tone: "warn", shade: true, tip: "No test runs this" }) }
+            for b in f.bars { marks.push(hemogen_plugin.Mark { line: b.line, end: b.last, tone: if b.ran { "good" } else { "warn" }, outer: true, tip: if b.ran { "Tests run this" } else { "No test runs this" } }) }
+            for g in f.gaps { marks.push(hemogen_plugin.Mark { line: g.line, end: g.last, col: g.col, end_col: g.end_col, tone: "warn", shade: true, tip: "No test runs this" }) }
         }
     }
     if marks.is_empty() { return [] }
     s.shaded.push(s.front.clone())
-    [marrow_plugin.Act { verb: "marks", path: s.front.clone(), marks: move marks }]
+    [hemogen_plugin.Act { verb: "marks", path: s.front.clone(), marks: move marks }]
 }
 
-fn State.panel(s: State, m: Measure) -> marrow_plugin.Act {
-    let rows: Vec<marrow_plugin.Row> = []
+fn State.panel(s: State, m: Measure) -> hemogen_plugin.Act {
+    let rows: Vec<hemogen_plugin.Row> = []
     match m.stage {
-        .Idle => if !s.why.is_empty() { rows.push(marrow_plugin.Row { text: s.why.clone(), dot: "bad" }) }
-        .Checking => rows.push(marrow_plugin.Row { text: "Getting the code ready to measure...", dot: "accent" })
-        .Testing => rows.push(marrow_plugin.Row { text: "Running the tests...", dot: "accent" })
+        .Idle => if !s.why.is_empty() { rows.push(hemogen_plugin.Row { text: s.why.clone(), dot: "bad" }) }
+        .Checking => rows.push(hemogen_plugin.Row { text: "Getting the code ready to measure...", dot: "accent" })
+        .Testing => rows.push(hemogen_plugin.Row { text: "Running the tests...", dot: "accent" })
     }
     let badge: str = ""
     let tone: str = ""
@@ -227,21 +227,21 @@ fn State.panel(s: State, m: Measure) -> marrow_plugin.Act {
         let p = percent(ran, lines)
         if r.files.len() > 0 {
             badge = "$p%"
-            rows.push(marrow_plugin.Row { text: "Everything", detail: score(ran, lines), dot: tone_of(p) })
+            rows.push(hemogen_plugin.Row { text: "Everything", detail: score(ran, lines), dot: tone_of(p) })
         }
         if s.worst { s.by_worst(r, mut rows) } else { s.by_folder(r, mut rows) }
-        if r.missed > 0 { rows.push(marrow_plugin.Row { text: "${count(r.missed, "test")} not counted", detail: "only Blood's own interpreter can run ${if r.missed == 1 { "it" } else { "them" }}", tone: "muted" }) }
+        if r.missed > 0 { rows.push(hemogen_plugin.Row { text: "${count(r.missed, "test")} not counted", detail: "only Blood's own interpreter can run ${if r.missed == 1 { "it" } else { "them" }}", tone: "muted" }) }
         let blind: Vec<str> = []
         for f in r.files { for b in f.blind { blind.push(b.clone()) } }
-        if !blind.is_empty() { rows.push(marrow_plugin.Row { text: "${count(blind.len(), "function")} not counted", detail: "can't be measured: ${blind[0]}${if blind.len() > 1 { " and others" } else { "" }}", tone: "muted" }) }
+        if !blind.is_empty() { rows.push(hemogen_plugin.Row { text: "${count(blind.len(), "function")} not counted", detail: "can't be measured: ${blind[0]}${if blind.len() > 1 { " and others" } else { "" }}", tone: "muted" }) }
     }
-    for l in s.leave { rows.push(marrow_plugin.Row { text: l.clone(), detail: "left out", tone: "muted", buttons: [marrow_plugin.Button { label: "Count it", run: "coverage.leave", arg: l.clone() }] }) }
-    marrow_plugin.Act {
+    for l in s.leave { rows.push(hemogen_plugin.Row { text: l.clone(), detail: "left out", tone: "muted", buttons: [hemogen_plugin.Button { label: "Count it", run: "coverage.leave", arg: l.clone() }] }) }
+    hemogen_plugin.Act {
         verb: "panel", id: "coverage", title: "Coverage", slot: "left", rows: move rows, badge: move badge, tone: move tone
         buttons: [
-            if m.stage is .Idle { marrow_plugin.Button { label: "Measure", run: "coverage.run" } } else { marrow_plugin.Button { label: "Stop", run: "coverage.stop" } }
-            marrow_plugin.Button { label: if s.worst { "Show folders" } else { "Worst first" }, run: "coverage.worst" }
-            marrow_plugin.Button { label: if s.shade { "Hide marks" } else { "Show marks" }, run: "coverage.shade" }
+            if m.stage is .Idle { hemogen_plugin.Button { label: "Measure", run: "coverage.run" } } else { hemogen_plugin.Button { label: "Stop", run: "coverage.stop" } }
+            hemogen_plugin.Button { label: if s.worst { "Show folders" } else { "Worst first" }, run: "coverage.worst" }
+            hemogen_plugin.Button { label: if s.shade { "Hide marks" } else { "Show marks" }, run: "coverage.shade" }
         ]
         text: "Press Measure to see which code your tests run, file by file."
     }
@@ -254,7 +254,7 @@ fn score(ran: f64, lines: f64) -> str {
     if ran >= lines - 0.001 { "100%" } else { "${percent(ran, lines)}%   ${count(left, "line")} missed" }
 }
 
-fn State.by_folder(s: State, r: Outcome, mut rows: Vec<marrow_plugin.Row>) {
+fn State.by_folder(s: State, r: Outcome, mut rows: Vec<hemogen_plugin.Row>) {
     let shut: Option<str> = .None
     for n in tree_of(r.files) {
         if shut is .Some(p) && n.path.starts_with("$p/") { continue }
@@ -265,14 +265,14 @@ fn State.by_folder(s: State, r: Outcome, mut rows: Vec<marrow_plugin.Row>) {
         }
         let folded = s.folded.contains(n.path)
         if folded { shut = .Some(n.path.clone()) }
-        rows.push(marrow_plugin.Row {
+        rows.push(hemogen_plugin.Row {
             text: n.name.clone(), detail: score(n.ran, n.lines), dot: tone_of(percent(n.ran, n.lines)), indent: n.depth, open: .Some(!folded), run: "coverage.fold", arg: n.path.clone()
-            buttons: [marrow_plugin.Button { label: "Leave out", run: "coverage.leave", arg: n.path.clone() }]
+            buttons: [hemogen_plugin.Button { label: "Leave out", run: "coverage.leave", arg: n.path.clone() }]
         })
     }
 }
 
-fn State.by_worst(s: State, r: Outcome, mut rows: Vec<marrow_plugin.Row>) {
+fn State.by_worst(s: State, r: Outcome, mut rows: Vec<hemogen_plugin.Row>) {
     let order: Vec<u64> = []
     for i in 0..r.files.len() { if r.files[i].lines - r.files[i].ran > 0.001 { order.push(i) } }
     order.sort_by { a, b => if r.files[a].lines - r.files[a].ran > r.files[b].lines - r.files[b].ran { .Less } else if r.files[a].lines - r.files[a].ran < r.files[b].lines - r.files[b].ran { .Greater } else { a.cmp(b) } }
@@ -280,23 +280,23 @@ fn State.by_worst(s: State, r: Outcome, mut rows: Vec<marrow_plugin.Row>) {
 }
 
 /// A file, and under it the parts no test runs, when it's open.
-fn State.file_row(s: State, f: FileResult, depth: u64, name: str, mut rows: Vec<marrow_plugin.Row>) {
+fn State.file_row(s: State, f: FileResult, depth: u64, name: str, mut rows: Vec<hemogen_plugin.Row>) {
     let open = s.open.contains(f.path)
     let some = !f.gaps.is_empty()
-    rows.push(marrow_plugin.Row {
+    rows.push(hemogen_plugin.Row {
         text: name.clone(), detail: "${score(f.ran, f.lines)}${if s.newer.contains(f.path) { ", changed since" } else { "" }}", dot: tone_of(percent(f.ran, f.lines)), indent: depth, open: if some { .Some(open) } else { .None }
         run: if some { "coverage.open" } else { "go.file" }, arg: if some { f.path.clone() } else { "${s.root}/${f.path}" }
     })
     if !open { return }
     for g in f.gaps {
-        rows.push(marrow_plugin.Row {
+        rows.push(hemogen_plugin.Row {
             text: g.name.clone(), detail: "${if g.line == g.last { "line ${g.line}" } else { "lines ${g.line} to ${g.last}" }}${if g.whole { ", never runs" } else { "" }}   ${g.code}"
             icon: "fn", tone: "warn", indent: depth + 1, run: "go.place", arg: "${s.root}/${f.path}:${g.line}:${g.col}"
         })
     }
 }
 
-// ---- marrow.json ----
+// ---- hemogen.json ----
 
 @derive(std.Json)
 struct ProjectFile { coverage: CoverageFile = CoverageFile {} }
@@ -306,7 +306,8 @@ struct CoverageFile { leave: Vec<str> = [] }
 
 /// The folders this project leaves out, which everyone who works on it shares.
 fn read_leave(root: str) -> Vec<str> needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text("$root/marrow.json") ?? return []
+    // The second is from when this was Marrow. Leaving something else out writes the first.
+    let text = std.sys.Fs.read_text("$root/hemogen.json") ?? std.sys.Fs.read_text("$root/marrow.json") ?? return []
     if (try std.json.decode<ProjectFile>(text)).ok() is .Some(f) { f.coverage.leave.clone() } else { [] }
 }
 
@@ -314,5 +315,5 @@ fn write_leave(root: str, leave: Vec<str>) -> bool needs { std.sys.Fs } {
     let raw = std.json.encode(ProjectFile { coverage: CoverageFile { leave: leave.clone() } })
     let text = std.json.format_pretty(raw) ?? raw.clone()
     text.push("\n")
-    (try std.sys.write_text("$root/marrow.json", text)).is_ok()
+    (try std.sys.write_text("$root/hemogen.json", text)).is_ok()
 }

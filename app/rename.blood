@@ -2,7 +2,7 @@
 ///
 /// `seek.blood` finds the places. This changes them: in files that are open as an edit there, and in the others on disk.
 /// What every file held before is kept, so that all of it can go back at once.
-namespace marrow
+namespace hemogen
 
 /// What a rename changed: each file with its text before and after.
 pub struct Renaming {

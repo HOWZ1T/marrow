@@ -109,12 +109,12 @@ fn slot_tab(p: look.Palette, panel: Panel, on: bool, mut v: ui.View<Msg>) {
     }
 }
 
-fn plugin_button(p: look.Palette, b: marrow_plugin.Button, owner: Option<u64>, i: u64, mut v: ui.View<Msg>) {
+fn plugin_button(p: look.Palette, b: hemogen_plugin.Button, owner: Option<u64>, i: u64, mut v: ui.View<Msg>) {
     look.bar_button(p, i, b.icon, b.label, b.on, Msg.Act { run: b.run.clone(), arg: b.arg.clone(), confirm: b.confirm.clone(), owner }, mut v)
     look.tip(look.Tip { text: b.tip.clone(), run: b.run.clone(), arg: b.arg.clone(), label: b.label.clone(), named: b.icon.is_empty() }, { move m => Msg.Hint(move m) }, mut v)
 }
 
-fn draw_field(p: look.Palette, panel: Panel, f: marrow_plugin.Field, on: bool, width: f32, mut v: ui.View<Msg>) {
+fn draw_field(p: look.Palette, panel: Panel, f: hemogen_plugin.Field, on: bool, width: f32, mut v: ui.View<Msg>) {
     let box = v.style(ui.Style { bg: .Some(p.code_bg), border: .Some(if on { p.accent } else { p.line }), border_w: 1.0, radius: 5.0, clip_children: true })
     let typed = look.ink(mut v, p.text, look.face(13.0))
     let hint = look.ink(mut v, p.faint, look.face(13.0))
@@ -174,7 +174,7 @@ fn draw_rows(s: Panels, by: look.Scroller, p: look.Palette, k: u64, width: f32, 
 
 /// What a row says about itself: the plugin's own words, or all of its text when that doesn't fit. A row that's a place in
 /// the open file says what's there.
-fn row_tip(r: marrow_plugin.Row, room: f32, mut v: ui.View<Msg>) -> look.Tip {
+fn row_tip(r: hemogen_plugin.Row, room: f32, mut v: ui.View<Msg>) -> look.Tip {
     if !r.tip.is_empty() { return look.Tip { text: r.tip.clone() } }
     if r.heading { return look.Tip {} }
     if r.run == "go.line" { return look.Tip { run: r.run.clone(), arg: r.arg.clone() } }
@@ -189,7 +189,7 @@ fn row_tip(r: marrow_plugin.Row, room: f32, mut v: ui.View<Msg>) -> look.Tip {
 }
 
 fn draw_row(panel: Panel, p: look.Palette, i: u64, arrows: bool, mut v: ui.View<Msg>) {
-    let r: view marrow_plugin.Row = panel.rows[i]
+    let r: view hemogen_plugin.Row = panel.rows[i]
     let on = !r.id.is_empty() && r.id == panel.at
     let style = v.style(ui.Style { bg: if on { .Some(p.raised) } else { .None }, hover_bg: .Some(if on { p.raised } else { p.hover }), radius: 5.0, clip_children: true })
     let clip = v.style(ui.Style { clip_children: true })

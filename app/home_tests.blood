@@ -1,4 +1,4 @@
-namespace marrow
+namespace hemogen
 
 /// The start screen over a disk with two projects on it, one of them listed as recent.
 priv fn started() -> App needs { std.sys.Fs } {
@@ -179,14 +179,20 @@ test "settings from before the new name are copied once, plugins and all" {
             std.sys.Fs.make_dir_all("/c/bide/plugins/mine")?
             std.sys.write_text("/c/bide/settings.json", r#"{"font_size": 19}"#)?
             std.sys.write_text("/c/bide/plugins/mine/plugin.json", "{}")?
+            std.sys.Fs.make_dir_all("/c/bide/review/1-x/copy/p")?
+            std.sys.Fs.make_dir_all("/c/bide/review/1-x/store/k2")?
+            std.sys.write_text("/c/bide/review/1-x/proposal.json", r#"{"id": "1-x", "root": "/p", "copy": "/c/bide/review/1-x/copy/p"}"#)?
         }
-        adopt("/c/bide", "/c/marrow")
-        assert load_settings("/c/marrow").0.font_size == 19.0
-        assert std.sys.Fs.exists("/c/marrow/plugins/mine/plugin.json") ?? false
+        adopt("/c/bide", "/c/hemogen")
+        assert load_settings("/c/hemogen").0.font_size == 19.0
+        assert std.sys.Fs.exists("/c/hemogen/plugins/mine/plugin.json") ?? false
         assert std.sys.Fs.exists("/c/bide/settings.json") ?? false
-        assert !(std.sys.Fs.exists("/c/marrow.part") ?? true)
-        let _ = try std.sys.write_text("/c/marrow/settings.json", r#"{"font_size": 11}"#)
-        adopt("/c/bide", "/c/marrow")
-        assert load_settings("/c/marrow").0.font_size == 11.0
+        // An agent's work comes along, in its new place, but not what the checks can make again.
+        assert hemogen.review.all("/c/hemogen/review", "/p").map { p => p.copy.clone() } == ["/c/hemogen/review/1-x/copy/p"]
+        assert !(std.sys.Fs.exists("/c/hemogen/review/1-x/store") ?? true)
+        assert !(std.sys.Fs.exists("/c/hemogen.part") ?? true)
+        let _ = try std.sys.write_text("/c/hemogen/settings.json", r#"{"font_size": 11}"#)
+        adopt("/c/bide", "/c/hemogen")
+        assert load_settings("/c/hemogen").0.font_size == 11.0
     }
 }

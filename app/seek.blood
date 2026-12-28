@@ -4,7 +4,7 @@
 /// Neither lists the exact places, so those come from reading the code (`parts/naming`), and where a name alone can't tell,
 /// the server is asked about each. All of that takes a moment, so it goes in steps: each one asks something, and the answer
 /// comes in between frames, by way of `guide.blood`.
-namespace marrow
+namespace hemogen
 
 @derive(Copy, Eq)
 pub enum Want { Definition, Usages, Rename }
@@ -188,7 +188,7 @@ fn App.found(mut a: App, t: Target) needs { std.sys.Fs } {
 
 fn App.found_member(mut a: App, t: Target) needs { std.sys.Fs } {
     let s = a.desk.seek.clone() ?? return
-    if s.want is .Definition { a.arrive(t.path, t.line, t.col) } else if s.want is .Rename { a.give_up("Marrow can't rename fields and variants yet. Find usages lists where ${s.word.text} is.") } else { a.by_name(t) }
+    if s.want is .Definition { a.arrive(t.path, t.line, t.col) } else if s.want is .Rename { a.give_up("Hemogen can't rename fields and variants yet. Find usages lists where ${s.word.text} is.") } else { a.by_name(t) }
 }
 
 /// The server doesn't know. Go by the name, in the whole project.
@@ -377,7 +377,7 @@ fn App.finish(mut a: App) needs { std.sys.Fs } {
 /// List the places in the Usages panel, by file.
 fn App.show_usages(mut a: App, s: Seek) needs { std.sys.Fs } {
     let t = s.target.clone() ?? return
-    let rows: Vec<marrow_plugin.Row> = []
+    let rows: Vec<hemogen_plugin.Row> = []
     let last: str = ""
     let lines: Vec<str> = []
     let uses: u64 = 0
@@ -387,12 +387,12 @@ fn App.show_usages(mut a: App, s: Seek) needs { std.sys.Fs } {
             lines = textbuf.split_lines(a.text_of(last) ?? "")
             let n: u64 = 0
             for o in s.maybe { if o.path == last { n += 1 } }
-            rows.push(marrow_plugin.Row { id: last.clone(), text: a.short_of(last), detail: "$n", heading: true })
+            rows.push(hemogen_plugin.Row { id: last.clone(), text: a.short_of(last), detail: "$n", heading: true })
         }
         let own = m.path == t.path && m.word.line == t.line && m.word.from == t.col
         if !own { uses += 1 }
         let line = if m.word.line < lines.len() { lines[m.word.line].trim().clone() } else { "" }
-        rows.push(marrow_plugin.Row { text: words.shorten(line, 200), detail: if own { "${m.word.line + 1}, defined here" } else { "${m.word.line + 1}" }, indent: 1, icon: if own { "pencil" } else { "" }, tone: if own { "accent" } else { "" }, run: "go.place", arg: "${m.path}:${m.word.line + 1}:${m.word.from + 1}" })
+        rows.push(hemogen_plugin.Row { text: words.shorten(line, 200), detail: if own { "${m.word.line + 1}, defined here" } else { "${m.word.line + 1}" }, indent: 1, icon: if own { "pencil" } else { "" }, tone: if own { "accent" } else { "" }, run: "go.place", arg: "${m.path}:${m.word.line + 1}:${m.word.from + 1}" })
     }
     let name = if t.name.is_empty() { s.word.text.clone() } else { t.name.clone() }
     for k in 0..a.desk.panels.list.len() {

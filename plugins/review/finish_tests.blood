@@ -1,5 +1,5 @@
 /// Commits and points to go back to, in a real folder with a real Git.
-namespace marrow.review
+namespace hemogen.review
 
 priv fn git_says(root: str, args: Vec<str>) -> str needs { std.sys.Process } {
     let all: Vec<str> = ["-c", "core.quotePath=false"]

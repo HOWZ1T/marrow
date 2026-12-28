@@ -1,5 +1,5 @@
 /// Asking `blood`, and putting what it says in fewer words.
-namespace marrow.tools
+namespace hemogen.tools
 
 struct Ran { ok: bool, out: str, err: str }
 
@@ -81,10 +81,10 @@ fn run_tests(folder: str, names: Vec<str>, more: bool) -> Said needs { std.sys.F
 }
 
 fn read_test(r: Ran, folder: str) -> Said needs { std.sys.Fs } {
-    let t = marrow.review.read_run(r.out) ?? return why(r)
+    let t = hemogen.review.read_run(r.out) ?? return why(r)
     if t.picked == 0 { return no("There are no such tests") }
     let real: Vec<str> = []
-    let broken: Vec<marrow.review.Refusal> = []
+    let broken: Vec<hemogen.review.Refusal> = []
     for f in t.refusals { if f.is_real() { real.push(f.name.clone()) } else { broken.push(f.clone()) } }
     let out = "${t.passed} passed, ${t.failed} failed"
     if !broken.is_empty() { out.push(", ${broken.len()} can't run because of a problem") }
@@ -95,7 +95,7 @@ fn read_test(r: Ran, folder: str) -> Said needs { std.sys.Fs } {
         if o.stop == "Complete" { continue }
         out.push("\nFAILED ${c.name}\n  ${if o.detail.is_empty() { o.stop.clone() } else { o.detail.replace("\n", "\n  ") }}\n")
         if o.seed is .Some(n) { out.push("  with seed $n\n") }
-        let k = marrow.review.Kept { token: "", values: marrow.review.named(marrow.review.values_in(o), marrow.review.test_text(folder, c.name)) }
+        let k = hemogen.review.Kept { token: "", values: hemogen.review.named(hemogen.review.values_in(o), hemogen.review.test_text(folder, c.name)) }
         if !k.values.is_empty() { out.push("  with ${k.input()}\n") }
         for text in [o.stdout.clone(), o.stderr.clone()] { if !text.trim().is_empty() { out.push("  it said: ${text.trim().replace("\n", "\n  ")}\n") } }
         let token = if o.reduced.is_empty() { o.original.clone() } else { o.reduced.clone() }
@@ -123,7 +123,7 @@ fn read_test(r: Ran, folder: str) -> Said needs { std.sys.Fs } {
 /// Run a test on one input that it failed on.
 fn replay(folder: str, token: str) -> Said needs { std.sys.Fs, std.sys.Process } {
     let r = blood(folder, ["test", "--engine", "vm", "--json", "--replay", token.clone()], 120)
-    let t = marrow.review.read_run(r.out) ?? return why(r)
+    let t = hemogen.review.read_run(r.out) ?? return why(r)
     if t.passed == 1 { return yes("It passes on that input now.") }
     read_test(r, folder)
 }

@@ -1,6 +1,6 @@
 /// The modules under `parts` hold state and draw it. Only the shell, in `app`, touches files and programs, and
 /// only it knows about every module.
-namespace marrow
+namespace hemogen
 
 /// What each module may use, besides Blood's own packages.
 const MAY_USE: [(str, str); 11] = [
@@ -10,15 +10,15 @@ const MAY_USE: [(str, str); 11] = [
     ("look", "")
     ("pageview", "look page")
     ("commands", "look words")
-    ("project", "marrow_plugin outline textbuf words")
-    ("editor", "look marrow_plugin outline page pageview textbuf words")
-    ("panels", "look marrow_plugin page pageview settings words")
+    ("project", "hemogen_plugin outline textbuf words")
+    ("editor", "look hemogen_plugin outline page pageview textbuf words")
+    ("panels", "look hemogen_plugin page pageview settings words")
     ("terminal", "look words")
     ("start", "commands look settings words")
 ]
 
 /// What reaches past a module's own memory.
-const OUTSIDE: [str; 5] = ["std.sys.", "std.net.", "ui.desktop.", "ui.app.", "marrow."]
+const OUTSIDE: [str; 5] = ["std.sys.", "std.net.", "ui.desktop.", "ui.app.", "hemogen."]
 
 /// The code of a line, without its comment or what's in quotes.
 priv fn code_of_line(line: str) -> str {

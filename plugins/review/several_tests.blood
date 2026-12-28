@@ -1,5 +1,5 @@
 /// One task in two projects, in real folders with a real Git and a real `blood`.
-namespace marrow.review
+namespace hemogen.review
 
 priv fn ats(list: Vec<str>) -> Vec<str> { lay_out(list).map { q => q.at.clone() } }
 
@@ -93,7 +93,7 @@ priv fn case_two(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.
     }
     assert !t.gate.bad() && t.gate.passed == 1 && t.gate.trouble.is_empty()
 
-    // One without the other is no good, and Marrow knows which other.
+    // One without the other is no good, and Hemogen knows which other.
     let one = [Pick { id: list[0].id.clone() }].to_vec()
     let said = try_out(home, d.p, plan_accept(home, d.p, list, one, false))?
     assert !said.is_empty() && said[0].contains("till/lib.blood")

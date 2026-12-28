@@ -1,5 +1,5 @@
 /// The plugin itself: hears what happens in the IDE, runs `git`, and says what to show.
-namespace marrow.git
+namespace hemogen.git
 
 /// More rows than this in one group would only slow things down.
 const MANY: u64 = 500
@@ -39,12 +39,12 @@ fn git(dir: str, args: [str], budget: u64) -> Ran needs { std.sys.Process } {
 
 fn Repo.git(r: Repo, args: [str]) -> Ran needs { std.sys.Process } { git(r.top, args, QUICK) }
 
-fn tell(a: marrow_plugin.Act) needs { std.sys.Stdio } { marrow_plugin.send(a) }
-fn note(text: str) needs { std.sys.Stdio } { tell(marrow_plugin.Act { verb: "note", text: text.clone() }) }
+fn tell(a: hemogen_plugin.Act) needs { std.sys.Stdio } { hemogen_plugin.send(a) }
+fn note(text: str) needs { std.sys.Stdio } { tell(hemogen_plugin.Act { verb: "note", text: text.clone() }) }
 
 /// Answer the IDE until it closes the pipe.
 pub fn serve() needs { std.sys.Stdio, std.sys.Process, std.sys.Fs } {
-    let port = marrow_plugin.Port.new()
+    let port = hemogen_plugin.Port.new()
     let r = Repo {}
     while port.next() is .Some(e) {
         match e.on {
@@ -84,7 +84,7 @@ fn add_commands() needs { std.sys.Stdio } {
         ("git.refresh", "Git: Refresh", "")
         ("git.init", "Git: Create a repository here", "")
     ]
-    for c in list { tell(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Git", offer: match c.0 { "git.diff-file" => ["file", "tab", "code"], "git.stage-file" => ["file", "tab"], _ => [] } }) }
+    for c in list { tell(hemogen_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Git", offer: match c.0 { "git.diff-file" => ["file", "tab", "code"], "git.stage-file" => ["file", "tab"], _ => [] } }) }
 }
 
 fn Repo.find(mut r: Repo) needs { std.sys.Process } {
@@ -101,10 +101,10 @@ fn Repo.refresh(mut r: Repo) needs { std.sys.Stdio, std.sys.Process } {
     if !r.found {
         r.status = Status {}
         r.log = []
-        tell(marrow_plugin.Act { verb: "panel", id: "git", title: "Git", slot: "bottom", text: r.trouble.clone()
-            buttons: if r.trouble.starts_with("Can't") { [] } else { [marrow_plugin.Button { label: "Create repository", run: "git.init" }] } })
-        tell(marrow_plugin.Act { verb: "status", id: "branch" })
-        tell(marrow_plugin.Act { verb: "paths" })
+        tell(hemogen_plugin.Act { verb: "panel", id: "git", title: "Git", slot: "bottom", text: r.trouble.clone()
+            buttons: if r.trouble.starts_with("Can't") { [] } else { [hemogen_plugin.Button { label: "Create repository", run: "git.init" }] } })
+        tell(hemogen_plugin.Act { verb: "status", id: "branch" })
+        tell(hemogen_plugin.Act { verb: "paths" })
         return
     }
     let got = r.git(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"])
@@ -119,26 +119,26 @@ fn Repo.refresh(mut r: Repo) needs { std.sys.Stdio, std.sys.Process } {
 
 fn Repo.show(r: Repo) needs { std.sys.Stdio } {
     let s: view Status = r.status
-    let rows: Vec<marrow_plugin.Row> = []
+    let rows: Vec<hemogen_plugin.Row> = []
     add_group(mut rows, "Conflicts", s.conflicts, "w", [("Mark resolved", "git.stage", "")])
     add_group(mut rows, "Staged", s.staged, "s", [("Unstage", "git.unstage", "")])
     add_group(mut rows, "Changes", s.changes, "w", [("Discard", "git.discard", "Discard your changes to this file? This can't be undone. Press Discard again to go ahead."), ("Stage", "git.stage", "")])
     add_group(mut rows, "Untracked", s.untracked, "n", [("Delete", "git.delete", "Delete this file? Git has no copy of it. Press Delete again to go ahead."), ("Stage", "git.stage", "")])
     if r.log.len() > 0 {
-        rows.push(marrow_plugin.Row { id: "log", text: "Recent commits", heading: true })
-        for c in r.log { rows.push(marrow_plugin.Row { text: c.subject.clone(), mark: c.hash.clone(), tone: "faint", detail: c.about.clone(), indent: 1, run: "git.show", arg: c.hash.clone() }) }
+        rows.push(hemogen_plugin.Row { id: "log", text: "Recent commits", heading: true })
+        for c in r.log { rows.push(hemogen_plugin.Row { text: c.subject.clone(), mark: c.hash.clone(), tone: "faint", detail: c.about.clone(), indent: 1, run: "git.show", arg: c.hash.clone() }) }
     }
     let count = s.conflicts.len() + s.staged.len() + s.changes.len() + s.untracked.len()
-    let buttons: Vec<marrow_plugin.Button> = []
-    if s.changes.len() + s.untracked.len() > 0 { buttons.push(marrow_plugin.Button { label: "Stage all", run: "git.stage-all" }) }
-    buttons.push(marrow_plugin.Button { label: "Pull", run: "git.pull" })
-    buttons.push(marrow_plugin.Button { label: "Push", run: "git.push" })
+    let buttons: Vec<hemogen_plugin.Button> = []
+    if s.changes.len() + s.untracked.len() > 0 { buttons.push(hemogen_plugin.Button { label: "Stage all", run: "git.stage-all" }) }
+    buttons.push(hemogen_plugin.Button { label: "Pull", run: "git.pull" })
+    buttons.push(hemogen_plugin.Button { label: "Push", run: "git.push" })
     let n = s.staged.len()
     let hint: str = if n == 0 { "Stage changes, then type a message here to commit them" } else if n == 1 { "Message, then Enter to commit 1 staged file" } else { "Message, then Enter to commit $n staged files" }
-    tell(marrow_plugin.Act {
+    tell(hemogen_plugin.Act {
         verb: "panel", id: "git", title: "Git", slot: "bottom", rows: move rows, buttons: move buttons
         badge: if count > 0 { "$count" } else { "" }, tone: if s.conflicts.len() > 0 { "bad" } else { "" }
-        field: .Some(marrow_plugin.Field { hint: move hint, run: "git.commit" }), text: "Nothing has changed"
+        field: .Some(hemogen_plugin.Field { hint: move hint, run: "git.commit" }), text: "Nothing has changed"
     })
     let branch: str = if s.branch == "(detached)" { "No branch" } else { s.branch.clone() }
     let tip: str = if s.branch == "(detached)" { "This isn't the end of any branch" } else { "The branch you're on" }
@@ -146,30 +146,30 @@ fn Repo.show(r: Repo) needs { std.sys.Stdio } {
     if s.behind > 0 { tip.push("\n${commits(s.behind)} to pull") }
     if s.ahead > 0 { branch.push(" ↑${s.ahead}") }
     if s.behind > 0 { branch.push(" ↓${s.behind}") }
-    tell(marrow_plugin.Act { verb: "status", id: "branch", text: move branch, run: "show.git", tip: move tip })
-    let paths: Vec<marrow_plugin.Mark> = []
+    tell(hemogen_plugin.Act { verb: "status", id: "branch", text: move branch, run: "show.git", tip: move tip })
+    let paths: Vec<hemogen_plugin.Mark> = []
     for list in [s.staged.clone(), s.changes.clone(), s.untracked.clone(), s.conflicts.clone()] {
-        for c in list { paths.push(marrow_plugin.Mark { path: r.full(c.path), tone: tone_of(c.code), tip: state_of(c.code) }) }
+        for c in list { paths.push(hemogen_plugin.Mark { path: r.full(c.path), tone: tone_of(c.code), tip: state_of(c.code) }) }
     }
-    tell(marrow_plugin.Act { verb: "paths", marks: move paths })
+    tell(hemogen_plugin.Act { verb: "paths", marks: move paths })
 }
 
 fn commits(n: u64) -> str { if n == 1 { "1 commit" } else { "$n commits" } }
 
-fn add_group(mut rows: Vec<marrow_plugin.Row>, name: str, list: Vec<Change>, side: str, buttons: [(str, str, str)]) {
+fn add_group(mut rows: Vec<hemogen_plugin.Row>, name: str, list: Vec<Change>, side: str, buttons: [(str, str, str)]) {
     if list.is_empty() { return }
-    rows.push(marrow_plugin.Row { id: name.clone(), text: name.clone(), detail: "${list.len()}", heading: true })
+    rows.push(hemogen_plugin.Row { id: name.clone(), text: name.clone(), detail: "${list.len()}", heading: true })
     let shown: u64 = 0
     for c in list {
         if shown == MANY {
-            rows.push(marrow_plugin.Row { text: "and ${list.len() - MANY} more", tone: "muted", indent: 1 })
+            rows.push(hemogen_plugin.Row { text: "and ${list.len() - MANY} more", tone: "muted", indent: 1 })
             break
         }
         shown += 1
         let (file, folder) = split_path(c.path)
-        let own: Vec<marrow_plugin.Button> = []
-        for b in buttons { own.push(marrow_plugin.Button { label: b.0.clone(), run: b.1.clone(), arg: c.path.clone(), confirm: b.2.clone() }) }
-        rows.push(marrow_plugin.Row {
+        let own: Vec<hemogen_plugin.Button> = []
+        for b in buttons { own.push(hemogen_plugin.Button { label: b.0.clone(), run: b.1.clone(), arg: c.path.clone(), confirm: b.2.clone() }) }
+        rows.push(hemogen_plugin.Row {
             text: move file, detail: move folder, mark: c.code.clone(), tone: tone_of(c.code), indent: 1, tip: "${c.path}\n${state_of(c.code)}"
             run: if side == "n" { "git.open" } else { "git.diff" }, arg: if side == "n" { c.path.clone() } else { "$side${c.path}" }, buttons: move own
         })
@@ -180,7 +180,7 @@ fn add_group(mut rows: Vec<marrow_plugin.Row>, name: str, list: Vec<Change>, sid
 fn Repo.mark_file(r: Repo) needs { std.sys.Stdio, std.sys.Process } {
     if r.file.is_empty() || !r.found || !r.file.starts_with(r.top) { return }
     let got = r.git(["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--", r.file.clone()])
-    tell(marrow_plugin.Act { verb: "marks", path: r.file.clone(), marks: read_hunks(got.out) })
+    tell(hemogen_plugin.Act { verb: "marks", path: r.file.clone(), marks: read_hunks(got.out) })
 }
 
 fn first_line(text: str) -> str {
@@ -195,7 +195,7 @@ fn Repo.change(mut r: Repo, args: [str], done: str) -> bool needs { std.sys.Stdi
         let said = if got.err.trim().is_empty() { got.out.clone() } else { got.err.clone() }
         note(first_line(said))
         // One line can't hold what a hook or a refused push has to say.
-        if said.trim().split("\n").len() > 1 { tell(marrow_plugin.Act { verb: "show", id: "output", title: "git ${args[0]}", text: move said }) }
+        if said.trim().split("\n").len() > 1 { tell(hemogen_plugin.Act { verb: "show", id: "output", title: "git ${args[0]}", text: move said }) }
     }
     r.refresh()
     r.mark_file()
@@ -213,7 +213,7 @@ fn Repo.diff(r: Repo, path: str, staged: bool) needs { std.sys.Stdio, std.sys.Pr
         note("$file has no changes")
         return
     }
-    tell(marrow_plugin.Act { verb: "show", id: "diff:$staged:$path", title: if staged { "$file (staged)" } else { "$file (changes)" }, lang: "diff", text: got.out.clone() })
+    tell(hemogen_plugin.Act { verb: "show", id: "diff:$staged:$path", title: if staged { "$file (staged)" } else { "$file (changes)" }, lang: "diff", text: got.out.clone() })
 }
 
 /// The open file from the top of the repository, if it's in there.
@@ -222,7 +222,7 @@ fn Repo.here(r: Repo, full: str) -> Option<str> {
     .Some(full[(r.top.len() + 1)..full.len()].clone())
 }
 
-fn Repo.obey(mut r: Repo, e: marrow_plugin.Event) needs { std.sys.Stdio, std.sys.Process, std.sys.Fs } {
+fn Repo.obey(mut r: Repo, e: hemogen_plugin.Event) needs { std.sys.Stdio, std.sys.Process, std.sys.Fs } {
     if e.run == "git.init" {
         if r.found {
             note("There's already a repository here")
@@ -254,9 +254,9 @@ fn Repo.obey(mut r: Repo, e: marrow_plugin.Event) needs { std.sys.Stdio, std.sys
             .Some(path) => { let _ = r.change(["add", "-A", "--", path.clone()], "Staged $path") }
             .None => note("Open a file from this repository first")
         }
-        "git.discard" => if r.change(["restore", "--", e.arg.clone()], "Discarded changes to ${e.arg}") { tell(marrow_plugin.Act { verb: "reload" }) }
-        "git.delete" => if r.change(["clean", "-f", "-q", "--", e.arg.clone()], "Deleted ${e.arg}") { tell(marrow_plugin.Act { verb: "reload" }) }
-        "git.open" => tell(marrow_plugin.Act { verb: "run", run: "go.file", arg: r.full(e.arg) })
+        "git.discard" => if r.change(["restore", "--", e.arg.clone()], "Discarded changes to ${e.arg}") { tell(hemogen_plugin.Act { verb: "reload" }) }
+        "git.delete" => if r.change(["clean", "-f", "-q", "--", e.arg.clone()], "Deleted ${e.arg}") { tell(hemogen_plugin.Act { verb: "reload" }) }
+        "git.open" => tell(hemogen_plugin.Act { verb: "run", run: "go.file", arg: r.full(e.arg) })
         "git.diff" => if e.arg.len() > 1 { r.diff(e.arg[1..e.arg.len()].clone(), e.arg.starts_with("s")) }
         "git.diff-file" => match r.here(if e.arg.is_empty() { e.path } else { e.arg }) {
             .Some(path) => r.diff(path, false)
@@ -264,12 +264,12 @@ fn Repo.obey(mut r: Repo, e: marrow_plugin.Event) needs { std.sys.Stdio, std.sys
         }
         "git.show" => {
             let got = r.git(["show", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", "-p", e.arg.clone()])
-            tell(marrow_plugin.Act { verb: "show", id: "commit:${e.arg}", title: e.arg.clone(), lang: "diff", text: got.out.clone() })
+            tell(hemogen_plugin.Act { verb: "show", id: "commit:${e.arg}", title: e.arg.clone(), lang: "diff", text: got.out.clone() })
         }
         "git.commit" => r.commit(e.arg.trim())
         "git.pull" => {
             note("Pulling")
-            if r.change(["pull", "--ff-only"], "Pulled") { tell(marrow_plugin.Act { verb: "reload" }) }
+            if r.change(["pull", "--ff-only"], "Pulled") { tell(hemogen_plugin.Act { verb: "reload" }) }
         }
         "git.push" => {
             note("Pushing")
@@ -284,7 +284,7 @@ fn Repo.obey(mut r: Repo, e: marrow_plugin.Event) needs { std.sys.Stdio, std.sys
 
 fn Repo.commit(mut r: Repo, message: str) needs { std.sys.Stdio, std.sys.Process } {
     if message.is_empty() {
-        tell(marrow_plugin.Act { verb: "run", run: "panel.type", arg: "git" })
+        tell(hemogen_plugin.Act { verb: "run", run: "panel.type", arg: "git" })
         note("Type a message, then press Enter to commit")
         return
     }
@@ -293,7 +293,7 @@ fn Repo.commit(mut r: Repo, message: str) needs { std.sys.Stdio, std.sys.Process
         return
     }
     let (line, _) = split_first(message)
-    if r.change(["commit", "-m", message.clone()], "Committed: $line") { tell(marrow_plugin.Act { verb: "clear", id: "git" }) }
+    if r.change(["commit", "-m", message.clone()], "Committed: $line") { tell(hemogen_plugin.Act { verb: "clear", id: "git" }) }
 }
 
 fn split_first(text: str) -> (str, str) {

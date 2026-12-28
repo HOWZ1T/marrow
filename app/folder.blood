@@ -1,5 +1,5 @@
 /// Reading the project's folder.
-namespace marrow
+namespace hemogen
 
 const SKIP: [str; 5] = [".git", ".blood", "target", "node_modules", ".DS_Store"]
 

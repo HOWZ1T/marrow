@@ -3,9 +3,9 @@
 ///
 /// These tools only look, except for answering notes. An agent's own shell can do more, and asks for leave first. That's why
 /// `test` runs nothing that could reach the real machine: this program isn't inside whatever sandbox the agent has.
-namespace marrow.tools
+namespace hemogen.tools
 
-const ABOUT: str = "Tools for this Blood project, from the Marrow editor. Use `guide` when you aren't sure how something is written in Blood or what a refusal means, `definition` and `users` in place of searching files, and `check` and `test` after a change. The person reviews your changes in Marrow. When their notes reach you, answer each one with `answer_note`."
+const ABOUT: str = "Tools for this Blood project, from the Hemogen editor. Use `guide` when you aren't sure how something is written in Blood or what a refusal means, `definition` and `users` in place of searching files, and `check` and `test` after a change. The person reviews your changes in Hemogen. When their notes reach you, answer each one with `answer_note`."
 
 /// A folder the tools work in.
 pub struct Place {
@@ -20,14 +20,14 @@ pub struct State {
     guide: Guide = Guide {}
 }
 
-fn me() -> mcp.Server { mcp.Server { name: "marrow", title: "Marrow", version: "0.2.0", about: ABOUT } }
+fn me() -> mcp.Server { mcp.Server { name: "hemogen", title: "Hemogen", version: "0.2.0", about: ABOUT } }
 
 pub fn serve(folders: Vec<str>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let full: Vec<str> = []
     let given: Vec<str> = if folders.is_empty() { ["."] } else { folders.clone() }
     for f in given { full.push(if std.path.is_abs(f) { f.clone() } else { (std.path.resolve(f) ?? f.clone()).replace("\\\\?\\", "") }) }
     let s = State { places: places(full) }
-    let port = marrow_plugin.Port.new()
+    let port = hemogen_plugin.Port.new()
     while port.line() is .Some(line) {
         let out = s.hear(line)
         if out.is_empty() { continue }
@@ -42,7 +42,7 @@ pub fn places(folders: Vec<str>) -> Vec<Place> needs { std.sys.Fs } {
     for f in folders {
         let folder = f.replace("\\", "/")
         while folder.len() > 1 && folder.ends_with("/") { folder = folder[0..(folder.len() - 1)].clone() }
-        let name = marrow.review.leaf(folder)
+        let name = hemogen.review.leaf(folder)
         // Two projects can have a name in common.
         let n: u64 = 1
         for p in out { if p.name == name || p.name.starts_with("$name ") { n += 1 } }
@@ -58,8 +58,8 @@ priv fn proposal_of(folder: str) -> str needs { std.sys.Fs } {
     let cut = folder.rfind("/copy/") ?? return ""
     let home = folder[0..cut].clone()
     let rest = folder[(cut + 6)..folder.len()].clone()
-    let p = (try std.json.decode<marrow.review.Proposal>(std.sys.Fs.read_text("$home/proposal.json") ?? "")).ok() ?? return ""
-    if (if p.parts.is_empty() { marrow.review.leaf(p.copy) == rest } else { p.parts.any { q => q.at == rest } }) { home } else { "" }
+    let p = (try std.json.decode<hemogen.review.Proposal>(std.sys.Fs.read_text("$home/proposal.json") ?? "")).ok() ?? return ""
+    if (if p.parts.is_empty() { hemogen.review.leaf(p.copy) == rest } else { p.parts.any { q => q.at == rest } }) { home } else { "" }
 }
 
 /// The answer to a line, or nothing when it needs none.

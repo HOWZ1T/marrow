@@ -2,7 +2,7 @@ This is a Blood workspace (`workspace.blood`, with a `package.blood` in each mem
 Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics.
 Run `blood check` and `blood test` after edits (both auto-sync disk).
 
-Marrow is Model, View, Update, in modules:
+Hemogen is Model, View, Update, in modules:
 
 - Each folder in `parts/` is one module: its own state, messages, `update` and view, or just data. A module never touches
   files or other programs, and names no other module than the ones in its `package.blood`. A test in
@@ -28,16 +28,16 @@ Then:
   (`app/guide.blood`) brings the answer between frames. `naming.read` finds the names in code, and only the server or
   `--callers` may say that two are the same. The server doesn't know fields and variants, so those go by name and say so.
 - Panels are rows of data (`parts/panels`). There's one renderer for all of them.
-- A new message or field for plugins goes in `libs/marrow_plugin/wire.blood` and `PLUGINS.md` together.
+- A new message or field for plugins goes in `libs/hemogen_plugin/wire.blood` and `PLUGINS.md` together.
 - `plugins/review` never runs or trusts anything in a proposal's copy: not its Git repository, hooks or settings. It reads
-  files, follows no links, and compares with Marrow's own `base`. With a copy open as the project (`App.is_copy`), programs and the
+  files, follows no links, and compares with Hemogen's own `base`. With a copy open as the project (`App.is_copy`), programs and the
   Git plugin stay off. Its tests run with `--engine vm`, where `blood` turns away any that could reach the real machine, and
   `--db` keeps `blood`'s files out of the copy (`App.safe_store`), or the agent could plant results there.
 - Every decision in `plugins/review` is a `Plan` first, worked out in full and tried in a copy, and `carry_out` is the only
   code that writes to the user's files. `take.blood` moves pieces between texts and touches no disk.
 - `bundle.blood` joins constants that stand together into one piece to look at. `State.pieces` are what's shown, and `State.raw` what's
   there: `expand` turns what's picked into raw pieces before anything is planned.
-- The user's own edits in a copy (`fixes.blood`) are told from the agent's by Marrow's `saved` event alone. The review plugin is the
+- The user's own edits in a copy (`fixes.blood`) are told from the agent's by Hemogen's `saved` event alone. The review plugin is the
   only one that writes `fixes.json`. The agents plugin reads it, and says `review.fixes-told` once it has passed them on.
 - A contract (`plugins/review/contract.blood`) compares what definitions look like from outside, by `head_of`, never their bodies.
   Its stage decides what the review page offers: nothing can be accepted while it's `asked`.
@@ -52,13 +52,13 @@ Then:
 - A note's place is a `Spot`: a piece, its lines and the code on them, so that it's found again after the code moves. Notes reach
   the agent as text that starts with the round's number (`Notes.send`), and `answers` reads the replies. The review plugin runs
   `agents.tell`, and the agents plugin answers with `review.heard` when the turn is over, however it ended.
-- `plugins/coverage` never touches the project, except for `marrow.json`. It marks a copy in Marrow's own folder. Markers
-  never add a line, so a line in the copy is the same line in the project. When Marrow starts with `MARROW_CC` set, it's
+- `plugins/coverage` never touches the project, except for `hemogen.json`. It marks a copy in Hemogen's own folder. Markers
+  never add a line, so a line in the copy is the same line in the project. When Hemogen starts with `HEMOGEN_CC` set, it's
   acting as `blood`'s C compiler, and has to pass on everything it isn't there to change.
 - `plugins/agents` never waits for an agent. The shell runs the agent's program and passes on its lines (`Crew.listen`),
   `Agent.hear` says what they mean, and answers collect in `Agent.out`. `live.blood` reads and writes nothing, so its tests
   are a conversation in text. An agent only ever works in a proposal's copy.
-- `plugins/tools` is `marrow --tools`, which an agent starts for itself. It runs outside the agent's sandbox, so a tool may only
+- `plugins/tools` is `hemogen --tools`, which an agent starts for itself. It runs outside the agent's sandbox, so a tool may only
   look: nothing in it writes to a project, and tests run with `--engine vm`, where `blood` turns away any that could reach the
   real machine. Pass names to `blood` only after `fits`. An answer to a note goes through the `answers` folder, since only the
   review plugin writes `notes.json`.
@@ -83,5 +83,5 @@ Then:
 - Pixel loops in `parts/glass/paint.blood` run 30 times a second. Measure before and after a change to them.
 - The start screen (`parts/start`, `app/home.blood`) has no project behind it: `a.project.root` is empty until one opens.
 - A new symbol goes in `parts/look/icons.blood` and in the list in `PLUGINS.md`.
-- `pkg/` is Blood's own code, copied in so that Windows can build it. Don't edit it. `blood test marrow` and `blood lint marrow` skip it.
+- `pkg/` is Blood's own code, copied in so that Windows can build it. Don't edit it. `blood test hemogen` and `blood lint hemogen` skip it.
 - Red is the brand and orange is an error, never the other way around (`brand/README.md`). `parts/look/logo_shapes.blood` is generated by `brand/shapes.py`.

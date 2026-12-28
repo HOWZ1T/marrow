@@ -40,11 +40,11 @@ pub struct Panel {
     /// The plugin it belongs to. The IDE's own have none.
     owner: Option<u64> = .None
     slot: settings.Slot
-    rows: Vec<marrow_plugin.Row> = []
+    rows: Vec<hemogen_plugin.Row> = []
     /// Formatted text, in place of rows. Then `top` is in points.
     page: Vec<page.Block> = []
-    buttons: Vec<marrow_plugin.Button> = []
-    field: Option<marrow_plugin.Field> = .None
+    buttons: Vec<hemogen_plugin.Button> = []
+    field: Option<hemogen_plugin.Field> = .None
     /// The shell draws what's in it.
     own: bool = false
     /// Said when there are no rows.
@@ -219,7 +219,7 @@ pub fn Panels.show(mut s: Panels, mut layout: settings.Layout, id: str) {
 
 /// Do what a plugin asks, when it's about panels. Returns whether the list of panels changed, or nothing for
 /// anything else.
-pub fn Panels.take(mut s: Panels, owner: u64, act: marrow_plugin.Act) -> Option<bool> {
+pub fn Panels.take(mut s: Panels, owner: u64, act: hemogen_plugin.Act) -> Option<bool> {
     match act.verb {
         "panel" => .Some(s.put(owner, act))
         "remove" => {
@@ -241,7 +241,7 @@ pub fn Panels.drop_owner(mut s: Panels, owner: u64) {
 }
 
 /// Add or change a plugin's panel. Returns whether its name changed, because that names a command too.
-priv fn Panels.put(mut s: Panels, i: u64, act: marrow_plugin.Act) -> bool {
+priv fn Panels.put(mut s: Panels, i: u64, act: hemogen_plugin.Act) -> bool {
     let at: Option<u64> = .None
     for k in 0..s.list.len() { if s.list[k].id == act.id { at = .Some(k) } }
     if at is .Some(k) && s.list[k].owner != .Some(i) { return false }

@@ -1,5 +1,5 @@
 /// What the start screen needs from the disk. It shows when no project is open, and over an open one when asked for.
-namespace marrow
+namespace hemogen
 
 @derive(std.Json)
 struct RecentFile { projects: Vec<start.Recent> = [] }

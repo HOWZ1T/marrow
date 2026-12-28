@@ -2,7 +2,7 @@
 ///
 /// Just before an agent begins on something you said, what's different in its copy is kept: each changed file, and the start it
 /// was compared with. Going back is a decision like any other, so it can be undone.
-namespace marrow.review
+namespace hemogen.review
 
 /// How many are kept.
 const ROUNDS: u64 = 20

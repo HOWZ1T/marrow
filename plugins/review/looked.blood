@@ -1,5 +1,5 @@
 /// What you've already looked at, so that a review can show only what's new.
-namespace marrow.review
+namespace hemogen.review
 
 /// One piece as it was when you marked it as seen.
 @derive(std.Json)
@@ -75,7 +75,7 @@ pub fn read_pieces(home: str, p: Proposal, list: Vec<Change>) -> Vec<Piece> need
     let all: Vec<Piece> = []
     for c in list {
         if c.link {
-            all.push(file_note(c, "The agent made a link here. Marrow doesn't follow it, and it can't be accepted."))
+            all.push(file_note(c, "The agent made a link here. Hemogen doesn't follow it, and it can't be accepted."))
             continue
         }
         let size = std.num.max(size_of("$home/${p.id}/base/${c.path}"), size_of("${p.copy}/${c.path}"))

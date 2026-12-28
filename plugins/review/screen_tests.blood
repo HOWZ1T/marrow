@@ -1,4 +1,4 @@
-namespace marrow.review
+namespace hemogen.review
 
 const BEFORE: str = "/// Adds.\nfn add(a: u64, b: u64) -> u64 {\n    a + b\n}\n\nfn gone() {}\n"
 const AFTER: str = "/// Adds.\nfn add(a: u64, b: u64) -> u64 {\n    a + b + 1\n}\n\nfn fresh() {}\n"

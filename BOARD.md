@@ -1,4 +1,4 @@
-# Marrow board
+# Hemogen board
 
 One line per feature. A feature moves from **Todo** to **In progress** when work starts, and to **Done**
 in the same commit that finishes it. That commit gets a tag, so any feature is a point to go back to:
@@ -9,9 +9,6 @@ in the same commit that finishes it. That commit gets a tag, so any feature is a
 Nothing right now.
 
 ## Todo
-
-### Next
-
 
 ### Everyday editing
 
@@ -48,8 +45,10 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **A new name.** Marrow is Hemogen now: the program, its wordmark, the settings folder, the plugin library and the docs. Settings,
+  shortcuts, plugins and agents' work come along the first time it starts. `done/hemogen`
 - [x] **Tasks across projects.** One task that covers several projects, such as a library and the program that uses it. The agent
-  gets a copy of each, Marrow checks them with each other, and you review, accept and commit it as one change. `done/across-projects`
+  gets a copy of each, Hemogen checks them with each other, and you review, accept and commit it as one change. `done/across-projects`
 - [x] **Tooltips.** Rest the pointer on a button, a tab, a project, a mark in the margin or a name in the code to see what it is and
   which key does the same. Names show how their definition begins, with its comment. Plugins can give theirs. `done/tooltips`
 - [x] **Right-click menus and file actions.** A right press on code, a file, a tab, a definition, a problem, a test, a project, an agent
@@ -62,31 +61,31 @@ small example has to show that markers in a copy of the code, as for coverage, c
 - [x] **Finish.** A page that sums a proposal up, a commit of only what you accepted, even when your own changes are in the same files,
   and a way back to before anything you said to the agent. `done/finish`
 - [x] **Contract first.** The agent proposes signatures, access and test names, as Blood code that checks. You agree before it writes
-  the rest, and Marrow points out where the code strays from it. `done/contract`
+  the rest, and Hemogen points out where the code strays from it. `done/contract`
 - [x] **One glass.** Code, pages and terminals lie on the same glass as the panels, only denser. Rims, colors and shadows are drawn at
   the screen's full sharpness, and the blood is only soft light, so it looks the same on any screen. `done/one-glass`
 - [x] **Drag to pick lines.** In a review, press on a line and drag over others to say what a note is about. `done/drag-lines`
 - [x] **Liquid glass.** Panels of glass over drifting blood cells, which they blur, and bend at their edges. Settings says how strong
   the glass is, and whether the blood moves. Text on glass stays readable. `done/glass`
 - [x] **Send now.** A message that waits for an agent can go into the turn it's working on, without stopping it. `done/send-now`
-- [x] **Fix it yourself.** Edit a change in the agent's copy. The agent hears what you changed with your next message, and Marrow
+- [x] **Fix it yourself.** Edit a change in the agent's copy. The agent hears what you changed with your next message, and Hemogen
   points out when it undoes that, and can put yours back. `done/fix-it`
 - [x] **New access first.** A review opens with what the change can newly reach: files, the network, other programs, and packages
   it adds or lets go further. Scripts and C code are named, since their reach can't be told. `done/new-access`
-- [x] **Counterexample cards.** Marrow tries tests on far more inputs than they do themselves. One that fails becomes a card with
+- [x] **Counterexample cards.** Hemogen tries tests on far more inputs than they do themselves. One that fails becomes a card with
   its values and a Replay button, and every later version has to get past it. `done/counterexamples`
-- [x] **Check gate.** Marrow runs the checks and tests on an agent's version itself after each round, tells what's new from what
+- [x] **Check gate.** Hemogen runs the checks and tests on an agent's version itself after each round, tells what's new from what
   failed before, sends failures back to the agent, and asks before you accept one. `done/check-gate`
 - [x] **Safe runs.** Tests run in an agent's copy too, in Blood's interpreter. Those that could reach the real disk, network or
   another program are left out, and nothing the agent leaves behind can pass for a result. `done/safe-runs`
 - [x] **Blood tools for agents.** Every agent can look things up in Blood's guide, read definitions and who uses them, check, run
-  tests that can't touch the real machine, and answer notes one by one. `marrow --tools` works for any agent. `done/agent-tools`
+  tests that can't touch the real machine, and answer notes one by one. `hemogen --tools` works for any agent. `done/agent-tools`
 - [x] **Constants together.** Constants that stand together in a file are one change in the review, to accept, reject, note or mark as
   seen at once. Each block of lines in it can still be decided by itself. `done/grouped`
 - [x] **Signs of life.** What's going on moves: rings beside agents, subagents and steps, a light along the box, a bar for how
   far a plan is, and clocks that count. Settings can hold it still. Scroll bars show on every list and page. `done/animation`
 - [x] **Notes.** Ask for a change or ask a question on a line, a definition or the whole change. The agent answers each one, and
-  Marrow points out what it skipped, and code it changed when you only asked. Any note can become a rule in `AGENTS.md`. `done/notes`
+  Hemogen points out what it skipped, and code it changed when you only asked. Any note can become a rule in `AGENTS.md`. `done/notes`
 - [x] **Agents.** Start Claude Code, Codex or another agent on a task in one project or several, talk with it in a tab beside
   the code, answer its questions and stop it. One tree shows every agent and its subagents, and who needs you. `done/agents`
 - [x] **Accept and reject.** An agent's changes by block, definition, file or all at once. Each accept is tried on a copy first,

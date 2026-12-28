@@ -1,4 +1,4 @@
-namespace marrow
+namespace hemogen
 
 fn Rig.rest(mut r: Rig, x: f32, y: f32) -> str needs { std.sys.Fs } {
     r.send(.Move { x, y })

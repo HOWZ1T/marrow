@@ -1,19 +1,19 @@
-/// `marrow`: an IDE for Blood, written in Blood. See `README.md`.
+/// `hemogen`: an IDE for Blood, written in Blood. See `README.md`.
 Package {
-    name: "marrow"
+    name: "hemogen"
     version: "0.2.0"
-    entry: "marrow.main"
-    windows: Windows { icon: "marrow.ico", product: "Marrow", description: "An IDE for Blood" }
+    entry: "hemogen.main"
+    windows: Windows { icon: "hemogen.ico", product: "Hemogen", description: "An IDE for Blood" }
     // A window program on Windows: no console opens behind it.
     ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
     deps: [
-        Dep { name: "marrow.agents", source: .Path { path: "../plugins/agents" }, caps: [.Clock, .Env, .Fs, .Process, .Stdio] }
-        Dep { name: "marrow.coverage", source: .Path { path: "../plugins/coverage" }, caps: [.Env, .Fs, .Process, .Stdio] }
-        Dep { name: "marrow.git", source: .Path { path: "../plugins/git" }, caps: [.Fs, .Process, .Stdio] }
-        Dep { name: "marrow.markdown", source: .Path { path: "../plugins/markdown" }, caps: [.Fs, .Stdio] }
-        Dep { name: "marrow.review", source: .Path { path: "../plugins/review" }, caps: [.Fs, .Process, .Stdio] }
-        Dep { name: "marrow.tools", source: .Path { path: "../plugins/tools" }, caps: [.Clock, .Fs, .Process, .Stdio] }
-        Dep { name: "marrow_plugin", source: .Path { path: "../libs/marrow_plugin" }, caps: [.Stdio] }
+        Dep { name: "hemogen.agents", source: .Path { path: "../plugins/agents" }, caps: [.Clock, .Env, .Fs, .Process, .Stdio] }
+        Dep { name: "hemogen.coverage", source: .Path { path: "../plugins/coverage" }, caps: [.Env, .Fs, .Process, .Stdio] }
+        Dep { name: "hemogen.git", source: .Path { path: "../plugins/git" }, caps: [.Fs, .Process, .Stdio] }
+        Dep { name: "hemogen.markdown", source: .Path { path: "../plugins/markdown" }, caps: [.Fs, .Stdio] }
+        Dep { name: "hemogen.review", source: .Path { path: "../plugins/review" }, caps: [.Fs, .Process, .Stdio] }
+        Dep { name: "hemogen.tools", source: .Path { path: "../plugins/tools" }, caps: [.Clock, .Fs, .Process, .Stdio] }
+        Dep { name: "hemogen_plugin", source: .Path { path: "../libs/hemogen_plugin" }, caps: [.Stdio] }
         Dep { name: "commands", source: .Path { path: "../parts/commands" } }
         Dep { name: "editor", source: .Path { path: "../parts/editor" }, caps: [.Stdio] }
         Dep { name: "panels", source: .Path { path: "../parts/panels" }, caps: [.Stdio] }

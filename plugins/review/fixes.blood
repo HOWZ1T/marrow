@@ -1,8 +1,8 @@
 /// What you change in the copy yourself. The agent hears about it with your next message, and if it undoes your work, the
 /// page says so.
 ///
-/// Only a save in Marrow's own editor is yours. Everything else that changes a file there is taken for the agent's.
-namespace marrow.review
+/// Only a save in Hemogen's own editor is yours. Everything else that changes a file there is taken for the agent's.
+namespace hemogen.review
 
 /// One definition you changed, or a whole file that isn't Blood. They're in `fixes.json` in the proposal's folder.
 @derive(std.Json)

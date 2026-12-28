@@ -1,7 +1,7 @@
 /// What a change can reach that the code couldn't before. Blood makes every function say so: `needs` names what it uses,
 /// `provide` hands out the real thing, and a package's `caps` say how far it may go. This compares those words before and
 /// after. It runs nothing, and it knows nothing of code in other languages, which it says.
-namespace marrow.review
+namespace hemogen.review
 
 /// One definition or package, and what it can newly reach.
 pub struct Reach {
@@ -13,7 +13,7 @@ pub struct Reach {
     pub what: Vec<str>
     /// Those of them that nothing in the project could reach before.
     pub first: Vec<str> = []
-    /// It's a test, which only you and Marrow run.
+    /// It's a test, which only you and Hemogen run.
     pub trial: bool = false
 }
 
@@ -363,7 +363,7 @@ fn show_access(r: Reaches, mut out: Vec<page.Block>) {
     }
     if !r.apart.is_empty() {
         spans.push(say(if spans.is_empty() { "" } else { "\n" }))
-        spans.push(say("Marrow can't tell what these reach, since they aren't Blood: "))
+        spans.push(say("Hemogen can't tell what these reach, since they aren't Blood: "))
         for i in 0..r.apart.len() {
             if i > 0 { spans.push(say(", ")) }
             spans.push(page.Span { text: r.apart[i].path.clone(), code: true, run: "review.show", arg: r.apart[i].id.clone() })

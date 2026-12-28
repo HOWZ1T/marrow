@@ -1,4 +1,4 @@
-namespace marrow
+namespace hemogen
 
 priv fn with_doc(text: str) -> App {
     let a = App { desk: Desk { project: project.Project { root: "/p", name: "p" }, panels: panels.Panels { list: own_panels() } } }

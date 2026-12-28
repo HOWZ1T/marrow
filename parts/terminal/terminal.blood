@@ -20,7 +20,7 @@ pub struct Term {
     pub from: Option<vt.AbsPoint> = .None
     /// The program has ended. What it wrote stays until the terminal is closed.
     pub ended: bool = false
-    /// What Marrow runs in it, such as `run` or `build`, and the program with its arguments. A shell has neither.
+    /// What Hemogen runs in it, such as `run` or `build`, and the program with its arguments. A shell has neither.
     pub job: str = ""
     pub line: Vec<str> = []
     /// Its program should end now. What it wrote stays.

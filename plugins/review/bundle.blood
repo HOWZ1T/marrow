@@ -1,7 +1,7 @@
 /// Constants that stand together are one change to a person, even though each is a definition of its own. This makes one
 /// piece of them to look at, and takes what's decided about it apart again. Everything that writes files works on the
 /// pieces as they were.
-namespace marrow.review
+namespace hemogen.review
 
 /// Pieces to show: the changed constants of one block together, and the rest as they are.
 pub fn bundle(list: Vec<Piece>) -> Vec<Piece> {

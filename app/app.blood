@@ -3,7 +3,7 @@
 ///
 /// Each module under `parts` has its own state, messages, `update` and view, and knows nothing of the others. Keys,
 /// scrolling and commands belong to the window, so those come here first.
-namespace marrow
+namespace hemogen
 
 /// How much of each part the window shows. The view measures it and sends it along with keys.
 @derive(Copy, Eq)
@@ -175,12 +175,12 @@ pub enum Ask {
 
 pub const VERSION: str = "0.2.0"
 
-/// Whether the open project is an agent's copy. What's in one can't be trusted, so Marrow runs neither its
+/// Whether the open project is an agent's copy. What's in one can't be trusted, so Hemogen runs neither its
 /// tests nor Git there.
 pub fn App.is_copy(a: App) -> bool { a.holds_copy(a.desk.project.root) }
 
 /// Where `blood` keeps what it makes for an agent's copy: beside the copy and out of its way, or the agent could leave
-/// results there that Marrow believes. Nothing for a project of the user's own.
+/// results there that Hemogen believes. Nothing for a project of the user's own.
 fn App.safe_store(a: App) -> str {
     if !a.is_copy() { return "" }
     let root: view str = a.desk.project.root
@@ -220,16 +220,16 @@ pub fn App.rebuild(mut a: App) {
                 }
                 "tests" => {
                     a.desk.panels.list[k].rows = project.test_rows(a.desk.project.tests)
-                    a.desk.panels.list[k].buttons = if a.desk.project.tests.is_empty() { [] } else { [marrow_plugin.Button { label: "Run all", run: "check.run" }] }
-                    if failed > 0 { a.desk.panels.list[k].buttons.push(marrow_plugin.Button { label: "Run failed", run: "test.failed" }) }
+                    a.desk.panels.list[k].buttons = if a.desk.project.tests.is_empty() { [] } else { [hemogen_plugin.Button { label: "Run all", run: "check.run" }] }
+                    if failed > 0 { a.desk.panels.list[k].buttons.push(hemogen_plugin.Button { label: "Run failed", run: "test.failed" }) }
                     a.desk.panels.list[k].badge = if failed > 0 { "$failed failed" } else { count_of(a.desk.project.tests.len()) }
                     a.desk.panels.list[k].tone = if failed > 0 { "bad" } else { "" }
                     a.desk.panels.list[k].empty = a.desk.project.no_tests()
                 }
                 "terminal" => {
                     a.desk.panels.list[k].badge = if a.desk.terms.list.len() > 1 { "${a.desk.terms.list.len()}" } else { "" }
-                    a.desk.panels.list[k].buttons = [marrow_plugin.Button { label: "New", run: "terminal.new" }]
-                    if !a.desk.terms.list.is_empty() { a.desk.panels.list[k].buttons.push(marrow_plugin.Button { label: "Close", run: "terminal.close" }) }
+                    a.desk.panels.list[k].buttons = [hemogen_plugin.Button { label: "New", run: "terminal.new" }]
+                    if !a.desk.terms.list.is_empty() { a.desk.panels.list[k].buttons.push(hemogen_plugin.Button { label: "Close", run: "terminal.close" }) }
                 }
                 "agents" => {
                     let (rows, waiting) = a.all_work()
@@ -238,11 +238,11 @@ pub fn App.rebuild(mut a: App) {
                     a.desk.panels.list[k].badge = count_of(waiting)
                     a.desk.panels.list[k].tone = if waiting > 0 { "accent" } else { "" }
                     a.desk.panels.list[k].empty = "No agents yet. Press New agent to give one a task. It works in a copy, and you decide what to keep."
-                    a.desk.panels.list[k].buttons = if a.is_copy() { [] } else { [marrow_plugin.Button { label: "New agent", run: "agents.new" }] }
+                    a.desk.panels.list[k].buttons = if a.is_copy() { [] } else { [hemogen_plugin.Button { label: "New agent", run: "agents.new" }] }
                 }
                 "plugins" => {
                     a.desk.panels.list[k].rows = plugin_rows(a.desk.plugins)
-                    a.desk.panels.list[k].buttons = [marrow_plugin.Button { label: "Reload all", run: "plugins.reload" }]
+                    a.desk.panels.list[k].buttons = [hemogen_plugin.Button { label: "Reload all", run: "plugins.reload" }]
                     a.desk.panels.list[k].empty = "No plugins. Put one in a folder under ${a.config}/plugins"
                 }
                 _ => {}
@@ -253,7 +253,7 @@ pub fn App.rebuild(mut a: App) {
 }
 
 /// Whether an agent is at work in any project.
-fn rows_live(rows: Vec<marrow_plugin.Row>) -> bool { rows.any { r => r.live && r.dot == "call" } }
+fn rows_live(rows: Vec<hemogen_plugin.Row>) -> bool { rows.any { r => r.live && r.dot == "call" } }
 
 /// Typing goes to the tab in front, and no longer to a terminal or a panel's field.
 fn App.take_keys(mut a: App) {

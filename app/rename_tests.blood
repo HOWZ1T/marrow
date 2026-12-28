@@ -1,4 +1,4 @@
-namespace marrow
+namespace hemogen
 
 /// Open the prompt at a place and type a name in it.
 priv fn App.rename_at(mut a: App, line: u64, col: u64, name: str) needs { std.sys.Fs } {
@@ -45,7 +45,7 @@ test "a rename that can't be sure of every use doesn't begin" {
         // A field.
         a.rename_at(8, 18, "sum")
         a.hear("", 0, 0)
-        assert a.desk.note.starts_with("Marrow can't rename fields") && std.sys.Fs.read_text("/p/line.blood")? == LINE
+        assert a.desk.note.starts_with("Hemogen can't rename fields") && std.sys.Fs.read_text("/p/line.blood")? == LINE
         // A local name is all in one place.
         a.rename_at(8, 5, "sum")
         a.hear("/p/line.blood", 7, 8)

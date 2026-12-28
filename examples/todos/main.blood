@@ -33,20 +33,20 @@ fn scan(folder: str, mut out: Vec<Found>) needs { std.sys.Fs } {
 fn show(root: str, open: str) needs { std.sys.Fs, std.sys.Stdio } {
     let all: Vec<Found> = []
     scan(root, mut all)
-    let rows: Vec<marrow_plugin.Row> = []
-    let marks: Vec<marrow_plugin.Mark> = []
+    let rows: Vec<hemogen_plugin.Row> = []
+    let marks: Vec<hemogen_plugin.Mark> = []
     for f in all {
         let short = f.path[(root.len() + 1)..f.path.len()].clone()
-        rows.push(marrow_plugin.Row { text: f.text.clone(), detail: "$short:${f.line}", dot: "warn", run: "go.place", arg: "$short:${f.line}" })
-        if f.path == open { marks.push(marrow_plugin.Mark { line: f.line, tone: "warn" }) }
+        rows.push(hemogen_plugin.Row { text: f.text.clone(), detail: "$short:${f.line}", dot: "warn", run: "go.place", arg: "$short:${f.line}" })
+        if f.path == open { marks.push(hemogen_plugin.Mark { line: f.line, tone: "warn" }) }
     }
     let badge: str = if all.len() > 0 { "${all.len()}" } else { "" }
-    marrow_plugin.send(marrow_plugin.Act { verb: "panel", id: "todos", title: "To do", slot: "bottom", rows: move rows, badge: move badge, text: "Nothing left to do" })
-    if !open.is_empty() { marrow_plugin.send(marrow_plugin.Act { verb: "marks", path: open.clone(), marks: move marks }) }
+    hemogen_plugin.send(hemogen_plugin.Act { verb: "panel", id: "todos", title: "To do", slot: "bottom", rows: move rows, badge: move badge, text: "Nothing left to do" })
+    if !open.is_empty() { hemogen_plugin.send(hemogen_plugin.Act { verb: "marks", path: open.clone(), marks: move marks }) }
 }
 
 pub fn main() needs { std.sys.Fs, std.sys.Stdio } {
-    let port = marrow_plugin.Port.new()
+    let port = hemogen_plugin.Port.new()
     let root: str = ""
     while port.next() is .Some(e) {
         if e.on == "start" { root = e.root.clone() }

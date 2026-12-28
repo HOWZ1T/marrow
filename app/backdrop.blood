@@ -1,5 +1,5 @@
 /// What's behind the window's glass: it keeps the stream moving, paints its two pictures, and hands them to the window.
-namespace marrow
+namespace hemogen
 
 /// The blood moves this many times a second. It's slow and soft, so more would only cost more.
 const BEAT_NS: i64 = 27_000_000

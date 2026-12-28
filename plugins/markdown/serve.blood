@@ -1,5 +1,5 @@
 /// The add-on's side of the conversation: which file is showing, and where.
-namespace marrow.markdown
+namespace hemogen.markdown
 
 @derive(Copy, Eq)
 enum Mode { Edit, Split, Preview }
@@ -19,17 +19,17 @@ struct State {
 }
 
 pub fn serve() needs { std.sys.Fs, std.sys.Stdio } {
-    let port = marrow_plugin.Port.new()
+    let port = hemogen_plugin.Port.new()
     let s = State {}
-    while port.next() is .Some(e) { for a in s.hear(e) { marrow_plugin.send(a) } }
+    while port.next() is .Some(e) { for a in s.hear(e) { hemogen_plugin.send(a) } }
 }
 
 /// What to do about something that happened in the IDE.
-fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
+fn State.hear(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs } {
     match e.on {
         "start" => {
             s.root = e.root.clone()
-            let out: Vec<marrow_plugin.Act> = [marrow_plugin.Act { verb: "watch" }]
+            let out: Vec<hemogen_plugin.Act> = [hemogen_plugin.Act { verb: "watch" }]
             let list: [(str, str, str); 5] = [
                 ("markdown.toggle", "Markdown: Show or hide the preview", "Ctrl+Shift+V")
                 ("markdown.edit", "Markdown: Edit", "")
@@ -37,7 +37,7 @@ fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
                 ("markdown.preview", "Markdown: Preview", "")
                 ("markdown.tab", "Markdown: Open the preview in a tab", "")
             ]
-            for c in list { out.push(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Markdown", offer: if c.0 == "markdown.split" || c.0 == "markdown.preview" || c.0 == "markdown.tab" { ["file", "tab"] } else { [] }, lang: "md" }) }
+            for c in list { out.push(hemogen_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Markdown", offer: if c.0 == "markdown.split" || c.0 == "markdown.preview" || c.0 == "markdown.tab" { ["file", "tab"] } else { [] }, lang: "md" }) }
             if is_markdown(e.path) { for a in s.front(e.path) { out.push(a.clone()) } }
             out
         }
@@ -56,7 +56,7 @@ fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             let _ = s.modes.remove(e.path)
             if e.path == s.side {
                 s.side = ""
-                return [marrow_plugin.Act { verb: "remove", id: "markdown" }]
+                return [hemogen_plugin.Act { verb: "remove", id: "markdown" }]
             }
             if is_markdown(e.path) { s.fresh(e.path) } else { [] }
         }
@@ -71,47 +71,47 @@ fn State.mode(s: State, path: str) -> Mode {
 }
 
 /// A Markdown file came to the front: show it the way it was, and the buttons to change that.
-fn State.front(mut s: State, path: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
+fn State.front(mut s: State, path: str) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs } {
     if path == s.path && s.modes.contains(path) { return [] }
     let m = s.mode(path)
     s.set(path, m)
 }
 
-fn State.set(mut s: State, path: str, m: Mode) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
+fn State.set(mut s: State, path: str, m: Mode) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs } {
     s.path = path.clone()
     let _ = s.modes.insert(path.clone(), m)
-    let out = [tools(path, m), marrow_plugin.Act { verb: "view", path: path.clone(), blocks: if m == .Preview { s.blocks(path) } else { [] } }]
+    let out = [tools(path, m), hemogen_plugin.Act { verb: "view", path: path.clone(), blocks: if m == .Preview { s.blocks(path) } else { [] } }]
     if m == .Split {
         let new = s.side.is_empty()
         s.side = path.clone()
         out.push(s.panel())
-        if new { out.push(marrow_plugin.Act { verb: "run", run: "show.markdown" }) }
+        if new { out.push(hemogen_plugin.Act { verb: "run", run: "show.markdown" }) }
     } else if !s.side.is_empty() {
         s.side = ""
-        out.push(marrow_plugin.Act { verb: "remove", id: "markdown" })
+        out.push(hemogen_plugin.Act { verb: "remove", id: "markdown" })
     }
     out
 }
 
 /// The three buttons at the top right of a Markdown file. With a preview beside the code its header has them, since
 /// that's where the corner is then.
-fn tools(path: str, m: Mode) -> marrow_plugin.Act {
-    marrow_plugin.Act { verb: "tools", path: path.clone(), buttons: if m == .Split { [] } else { modes(path, m) } }
+fn tools(path: str, m: Mode) -> hemogen_plugin.Act {
+    hemogen_plugin.Act { verb: "tools", path: path.clone(), buttons: if m == .Split { [] } else { modes(path, m) } }
 }
 
-fn modes(path: str, m: Mode) -> Vec<marrow_plugin.Button> {
+fn modes(path: str, m: Mode) -> Vec<hemogen_plugin.Button> {
     [
-        marrow_plugin.Button { icon: "pencil", label: "Edit", run: "markdown.edit", arg: path.clone(), on: m == .Edit }
-        marrow_plugin.Button { icon: "split", label: "Edit beside the preview", run: "markdown.split", arg: path.clone(), on: m == .Split }
-        marrow_plugin.Button { icon: "eye", label: "Preview", run: "markdown.preview", arg: path.clone(), on: m == .Preview }
+        hemogen_plugin.Button { icon: "pencil", label: "Edit", run: "markdown.edit", arg: path.clone(), on: m == .Edit }
+        hemogen_plugin.Button { icon: "split", label: "Edit beside the preview", run: "markdown.split", arg: path.clone(), on: m == .Split }
+        hemogen_plugin.Button { icon: "eye", label: "Preview", run: "markdown.preview", arg: path.clone(), on: m == .Preview }
     ]
 }
 
-priv fn State.run(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
+priv fn State.run(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs } {
     if e.run == "markdown.open" { return s.open_tab(e.arg) }
     // A button says which file it's for. A key or a menu means the one in front, or the last one that was.
     let path: str = if !e.arg.is_empty() { e.arg.clone() } else if is_markdown(e.path) { e.path.clone() } else { s.path.clone() }
-    if path.is_empty() { return [marrow_plugin.Act { verb: "note", text: "Open a Markdown file first" }] }
+    if path.is_empty() { return [hemogen_plugin.Act { verb: "note", text: "Open a Markdown file first" }] }
     let m: Mode = match e.run {
         "markdown.tab" => return s.open_tab(path)
         "markdown.edit" => .Edit
@@ -121,15 +121,15 @@ priv fn State.run(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
     }
     let out = s.set(path, m)
     // The press may have come from a preview in a tab of its own, so bring the file itself to the front.
-    if !e.arg.is_empty() { out.push(marrow_plugin.Act { verb: "run", run: "go.file", arg: path.clone() }) }
+    if !e.arg.is_empty() { out.push(hemogen_plugin.Act { verb: "run", run: "go.file", arg: path.clone() }) }
     out
 }
 
 /// Draw again wherever `path` is showing.
-priv fn State.fresh(s: State, path: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
-    let out: Vec<marrow_plugin.Act> = []
+priv fn State.fresh(s: State, path: str) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs } {
+    let out: Vec<hemogen_plugin.Act> = []
     if path == s.side { out.push(s.panel()) }
-    if s.mode(path) == .Preview { out.push(marrow_plugin.Act { verb: "view", path: path.clone(), blocks: s.blocks(path) }) }
+    if s.mode(path) == .Preview { out.push(hemogen_plugin.Act { verb: "view", path: path.clone(), blocks: s.blocks(path) }) }
     if s.tabs.contains(path) {
         let act = s.tab(path)
         act.verb = "refresh"
@@ -146,18 +146,18 @@ priv fn State.blocks(s: State, path: str) -> Vec<page.Block> needs { std.sys.Fs 
     if out.is_empty() { [page.Block { kind: "text", spans: [page.Span { text: "${leaf(path)} is empty" }] }] } else { out }
 }
 
-priv fn State.panel(s: State) -> marrow_plugin.Act needs { std.sys.Fs } {
-    let buttons: Vec<marrow_plugin.Button> = [marrow_plugin.Button { label: "Open in a tab", run: "markdown.tab", arg: s.side.clone() }]
+priv fn State.panel(s: State) -> hemogen_plugin.Act needs { std.sys.Fs } {
+    let buttons: Vec<hemogen_plugin.Button> = [hemogen_plugin.Button { label: "Open in a tab", run: "markdown.tab", arg: s.side.clone() }]
     buttons.append_move(modes(s.side, .Split))
-    marrow_plugin.Act { verb: "panel", id: "markdown", title: "Preview", slot: "right", badge: leaf(s.side), blocks: s.blocks(s.side), buttons: move buttons }
+    hemogen_plugin.Act { verb: "panel", id: "markdown", title: "Preview", slot: "right", badge: leaf(s.side), blocks: s.blocks(s.side), buttons: move buttons }
 }
 
-priv fn State.tab(s: State, path: str) -> marrow_plugin.Act needs { std.sys.Fs } {
-    marrow_plugin.Act { verb: "show", id: path.clone(), title: "${leaf(path)} preview", blocks: s.blocks(path) }
+priv fn State.tab(s: State, path: str) -> hemogen_plugin.Act needs { std.sys.Fs } {
+    hemogen_plugin.Act { verb: "show", id: path.clone(), title: "${leaf(path)} preview", blocks: s.blocks(path) }
 }
 
 /// A preview in a tab of its own takes the place of the one beside the code.
-priv fn State.open_tab(mut s: State, path: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
+priv fn State.open_tab(mut s: State, path: str) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs } {
     if !s.tabs.contains(path) { s.tabs.push(path.clone()) }
     let out = if s.modes.contains(path) { s.set(path, .Edit) } else { [] }
     out.push(s.tab(path))
