@@ -18,6 +18,12 @@ pub fn Port.new() -> Port { Port { held: std.bytes.Bytes.new() } }
 /// The next event, waiting for one. Nothing once the IDE has gone, which is the time to stop.
 /// Lines that aren't events are skipped.
 pub fn Port.next(mut p: Port) -> Option<Event> needs { std.sys.Stdio } {
+    while p.line() is .Some(line) { if (try Event.decode(line)).ok() is .Some(e) { return .Some(e) } }
+    .None
+}
+
+/// The next line as it came, for a program that speaks something else over the same pipe.
+pub fn Port.line(mut p: Port) -> Option<str> needs { std.sys.Stdio } {
     loop {
         let all: [u8] = p.held.view_of()
         let cut: Option<u64> = .None
@@ -30,8 +36,7 @@ pub fn Port.next(mut p: Port) -> Option<Event> needs { std.sys.Stdio } {
         if cut is .Some(end) {
             let line = std.text.from_utf8_lossy(all[p.at..end])
             p.at = end + 1
-            if (try Event.decode(line)).ok() is .Some(e) { return .Some(e) }
-            continue
+            return .Some(line)
         }
         let rest = p.held.view_of()[p.at..].to_vec()
         p.held.clear()

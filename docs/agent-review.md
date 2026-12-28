@@ -49,6 +49,8 @@ accept it, and your notes are how you talk back.
 - Only you can close a note. You can reply, which opens it again.
 - A note follows its definition by name when the code moves. If the definition is gone, the note stays on the proposal and
   shows the code it was about.
+- An agent with [Marrow's tools](agents.md#the-tools-it-gets) answers notes one by one while it works. Without them, it ends its
+  reply with an answer for each.
 - An agent that Marrow runs gets notes at once, or when it's done with its turn. For one you run yourself, Marrow copies
   them for you to paste, and its answers stay in its own window.
 - **Make it a rule** adds the note to the project's `AGENTS.md`. You see the line and can edit it first.

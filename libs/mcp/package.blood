@@ -1,0 +1,6 @@
+/// `mcp`: offer tools to coding agents over the Model Context Protocol.
+Package {
+    name: "mcp"
+    version: "0.1.0"
+    caps: []
+}

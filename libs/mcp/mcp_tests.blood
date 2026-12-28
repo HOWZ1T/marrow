@@ -1,0 +1,48 @@
+namespace mcp
+
+priv fn me() -> Server { Server { name: "m", title: "M \"x\"", version: "1", about: "Two\nlines" } }
+
+priv fn some() -> Vec<Tool> { [Tool { name: "look", title: "Look", about: "Looks.", input: "{\"type\":\"object\"}" }, Tool { name: "put", title: "Put", about: "Puts.", input: "{\"type\":\"object\"}", changes: true }] }
+
+priv fn reply(line: str) -> std.json.Value {
+    let text = if read(line, me(), some()) is .Reply(t) { t.clone() } else { "null" }
+    assert !text.contains("\n")
+    (try std.json.Value.parse(text)).ok() ?? .Null
+}
+
+test "a client from before says hello, lists the tools and uses one" {
+    let a = reply("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{}}}")
+    assert text_at(at(a, "result"), "protocolVersion") == "2025-06-18" && text_at(at(a, "result"), "instructions") == "Two\nlines"
+    assert text_at(at(reply("{\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"1999-01-01\"}}"), "result"), "protocolVersion") == "2025-11-25"
+    assert read("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", me(), some()) is .Nothing
+    let l = at(reply("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/list\"}"), "result")
+    assert at(l, "tools").len() == 2 && at(l, "resultType").is_null() && at(l, "ttlMs").is_null()
+    assert read("{\"id\":\"a\",\"method\":\"tools/list\"}", me(), some()) is .Reply(t) && t.contains("\"readOnlyHint\":true") && t.contains("\"readOnlyHint\":false")
+    if read("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"look\",\"arguments\":{\"at\":\"x\"}}}", me(), some()) is .Call { ask, tool: "look", args } {
+        assert text_at(args, "at") == "x"
+        assert done(ask, me(), "ok") == "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"isError\":false}}"
+        assert failed(ask, me(), "no").contains("\"isError\":true")
+    } else { assert false }
+}
+
+test "a request that stands by itself gets the newer answers" {
+    let meta = "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}"
+    let d = at(reply("{\"jsonrpc\":\"2.0\",\"id\":\"d\",\"method\":\"server/discover\",\"params\":{$meta}}"), "result")
+    assert text_at(d, "resultType") == "complete" && at(d, "supportedVersions").len() == 1 && text_at(d, "cacheScope") == "public"
+    assert text_at(at(at(d, "_meta"), "io.modelcontextprotocol/serverInfo"), "name") == "m"
+    let l = at(reply("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{$meta}}"), "result")
+    assert text_at(l, "resultType") == "complete" && at(l, "ttlMs").as_u64() == .Some(3600000)
+    if read("{\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"put\",$meta}}", me(), some()) is .Call { ask, tool: _, args } {
+        assert args.is_null() && done(ask, me(), "x").contains("\"resultType\":\"complete\"")
+    } else { assert false }
+    let e = at(reply("{\"id\":3,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2030-01-01\"}}}"), "error")
+    assert at(e, "code").as_i64() == .Some(-32022) && at(at(e, "data"), "supported").len() == 1
+}
+
+test "what it doesn't know, it says so" {
+    assert at(at(reply("{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\"}}"), "error"), "code").as_i64() == .Some(-32602)
+    assert at(at(reply("{\"id\":1,\"method\":\"resources/list\"}"), "error"), "code").as_i64() == .Some(-32601)
+    assert at(at(reply("{oops"), "error"), "code").as_i64() == .Some(-32700)
+    assert at(reply("{\"id\":4,\"method\":\"ping\"}"), "result").is_object()
+    assert read("", me(), some()) is .Nothing && read("{\"id\":4,\"result\":{}}", me(), some()) is .Nothing
+}

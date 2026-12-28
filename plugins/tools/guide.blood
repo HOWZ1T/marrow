@@ -1,0 +1,147 @@
+/// Blood's guide, looked through a page at a time. `blood` has it built in, so it always fits the version in use.
+namespace marrow.tools
+
+pub struct Guide {
+    pages: Vec<Page> = []
+}
+
+pub struct Page { pub topic: str, pub about: str, pub text: str }
+
+/// A part of a page under one heading.
+struct Part { topic: str, head: str, text: str }
+
+@derive(std.Json)
+struct Topics { topics: Vec<Topic> = [] }
+@derive(std.Json)
+struct Topic { id: str = "", summary: str = "" }
+@derive(std.Json)
+struct PageText { text: str = "" }
+
+fn Guide.load(mut g: Guide, folder: str) needs { std.sys.Process } {
+    if !g.pages.is_empty() { return }
+    let list = (try std.json.decode<Topics>(blood(folder, ["guide", "list", "--json"], 20).out.trim())).ok() ?? return
+    for t in list.topics {
+        let p = (try std.json.decode<PageText>(blood(folder, ["guide", t.id.clone(), "--json"], 20).out.trim())).ok() ?? continue
+        g.pages.push(Page { topic: t.id.clone(), about: t.summary.clone(), text: p.text.clone() })
+    }
+}
+
+pub fn Guide.look(mut g: Guide, folder: str, about: str) -> Said needs { std.sys.Process } {
+    g.load(folder)
+    if g.pages.is_empty() { return no("Can't read Blood's guide. Is blood installed?") }
+    g.find(about)
+}
+
+/// A whole page for its topic, the parts that fit best for anything else, and the list of topics for nothing.
+pub fn Guide.find(g: Guide, about: str) -> Said {
+    let want = std.text.lower(about.replace("`", "")).trim()
+    if want.is_empty() { return yes("Topics:\n${g.topics()}") }
+    for p in g.pages { if p.topic == want { return yes(p.text) } }
+    let all: Vec<Part> = []
+    for p in g.pages { for part in split_page(p) { all.push(part.clone()) } }
+    let points = scores(all, want)
+    let best: Vec<(u64, Part)> = []
+    for i in 0..all.len() { if points[i] > 0 { best.push((points[i], all[i].clone())) } }
+    if best.is_empty() { return no("The guide says nothing about that. Topics:\n${g.topics()}") }
+    // Among equals the shorter one is more to the point.
+    best.sort_by { a, b => b.0.cmp(a.0).then(a.1.text.len().cmp(b.1.text.len())) }
+    let top = best[0].0
+    let out: str = ""
+    for i in 0..(if best.len() > 3 { 3 } else { best.len() }) {
+        let b = best[i].1.clone()
+        if best[i].0 * 2 < top || (i > 0 && out.len() + b.text.len() > 9_000) { break }
+        out.push("From the guide on `${b.topic}`:\n\n${b.text.trim()}\n\n")
+    }
+    yes(out.trim())
+}
+
+fn Guide.topics(g: Guide) -> str {
+    let out: str = ""
+    for p in g.pages { out.push("  ${p.topic}: ${p.about}\n") }
+    out
+}
+
+/// What the guide says of a refusal, in the lines that name it.
+fn Guide.on_code(mut g: Guide, folder: str, code: str) -> str needs { std.sys.Process } {
+    g.load(folder)
+    g.lines_on(code)
+}
+
+fn Guide.lines_on(g: Guide, code: str) -> str {
+    let out: str = ""
+    let n: u64 = 0
+    for p in g.pages {
+        for l in p.text.split("\n") {
+            if n == 2 || !l.contains("`$code`") { continue }
+            n += 1
+            out.push("  ${l.trim()}\n  (more under `${p.topic}`)\n")
+        }
+    }
+    if out.is_empty() { "" } else { "\nThe guide on `$code`:\n$out" }
+}
+
+fn split_page(p: Page) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let now = Part { topic: p.topic.clone(), head: "", text: "" }
+    let code = false
+    for l in p.text.split("\n") {
+        if l.starts_with("```") { code = !code }
+        if !code && l.starts_with("## ") {
+            if !now.text.trim().is_empty() { out.push(now.clone()) }
+            now = Part { topic: p.topic.clone(), head: std.text.lower(l), text: "" }
+        }
+        now.text.push(l)
+        now.text.push("\n")
+    }
+    if !now.text.trim().is_empty() { out.push(move now) }
+    out
+}
+
+/// Words that say nothing about what's asked.
+const PLAIN: str = " how what when where which why who the and for are can does did into from with that this there use using used write make get have has want need should would blood code "
+
+/// How often a word starts in a text, up to four times. "closure" is in "closures" and not in "enclosure".
+fn starts(text: str, word: str) -> u64 {
+    let n: u64 = 0
+    let from: u64 = 0
+    while n < 4 {
+        let i = text[from..text.len()].find(word) ?? break
+        let at = from + i
+        if at == 0 || !is_word(text.byte(at - 1)) { n += 1 }
+        from = at + word.len()
+    }
+    n
+}
+
+fn is_word(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b >= 128 }
+
+/// How well each part fits. The words as they were asked count most. After that a word that few parts have says more than one
+/// that's everywhere, and a heading more than the text.
+fn scores(all: Vec<Part>, want: str) -> Vec<u64> {
+    let texts = all.map { p => std.text.lower(p.text) }
+    let out: Vec<u64> = Vec.filled(all.len(), 0)
+    for i in 0..all.len() {
+        if texts[i].contains("`$want`") { out[i] += 400 } else if starts(texts[i], want) > 0 && want.contains(" ") { out[i] += 200 }
+        if starts(all[i].head, want) > 0 { out[i] += 400 }
+    }
+    let met: Vec<u64> = Vec.filled(all.len(), 0)
+    let words: u64 = 0
+    for w in std.text.split_whitespace(want) {
+        let word = std.text.trim_bytes(w, { b => !is_word(b) })
+        if word.len() < 3 || PLAIN.contains(" $word ") { continue }
+        words += 1
+        // "handling" is about what handles, too.
+        let stem = if word.len() > 6 { word[0..5].clone() } else if word.ends_with("s") { word[0..(word.len() - 1)].clone() } else { word.clone() }
+        let has = texts.map { t => if starts(t, stem) == 0 { 0u64 } else { 1 + starts(t, word) } }
+        let many: u64 = 0
+        for h in has { if h > 0 { many += 1 } }
+        if many == 0 { continue }
+        for i in 0..all.len() { if has[i] > 0 {
+            met[i] += 1
+            out[i] += (1 + 60 / many) * (has[i] + if starts(all[i].head, stem) > 0 { 6 } else { 0 })
+        } }
+    }
+    // Half of what was asked for is a different question.
+    for i in 0..all.len() { if met[i] * 2 < words && out[i] < 200 { out[i] = 0 } }
+    out
+}

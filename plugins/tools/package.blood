@@ -1,0 +1,11 @@
+/// `marrow.tools`: Blood tools for any coding agent, and a way to answer review notes one by one. `marrow --tools FOLDER`.
+Package {
+    name: "marrow.tools"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "marrow.review", source: .Path { path: "../review" }, caps: [.Fs, .Process, .Stdio] }
+        Dep { name: "marrow_plugin", source: .Path { path: "../../libs/marrow_plugin" }, caps: [.Stdio] }
+        Dep { name: "mcp", source: .Path { path: "../../libs/mcp" } }
+    ]
+}

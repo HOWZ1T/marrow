@@ -1,0 +1,75 @@
+/// The tool server. An agent starts it beside itself and asks it things, one JSON object per line. It lives as long as the
+/// agent does.
+///
+/// These tools only look, except for answering notes. An agent's own shell can do more, and asks for leave first. That's why
+/// `test` runs nothing that could reach the real machine: this program isn't inside whatever sandbox the agent has.
+namespace marrow.tools
+
+const ABOUT: str = "Tools for this Blood project, from the Marrow editor. Use `guide` when you aren't sure how something is written in Blood or what a refusal means, `definition` and `users` in place of searching files, and `check` and `test` after a change. The person reviews your changes in Marrow. When their notes reach you, answer each one with `answer_note`."
+
+/// A folder the tools work in.
+pub struct Place {
+    pub name: str
+    pub folder: str
+    /// The folder of the proposal this is the copy of, which has the notes. Empty for any other folder.
+    pub proposal: str = ""
+}
+
+pub struct State {
+    places: Vec<Place> = []
+    guide: Guide = Guide {}
+}
+
+fn me() -> mcp.Server { mcp.Server { name: "marrow", title: "Marrow", version: "0.2.0", about: ABOUT } }
+
+pub fn serve(folders: Vec<str>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let full: Vec<str> = []
+    let given: Vec<str> = if folders.is_empty() { ["."] } else { folders.clone() }
+    for f in given { full.push(if std.path.is_abs(f) { f.clone() } else { (std.path.resolve(f) ?? f.clone()).replace("\\\\?\\", "") }) }
+    let s = State { places: places(full) }
+    let port = marrow_plugin.Port.new()
+    while port.line() is .Some(line) {
+        let out = s.hear(line)
+        if out.is_empty() { continue }
+        out.push("\n")
+        if (try std.sys.Stdio.write_out(out)).is_err() { return }
+    }
+}
+
+/// What the tools work in, from the folders' full paths.
+pub fn places(folders: Vec<str>) -> Vec<Place> needs { std.sys.Fs } {
+    let out: Vec<Place> = []
+    for f in folders {
+        let folder = f.replace("\\", "/")
+        while folder.len() > 1 && folder.ends_with("/") { folder = folder[0..(folder.len() - 1)].clone() }
+        let name = marrow.review.leaf(folder)
+        // Two projects can have a name in common.
+        let n: u64 = 1
+        for p in out { if p.name == name || p.name.starts_with("$name ") { n += 1 } }
+        if n > 1 { name.push(" $n") }
+        out.push(Place { name: move name, proposal: proposal_of(folder), folder: move folder })
+    }
+    out
+}
+
+/// A copy is at `ID/copy/NAME`, with `proposal.json` in `ID`, and that has to name this folder.
+priv fn proposal_of(folder: str) -> str needs { std.sys.Fs } {
+    let a = folder.rfind("/") ?? return ""
+    let b = folder[0..a].rfind("/") ?? return ""
+    if folder[b..a] != "/copy" { return "" }
+    let home = folder[0..b].clone()
+    let p = (try std.json.decode<marrow.review.Proposal>(std.sys.Fs.read_text("$home/proposal.json") ?? "")).ok() ?? return ""
+    if marrow.review.leaf(p.copy) == marrow.review.leaf(folder) { home } else { "" }
+}
+
+/// The answer to a line, or nothing when it needs none.
+pub fn State.hear(mut s: State, line: str) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    match mcp.read(line, me(), tools(s.places)) {
+        .Nothing => ""
+        .Reply(text) => text
+        .Call { ask, tool, args } => {
+            let r = s.use_tool(tool, args)
+            if r.ok { mcp.done(ask, me(), r.text) } else { mcp.failed(ask, me(), r.text) }
+        }
+    }
+}

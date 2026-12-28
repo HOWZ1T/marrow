@@ -56,6 +56,8 @@ pub struct Agent {
     /// The rounds of review notes in the turn that's going on, and what it said to the ones that are over.
     rounds: Vec<u64> = []
     heard: Vec<(u64, str)> = []
+    /// Marrow's own program, which gives the agent Blood tools. Empty when it isn't known.
+    tools: str = ""
 }
 
 pub const CLIENT: acp.Client = acp.Client { name: "marrow", title: "Marrow", version: "0.2.0" }
@@ -104,6 +106,14 @@ fn Agent.wake(mut a: Agent, now: i64) {
 
 /// The other folders it may work in.
 fn Agent.folders(a: Agent) -> Vec<str> { a.rec.more.map { m => m.copy.clone() } }
+
+/// The tools it gets: `marrow --tools` in each of its copies.
+fn Agent.offered(a: Agent) -> Vec<acp.Tools> {
+    if a.tools.is_empty() { return [] }
+    let args: Vec<str> = ["--tools", a.rec.copy.clone()]
+    for f in a.folders() { args.push(f.clone()) }
+    [acp.Tools { name: "marrow", run: a.tools.clone(), args: move args }]
+}
 
 /// What the agent has to know about where it is. It goes with the first message and isn't shown.
 fn Agent.where_it_is(a: Agent) -> str {
@@ -193,7 +203,7 @@ fn Agent.answered(mut a: Agent, what: Asked, v: std.json.Value, now: i64) {
             if !old.is_empty() && (w.resumes || w.loads) {
                 a.replays = !w.resumes
                 let id = a.number(.Again)
-                a.out.push(acp.again(id, w.resumes, old, a.rec.copy, a.folders()))
+                a.out.push(acp.again(id, w.resumes, old, a.rec.copy, a.folders(), a.offered()))
             } else { a.begin() }
         }
         .Begin => {
@@ -217,7 +227,7 @@ fn Agent.answered(mut a: Agent, what: Asked, v: std.json.Value, now: i64) {
 
 fn Agent.begin(mut a: Agent) {
     let id = a.number(.Begin)
-    a.out.push(acp.begin(id, a.rec.copy, a.folders()))
+    a.out.push(acp.begin(id, a.rec.copy, a.folders(), a.offered()))
 }
 
 /// The session is there.

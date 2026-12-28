@@ -60,7 +60,8 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
             let list = all(s.home, s.root)
             let new = list.len() != s.list.len() || (list.len() > 0 && list[0].id != s.list[0].id)
             s.list = move list
-            let out = if s.look() { s.both("refresh", "") } else { [] }
+            let told = s.take_left()
+            let out = if s.look() || told { s.both("refresh", "") } else { [] }
             if new && out.is_empty() { out.push(s.panel()) }
             if s.survey() || new { out.push(s.work()) }
             out
@@ -375,6 +376,23 @@ fn State.send_notes(mut s: State, one: Option<u64>) -> Vec<marrow_plugin.Act> ne
     out
 }
 
+/// Take in what agents answered with their tool. Returns whether the open proposal has any.
+fn State.take_left(mut s: State) -> bool needs { std.sys.Fs } {
+    let any = false
+    for p in s.list {
+        let folder = "${s.home}/${p.id}"
+        if !(std.sys.Fs.exists("$folder/answers") ?? false) { continue }
+        let n = if p.id == s.at { s.screen.notes.clone() } else { load_notes(s.home, p.id) }
+        if !n.take_left(folder) { continue }
+        let _ = save_notes(s.home, p.id, n)
+        if p.id == s.at {
+            s.screen.notes = move n
+            any = true
+        }
+    }
+    any
+}
+
 /// An agent is done with a round of notes. `arg` is the proposal, the round, and what the agent said.
 fn State.heard(mut s: State, arg: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
     let a = arg.find("\n") ?? return []
@@ -388,6 +406,7 @@ fn State.heard(mut s: State, arg: str) -> Vec<marrow_plugin.Act> needs { std.sys
         let seen = Seen.new()
         let now = bundle(read_pieces(s.home, p, changes(s.home, p, mut seen)))
         let n = if id == s.at { s.screen.notes.clone() } else { load_notes(s.home, id) }
+        let _ = n.take_left("${s.home}/$id")
         n.hear(round, said, now)
         let _ = save_notes(s.home, id, n)
         if id == s.at {

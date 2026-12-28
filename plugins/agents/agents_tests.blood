@@ -183,3 +183,13 @@ test "a program is found along the PATH, the way each system does it" {
         assert where_is("win", "/bin", false).is_empty() && where_is("/bin/acp", "", false) == "/bin/acp"
     }
 }
+
+test "steps with Marrow's own tools say what they do, and an agent gets the tools for all its copies" {
+    assert own_tool("mcp__marrow__check") == .Some("Check the project") && own_tool("marrow.answer_note({...})") == .Some("Answer a note")
+    assert own_tool("Edit marrow.blood") is .None && own_tool("mcp__other__check") is .None && own_tool("marrow") is .None
+    let a = fresh()
+    assert a.offered().is_empty()
+    a.tools = "C:/marrow.exe"
+    a.rec.more = [Place { id: "2-y", root: "/q", copy: "/c/q" }]
+    assert a.offered()[0].args == ["--tools", "/c/p", "/c/q"]
+}

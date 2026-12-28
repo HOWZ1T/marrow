@@ -12,6 +12,7 @@ Package {
         Dep { name: "marrow.git", source: .Path { path: "../plugins/git" }, caps: [.Fs, .Process, .Stdio] }
         Dep { name: "marrow.markdown", source: .Path { path: "../plugins/markdown" }, caps: [.Fs, .Stdio] }
         Dep { name: "marrow.review", source: .Path { path: "../plugins/review" }, caps: [.Fs, .Process, .Stdio] }
+        Dep { name: "marrow.tools", source: .Path { path: "../plugins/tools" }, caps: [.Clock, .Fs, .Process, .Stdio] }
         Dep { name: "marrow_plugin", source: .Path { path: "../libs/marrow_plugin" }, caps: [.Stdio] }
         Dep { name: "commands", source: .Path { path: "../parts/commands" } }
         Dep { name: "editor", source: .Path { path: "../parts/editor" }, caps: [.Stdio] }

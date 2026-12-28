@@ -197,7 +197,21 @@ pub fn Notes.send(mut n: Notes, ids: Vec<u64>, all: Vec<Piece>) -> str {
     n.uncalled = []
     n.before = all.map { p => Before { id: p.id.clone(), name: p.name.clone(), text: p.now.clone() } }
     let ask = if changes == 0 { "These are questions, so don't change any code for them. " } else { "Notes that say they're a question want an answer, not a change to the code. " }
-    "$OPENS$round$body\n\n$FOR_AGENT\n${ask}Lines starting with > are the code a note is about. When you're done, end your reply with one line for every note above, in this form and with nothing else on it:\nNote $first: fixed - what you changed\nNote $first: explained - your answer\nNote $first: disagreed - why you'd rather not\nUse the note's own number and one of those three words."
+    "$OPENS$round$body\n\n$FOR_AGENT\n${ask}Lines starting with > are the code a note is about. If you have the answer_note tool, answer each note with it as you go. If you don't, end your reply with one line for every note above, in this form and with nothing else on it:\nNote $first: fixed - what you changed\nNote $first: explained - your answer\nNote $first: disagreed - why you'd rather not\nUse the note's own number and one of those three words."
+}
+
+/// The notes that wait for the agent, as it reads them. What you haven't sent stays yours.
+pub fn Notes.waiting(n: Notes) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in n.list { if !k.closed && n.wants(k) is .Some(_) { out.push(told(k)) } }
+    out
+}
+
+/// Which of a note's words the agent has to answer: the last you sent, when nothing came back.
+priv fn Notes.wants(n: Notes, k: Note) -> Option<u64> {
+    let out: Option<u64> = .None
+    for i in 0..k.words.len() { if k.words[i].agent { out = .None } else if k.words[i].round > 0 { out = .Some(i) } }
+    out
 }
 
 /// One note as the agent reads it.
@@ -206,6 +220,7 @@ priv fn told(n: Note) -> str {
     if n.at.from > 0 { for l in cut(n.at.code) { out.push("\n> $l") } }
     for i in 0..n.words.len() {
         let w: view Word = n.words[i]
+        if !w.agent && w.round == 0 { continue }
         // What was said before, so that a reply makes sense by itself.
         out.push(if n.words.len() == 1 { "\n${w.text}" } else if w.agent { "\nYou: ${w.text}" } else { "\nMe: ${w.text}" })
     }
@@ -282,6 +297,23 @@ priv fn strip_lead(text: str) -> str {
     }
 }
 
+/// Whether this is one of the ways to answer a note.
+pub fn is_verdict(word: str) -> bool { word == "fixed" || word == "explained" || word == "disagreed" }
+
+/// The agent answers one note by itself, while it's still at work. Answering again puts the new answer in place of the old.
+/// Nothing happens for a note it wasn't sent, or one that you've closed.
+pub fn Notes.answer(mut n: Notes, id: u64, verdict: str, text: str) -> bool {
+    let i = n.find(id) ?? return false
+    if n.list[i].closed || !is_verdict(verdict) { return false }
+    let sent: Option<u64> = .None
+    for k in 0..n.list[i].words.len() { if !n.list[i].words[k].agent && n.list[i].words[k].round > 0 { sent = .Some(k) } }
+    let k = sent ?? return false
+    let w = Word { text: text.trim(), agent: true, verdict: verdict.clone(), round: n.list[i].words[k].round }
+    // You may have started on your next words already. They come after.
+    if k + 1 < n.list[i].words.len() && n.list[i].words[k + 1].agent { n.list[i].words[k + 1] = move w } else { let _ = try n.list[i].words.insert(k + 1, move w) }
+    true
+}
+
 /// Take in what the agent said in a round, and look at what it changed.
 pub fn Notes.hear(mut n: Notes, round: u64, text: str, all: Vec<Piece>) {
     if !n.open.contains(round) { return }
@@ -292,6 +324,8 @@ pub fn Notes.hear(mut n: Notes, round: u64, text: str, all: Vec<Piece>) {
         let i = n.find(a.id) ?? continue
         // One it wasn't sent isn't one it can answer.
         if !(n.list[i].words.any { w => w.round == round && !w.agent }) { continue }
+        // It said so already with the tool, and this is a summary.
+        if (n.list[i].words.any { w => w.round == round && w.agent }) { continue }
         n.list[i].words.push(Word { text: a.text.clone(), agent: true, verdict: a.verdict.clone(), round })
     }
     if only_questions && round == n.round { n.uncalled = n.touched(all) }
@@ -326,6 +360,40 @@ pub fn save_notes(home: str, id: str, n: Notes) -> bool needs { std.sys.Fs } {
 
 /// Whether Marrow runs an agent on this proposal, so that notes can go straight to it.
 pub fn has_agent(home: str, id: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("$home/$id/agent.json") ?? false }
+
+// ---- answers from the tool ----
+
+/// An answer that waits for the review to take it in. The agent's tools leave these in the proposal's `answers` folder, so
+/// that only the review ever writes `notes.json`.
+@derive(std.Json)
+pub struct Left { pub note: u64, pub verdict: str, pub text: str }
+
+/// Leave an answer. `stamp` sorts it after the ones before it.
+pub fn leave_answer(folder: str, stamp: i64, a: Left) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$folder/answers")?
+    let path = "$folder/answers/$stamp.json"
+    std.sys.write_text("$path.new", std.json.encode(a))?
+    std.sys.Fs.rename("$path.new", path)?
+}
+
+/// Take in the answers that were left. Returns whether there were any.
+pub fn Notes.take_left(mut n: Notes, folder: str) -> bool needs { std.sys.Fs } { n.read_left(folder, true) }
+
+/// The same without taking them out of the folder.
+pub fn Notes.peek_left(mut n: Notes, folder: str) needs { std.sys.Fs } { let _ = n.read_left(folder, false) }
+
+priv fn Notes.read_left(mut n: Notes, folder: str, take: bool) -> bool needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list("$folder/answers") ?? [] { if e.kind is .File && e.name.ends_with(".json") { names.push(e.name.clone()) } }
+    names.sort()
+    let any = false
+    for name in names {
+        let path = "$folder/answers/$name"
+        if (try std.json.decode<Left>(std.sys.Fs.read_text(path) ?? "")).ok() is .Some(a) && n.answer(a.note, a.verdict, a.text) { any = true }
+        if take { let _ = try std.sys.Fs.remove(path) }
+    }
+    any
+}
 
 // ---- rules ----
 

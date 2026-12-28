@@ -1,0 +1,115 @@
+/// The server's side of the Model Context Protocol, for programs that offer tools and nothing else. It neither reads nor
+/// writes: `read` takes a line and says what to send back or which tool to use.
+///
+/// Since 2026-07-28 every request stands by itself and names its version. Before that a client said hello first. This speaks
+/// both, by looking at each request.
+namespace mcp
+
+/// The version whose requests stand by themselves.
+pub const VERSION: str = "2026-07-28"
+/// The ones that begin with a hello, the newest first.
+const BEFORE: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+
+pub struct Server {
+    pub name: str
+    pub title: str
+    pub version: str
+    /// What the agent should know about the tools as a whole.
+    pub about: str = ""
+}
+
+pub struct Tool {
+    pub name: str
+    pub title: str
+    pub about: str
+    /// The JSON Schema of what it takes, an object.
+    pub input: str
+    /// It changes something. Clients may ask the user before they use such a tool.
+    pub changes: bool = false
+}
+
+/// Whom an answer goes to.
+pub struct Ask { id: str, alone: bool }
+
+pub enum Got {
+    /// Answered already: send this line.
+    Reply(str)
+    /// Use a tool, and send what `done` or `failed` makes of the outcome.
+    Call { ask: Ask, tool: str, args: std.json.Value }
+    /// Nothing to answer.
+    Nothing
+}
+
+priv fn q(text: str) -> str { std.json.encode(text) }
+
+priv fn at(v: std.json.Value, key: str) -> std.json.Value { if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null } }
+
+priv fn text_at(v: std.json.Value, key: str) -> str { at(v, key).as_str() ?? "" }
+
+/// The program's own name, for the answers.
+priv fn card(s: Server) -> str { "{\"name\":${q(s.name)},\"title\":${q(s.title)},\"version\":${q(s.version)}}" }
+
+/// A result. `fields` is what's in it, without the braces.
+priv fn answer(a: Ask, s: Server, fields: str) -> str {
+    let more = if a.alone { "\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":${card(s)}}" } else { "" }
+    if !more.is_empty() && !fields.is_empty() { more.push(",") }
+    "{\"jsonrpc\":\"2.0\",\"id\":${a.id},\"result\":{$more$fields}}"
+}
+
+priv fn refuse(a: Ask, code: i64, message: str, data: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${a.id},\"error\":{\"code\":$code,\"message\":${q(message)}${if data.is_empty() { "" } else { ",\"data\":$data" }}}}"
+}
+
+/// How long an answer that never changes may be kept, in the words of the newest version.
+priv fn keep(a: Ask) -> str { if a.alone { ",\"ttlMs\":3600000,\"cacheScope\":\"public\"" } else { "" } }
+
+priv fn listed(t: Tool) -> str {
+    "{\"name\":${q(t.name)},\"title\":${q(t.title)},\"description\":${q(t.about)},\"inputSchema\":${t.input},\"annotations\":{\"title\":${q(t.title)},\"readOnlyHint\":${!t.changes},\"destructiveHint\":false,\"openWorldHint\":false}}"
+}
+
+/// What a line from the client asks for.
+pub fn read(line: str, s: Server, tools: Vec<Tool>) -> Got {
+    let v = (try std.json.Value.parse(line)).ok() ?? {
+        return if line.trim().is_empty() { .Nothing } else { .Reply(refuse(Ask { id: "null", alone: false }, -32700, "That isn't JSON", "")) }
+    }
+    let method = text_at(v, "method")
+    let id = at(v, "id")
+    if method.is_empty() || id.is_null() { return .Nothing }
+    let p = at(v, "params")
+    let version = text_at(at(p, "_meta"), "io.modelcontextprotocol/protocolVersion")
+    let ask = Ask { id: id.encode(), alone: !version.is_empty() }
+    if ask.alone && version != VERSION { return .Reply(refuse(ask, -32022, "Unsupported protocol version", "{\"supported\":[${q(VERSION)}],\"requested\":${q(version)}}")) }
+    match method {
+        "server/discover" => {
+            let now = Ask { id: ask.id.clone(), alone: true }
+            .Reply(answer(now, s, "\"supportedVersions\":[${q(VERSION)}],\"capabilities\":{\"tools\":{}},\"instructions\":${q(s.about)}${keep(now)}"))
+        }
+        "initialize" => {
+            let want = text_at(p, "protocolVersion")
+            let known = BEFORE[0].clone()
+            for b in BEFORE { if b == want { known = want.clone() } }
+            .Reply(answer(ask, s, "\"protocolVersion\":${q(known)},\"capabilities\":{\"tools\":{}},\"serverInfo\":${card(s)},\"instructions\":${q(s.about)}"))
+        }
+        "ping" => .Reply(answer(ask, s, ""))
+        "tools/list" => {
+            let all: str = ""
+            for t in tools {
+                if !all.is_empty() { all.push(",") }
+                all.push(listed(t))
+            }
+            .Reply(answer(ask, s, "\"tools\":[$all]${keep(ask)}"))
+        }
+        "tools/call" => {
+            let tool = text_at(p, "name")
+            if !(tools.any { t => t.name == tool }) { return .Reply(refuse(ask, -32602, "Unknown tool: $tool", "")) }
+            .Call { ask, tool, args: at(p, "arguments") }
+        }
+        _ => .Reply(refuse(ask, -32601, "Method not found: $method", ""))
+    }
+}
+
+/// What a tool found or did.
+pub fn done(a: Ask, s: Server, text: str) -> str { answer(a, s, "\"content\":[{\"type\":\"text\",\"text\":${q(text)}}],\"isError\":false") }
+
+/// Why it couldn't. The agent reads this and may try again another way.
+pub fn failed(a: Ask, s: Server, text: str) -> str { answer(a, s, "\"content\":[{\"type\":\"text\",\"text\":${q(text)}}],\"isError\":true") }

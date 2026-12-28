@@ -1,0 +1,151 @@
+/// The tools: what there is, and what each does.
+namespace marrow.tools
+
+/// What a tool says, and whether it could do it.
+pub struct Said { pub ok: bool, pub text: str }
+
+fn yes(text: str) -> Said { Said { ok: true, text: short(text) } }
+fn no(text: str) -> Said { Said { ok: false, text: short(text) } }
+
+/// Longer answers than this cost an agent more than they tell it.
+const MOST: u64 = 24_000
+
+fn short(text: str) -> str {
+    if text.len() <= MOST { return text.clone() }
+    let out: str = ""
+    let left: u64 = 0
+    for l in text.split("\n") {
+        if left > 0 || out.len() + l.len() > MOST {
+            left += 1
+            continue
+        }
+        out.push(l)
+        out.push("\n")
+    }
+    out.push("... and $left more lines")
+    out
+}
+
+priv fn q(text: str) -> str { std.json.encode(text) }
+
+/// The JSON Schema of an object. Each field is its name, its schema without braces, and whether it's needed.
+priv fn schema(places: Vec<Place>, fields: [(str, str, bool)]) -> str {
+    let (props, needed): (str, str) = ("", "")
+    for f in fields {
+        if !props.is_empty() { props.push(",") }
+        props.push("${q(f.0)}:{${f.1}}")
+        if f.2 {
+            if !needed.is_empty() { needed.push(",") }
+            needed.push(q(f.0))
+        }
+    }
+    if places.len() > 1 {
+        let names: str = ""
+        for p in places {
+            if !names.is_empty() { names.push(",") }
+            names.push(q(p.name))
+        }
+        if !props.is_empty() { props.push(",") }
+        props.push("\"project\":{\"type\":\"string\",\"enum\":[$names],\"description\":\"Which project. The first one when left out.\"}")
+    }
+    "{\"type\":\"object\",\"properties\":{$props},\"required\":[$needed],\"additionalProperties\":false}"
+}
+
+pub fn tools(places: Vec<Place>) -> Vec<mcp.Tool> {
+    let out: Vec<mcp.Tool> = [
+        mcp.Tool { name: "guide", title: "Blood's guide", about: "Look something up in Blood's own guide: a topic such as `ownership`, the name of a refusal such as `view_escapes`, or a few words. Without anything it lists the topics.", input: schema(places, [("about", "\"type\":\"string\",\"description\":\"A topic, a refusal's name, or words to look for.\"", false)]) }
+        mcp.Tool { name: "definition", title: "Read a definition", about: "The source of a function, type, constant or test, in the project or in a library it uses. Takes its name, or its full name such as `shop.Cart.total` when several share one.", input: schema(places, [("name", "\"type\":\"string\"", true), ("signature", "\"type\":\"boolean\",\"description\":\"Only its signature and docs.\"", false)]) }
+        mcp.Tool { name: "users", title: "Who uses it", about: "Everything that uses a definition: calls, types, traits and tests, with file and line.", input: schema(places, [("name", "\"type\":\"string\"", true)]) }
+        mcp.Tool { name: "check", title: "Check the project", about: "Check types and ownership in the whole project. Each problem comes with what the guide says of it.", input: schema(places, []) }
+        mcp.Tool { name: "test", title: "Run tests", about: "Run the project's tests, or some by name, in Blood's interpreter. Tests that need the real disk, network, clock or other programs don't run here and are listed.", input: schema(places, [("names", "\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Full names of tests, or of definitions to run the tests of.\"", false), ("replay", "\"type\":\"string\",\"description\":\"A token from a failure, to run just that again step by step.\"", false)]) }
+    ]
+    if (places.any { p => !p.proposal.is_empty() }) {
+        out.push(mcp.Tool { name: "notes", title: "Read the review notes", about: "The person's notes on your changes that still wait for an answer.", input: schema(places, []) })
+        out.push(mcp.Tool { name: "answer_note", title: "Answer a review note", about: "Answer one of the person's review notes. They see it right away. Answering again replaces your answer.", input: schema(places, [("note", "\"type\":\"integer\",\"description\":\"The note's number.\"", true), ("answer", "\"type\":\"string\",\"enum\":[\"fixed\",\"explained\",\"disagreed\"],\"description\":\"`fixed` when you changed the code, `explained` for an answer, `disagreed` when you'd rather not.\"", true), ("text", "\"type\":\"string\",\"description\":\"What you changed, your answer, or why not. A sentence or two.\"", true)]), changes: true })
+    }
+    out
+}
+
+priv fn text_of(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { (x.as_str() ?? "").trim() } else { "" } }
+
+pub fn State.use_tool(mut s: State, tool: str, args: std.json.Value) -> Said needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if s.places.is_empty() { return no("There's no project here") }
+    let which = text_of(args, "project")
+    let k: u64 = 0
+    if !which.is_empty() {
+        let hit: Option<u64> = .None
+        for i in 0..s.places.len() { if s.places[i].name == which { hit = .Some(i) } }
+        k = hit ?? return no("There's no project called $which. There are: ${names_of(s.places)}.")
+    }
+    let folder = s.places[k].folder.clone()
+    let home = s.places[k].proposal.clone()
+    let name = text_of(args, "name")
+    match tool {
+        "guide" => s.guide.look(folder, text_of(args, "about"))
+        "definition" | "users" => {
+            if !fits(name) { return no("Say which definition, by its name") }
+            if tool == "users" { return users(folder, name) }
+            let short_one = if args.get_view("signature") is .Some(x) { x.as_bool() ?? false } else { false }
+            definition(folder, name, short_one)
+        }
+        "check" => {
+            let r = check(folder)
+            // What the guide says of a refusal is worth more than the refusal's name.
+            let out = r.said.text.clone()
+            for c in r.codes { out.push(s.guide.on_code(folder, c)) }
+            Said { ok: r.said.ok, text: short(out) }
+        }
+        "test" => {
+            let names: Vec<str> = []
+            if args.get_view("names") is .Some(l) && l.is_array() { for i in 0..l.len() { if l.at_view(i) is .Some(one) { names.push((one.as_str() ?? "").trim()) } } }
+            for n in names { if !fits(n) { return no("`$n` isn't the name of a test") } }
+            let token = text_of(args, "replay")
+            if !token.is_empty() { return if fits(token) { replay(folder, token) } else { no("That isn't a token from a failure") } }
+            run_tests(folder, names)
+        }
+        "notes" => {
+            if home.is_empty() { return no("There are no review notes for this folder") }
+            let list = notes_in(home).waiting()
+            if list.is_empty() { return yes("No notes wait for an answer.") }
+            let out: str = ""
+            for n in list {
+                out.push(n)
+                out.push("\n\n")
+            }
+            out.push("Lines starting with > are the code a note is about. A question wants an answer, not a change to the code. Answer each with answer_note.")
+            yes(out)
+        }
+        "answer_note" => {
+            if home.is_empty() { return no("There are no review notes for this folder") }
+            let id = (if args.get_view("note") is .Some(x) { x.as_u64() } else { Option<u64>.None }) ?? return no("Say which note, by its number")
+            let verdict = text_of(args, "answer")
+            let text = text_of(args, "text")
+            if text.is_empty() { return no("Say something in `text`") }
+            // Try it on what's there, to tell the agent now when the review would turn it away.
+            let n = notes_in(home)
+            if !marrow.review.is_verdict(verdict) { return no("`answer` is one of fixed, explained and disagreed") }
+            if !n.answer(id, verdict, text) { return no("There's no note $id that waits for you. `notes` lists those that do.") }
+            if (try marrow.review.leave_answer(home, std.time.wall_ns(), marrow.review.Left { note: id, verdict, text })).is_err() { return no("Couldn't save the answer") }
+            let left = n.waiting().len()
+            yes(if left == 0 { "Answered. No other notes wait." } else { "Answered. ${if left == 1 { "One more waits" } else { "$left more wait" }}." })
+        }
+        _ => no("There's no tool called $tool")
+    }
+}
+
+/// A name that's safe to hand to `blood`: it can't be taken for an option.
+fn fits(name: str) -> bool { !name.is_empty() && !name.starts_with("-") && !name.contains("\n") && name.len() < 400 }
+
+priv fn names_of(list: Vec<Place>) -> str {
+    let out: str = ""
+    for p in list { out.push(if out.is_empty() { p.name.clone() } else { ", ${p.name}" }) }
+    out
+}
+
+/// The notes as they are, with the answers that the review hasn't taken in yet.
+priv fn notes_in(home: str) -> marrow.review.Notes needs { std.sys.Fs } {
+    let cut = home.rfind("/") ?? return marrow.review.Notes {}
+    let n = marrow.review.load_notes(home[0..cut], home[(cut + 1)..home.len()])
+    n.peek_left(home)
+    n
+}

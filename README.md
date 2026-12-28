@@ -38,6 +38,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
   doing and for how long. Whatever is going on moves: a ring turns beside it, a light runs along the box, and a bar shows how
   far the plan is. **Settings** can hold all that still, and it is still when the system asks for less animation. Press an agent to read along. The number on a project counts what waits for you there. Setting it
   up, and adding agents of your own, is in [docs/agents.md](docs/agents.md).
+- **Blood tools for agents.** Agents get tools to look things up in Blood's guide, read definitions and who uses them, check the
+  project, run its tests safely, and answer your notes. `marrow --tools` gives them to any agent that speaks MCP.
 - **Review an agent's changes.** Your files don't change until you accept. To work with an agent Marrow doesn't run, say what
   should change in the **Review** panel, and **Terminal there** opens a terminal in the copy it makes.
   **Review** shows what the agent did, by definition, side by side or inline, with constants that stand together as one change, and who uses what it changed. Mark what

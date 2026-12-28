@@ -26,12 +26,24 @@ pub fn hello(id: u64, c: Client) -> str {
 /// Sign in one of the ways the agent named.
 pub fn sign_in(id: u64, way: str) -> str { request(id, "authenticate", "{\"methodId\":${q(way)}}") }
 
+/// A program that gives the agent tools over the Model Context Protocol. The agent starts it. `run` is a full path.
+pub struct Tools { pub name: str, pub run: str, pub args: Vec<str> = [] }
+
+priv fn servers(all: Vec<Tools>) -> str {
+    let out: str = ""
+    for t in all {
+        if !out.is_empty() { out.push(",") }
+        out.push("{\"name\":${q(t.name)},\"command\":${q(t.run)},\"args\":${list(t.args)},\"env\":[]}")
+    }
+    "[$out]"
+}
+
 /// Start a session in a folder, with leave to work in some `more`. All paths are full ones.
-pub fn begin(id: u64, folder: str, more: Vec<str>) -> str { request(id, "session/new", "{\"cwd\":${q(folder)},\"additionalDirectories\":${list(more)},\"mcpServers\":[]}") }
+pub fn begin(id: u64, folder: str, more: Vec<str>, tools: Vec<Tools>) -> str { request(id, "session/new", "{\"cwd\":${q(folder)},\"additionalDirectories\":${list(more)},\"mcpServers\":${servers(tools)}}") }
 
 /// Take up a session from before. `resume` is for agents that can do it without playing everything back.
-pub fn again(id: u64, resume: bool, session: str, folder: str, more: Vec<str>) -> str {
-    request(id, if resume { "session/resume" } else { "session/load" }, "{\"sessionId\":${q(session)},\"cwd\":${q(folder)},\"additionalDirectories\":${list(more)},\"mcpServers\":[]}")
+pub fn again(id: u64, resume: bool, session: str, folder: str, more: Vec<str>, tools: Vec<Tools>) -> str {
+    request(id, if resume { "session/resume" } else { "session/load" }, "{\"sessionId\":${q(session)},\"cwd\":${q(folder)},\"additionalDirectories\":${list(more)},\"mcpServers\":${servers(tools)}}")
 }
 
 /// Say something. Its answer comes when the agent's turn is over.

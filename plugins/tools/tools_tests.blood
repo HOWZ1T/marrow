@@ -1,0 +1,79 @@
+namespace marrow.tools
+
+priv fn told(s: Said) -> str { "${if s.ok { "ok" } else { "no" }}: ${s.text}" }
+
+priv fn pages() -> Guide {
+    Guide { pages: [
+        Page { topic: "ownership", about: "Borrows and moves", text: "# Ownership\n\nIntro.\n\n## Borrows\nA view can't outlive its owner.\n\n| Refusal | Fix |\n|---|---|\n| `view_escapes` | Clone it. |\n\n## Loops\n```blood\n## not a heading\n```\nBorrow in a loop." }
+        Page { topic: "testing", about: "Tests", text: "# Testing\n\n## Seeds\nA test can take a seed." }
+    ] }
+}
+
+test "the guide answers a topic, a refusal, words, and nothing at all" {
+    let g = pages()
+    assert g.find("ownership").text.starts_with("# Ownership") && g.find("").text.contains("testing: Tests")
+    let r = g.find("`view_escapes`").text
+    assert r.starts_with("From the guide on `ownership`:\n\n## Borrows") && !r.contains("Loops")
+    assert g.find("seed for a test").text.contains("## Seeds") && g.find("loops").text.contains("not a heading")
+    assert !g.find("quantum chromodynamics").ok && g.find("quantum chromodynamics").text.contains("ownership: Borrows")
+    assert g.lines_on("view_escapes") == "\nThe guide on `view_escapes`:\n  | `view_escapes` | Clone it. |\n  (more under `ownership`)\n" && g.lines_on("nope").is_empty()
+}
+
+test "a check in few words, with the names of what was refused" {
+    let r = read_check(Ran { ok: false, out: "{\"ok\":false,\"diagnostics\":[\"[check] rejected type_mismatch: no (a.b) at a.blood:1:2\",\"[access] rejected view_escapes: x\",\"[access] rejected view_escapes: y\"]}", err: "" })
+    assert r.codes == ["type_mismatch", "view_escapes"] && r.said.ok && r.said.text.starts_with("3 problems.\n\n[check] rejected")
+    assert read_check(Ran { ok: true, out: "{\"ok\":true,\"diagnostics\":[]}", err: "" }).said.text == "The project checks without problems."
+    assert told(read_check(Ran { ok: false, out: "{\"ok\":false,\"error\":\"no_project\",\"message\":\"no project\"}", err: "" }).said) == "no: no project"
+    assert told(read_check(Ran { ok: false, out: "", err: "Can't run blood" }).said) == "no: Can't run blood"
+    assert code_of("[load] rejected: x") == "" && code_of("fine") == ""
+}
+
+test "a test run says what failed, on what, and what it left out" {
+    let r = read_test(Ran { ok: false, out: "warming up\n{\"choices\":[{\"name\":\"a.fine\",\"observation\":{\"stop\":\"Complete\"}},{\"name\":\"a.seeded\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"assertion_failed: 5 >= 5\",\"seed\":5,\"original\":\"bt1_x\",\"reduced\":\"\",\"stdout\":\"hm\\n\",\"frames\":[{\"symbol\":\"a\",\"locals\":[{\"name\":\"n\",\"value\":\"5\"}]},{\"symbol\":\"entry\",\"locals\":[{\"name\":\"w0\",\"value\":\"9\"}]}]}},{\"name\":\"a.disk\",\"observation\":null}],\"refusals\":[{\"name\":\"a.disk\",\"why\":\"host effects require native execution\"},{\"name\":\"a.bad\",\"why\":\"[check] rejected x\"},{\"name\":\"a.bad2\",\"why\":\"[check] rejected x\"}],\"picked\":5,\"passed\":1,\"failed\":1}", err: "" })
+    assert r.ok && r.text.starts_with("1 passed, 1 failed, 2 can't run because of a problem, 1 not run here.\n\nFAILED a.seeded\n  assertion_failed: 5 >= 5\n  with seed 5\n  n = 5\n  it said: hm\n  replay: bt1_x\n")
+    assert r.text.contains("CAN'T RUN a.bad\n  [check] rejected x\n\nCAN'T RUN a.bad2\n  the same problem as above") && r.text.contains("\n  a.disk\n") && !r.text.contains("w0")
+    assert told(read_test(Ran { ok: false, out: "{\"choices\":[],\"picked\":0}", err: "" })) == "no: There are no such tests"
+}
+
+test "long answers are cut between lines" {
+    let long: str = ""
+    for i in 0..5000u64 { long.push("line $i\n") }
+    let s = short(long)
+    assert s.len() < MOST + 100 && s.contains("line 1\n") && s.ends_with(" more lines")
+}
+
+test "names that `blood` could take for options are turned away" {
+    assert !fits("--asan") && !fits("") && !fits("a\nb") && fits("shop.Cart.total") && fits("a test with -- in it")
+}
+
+priv fn use_it(mut s: State, line: str) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } { s.hear("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":$line}") }
+
+test "an agent reads its notes and answers one, and the review takes the answer in" {
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs } {
+        let n = marrow.review.Notes {}
+        let a = n.add(false, marrow.review.Spot {}, "Say why")
+        let b = n.add(true, marrow.review.Spot {}, "Is this safe?")
+        let _ = n.send([a, b], [])
+        let _ = n.add(false, marrow.review.Spot {}, "A secret draft")
+        std.sys.Fs.make_dir_all("/r/1-x/copy/shop")?
+        std.sys.write_text("/r/1-x/proposal.json", "{\"id\":\"1-x\",\"title\":\"X\",\"root\":\"/shop\",\"copy\":\"/r/1-x/copy/shop\",\"left\":[]}")?
+        assert marrow.review.save_notes("/r", "1-x", n)
+        let s = State { places: places(["/r/1-x/copy/shop", "/work/lib"]) }
+        assert s.places[0].proposal == "/r/1-x" && s.places[1].proposal.is_empty()
+        assert s.hear("{\"id\":1,\"method\":\"tools/list\"}").contains("answer_note")
+        let list = use_it(mut s, "{\"name\":\"notes\"}")
+        assert list.contains("Note 1, a change request about the whole change:\\nSay why") && list.contains("Is this safe?") && !list.contains("secret")
+        assert use_it(mut s, "{\"name\":\"answer_note\",\"arguments\":{\"note\":1,\"answer\":\"fixed\",\"text\":\"Said so.\"}}").contains("Answered. One more waits.")
+        assert !use_it(mut s, "{\"name\":\"notes\"}").contains("Say why")
+        for bad in ["{\"note\":3,\"answer\":\"fixed\",\"text\":\"x\"}", "{\"note\":2,\"answer\":\"maybe\",\"text\":\"x\"}", "{\"note\":2,\"answer\":\"fixed\"}", "{\"note\":2,\"answer\":\"fixed\",\"text\":\"x\",\"project\":\"lib\"}", "{\"note\":2,\"answer\":\"fixed\",\"text\":\"x\",\"project\":\"nope\"}"] {
+            assert use_it(mut s, "{\"name\":\"answer_note\",\"arguments\":$bad}").contains("\"isError\":true")
+        }
+        // Only the review writes the notes themselves.
+        let now = marrow.review.load_notes("/r", "1-x")
+        assert now.list[0].words.len() == 1 && now.take_left("/r/1-x") && !now.take_left("/r/1-x")
+        assert now.stage(now.list[0]) is .Answered && now.stage(now.list[1]) is .Sent
+        // The turn's last words don't say it twice.
+        now.hear(1, "Note 1: fixed - Said so, as you asked.\nNote 2: explained - Yes.", [])
+        assert now.list[0].words.len() == 2 && now.list[0].words[1].text == "Said so." && now.stage(now.list[1]) is .Answered
+    }
+}

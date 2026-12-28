@@ -14,8 +14,6 @@ Nothing right now.
 
 How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
-- [ ] **Blood tools for agents.** A tool server that any agent can use: read and answer notes, one definition's source,
-  who uses it, checks, tests and the matching guide page.
 - [ ] **Safe runs.** Tests an agent wrote run without real disk or network, and Git runs without a project's hooks.
 - [ ] **Check gate.** Marrow runs the checks and tests itself after each round. Failures warn before you accept.
 - [ ] **Counterexample cards.** A failing input found by fuzzing, kept with a button that replays it.
@@ -70,6 +68,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Blood tools for agents.** Every agent can look things up in Blood's guide, read definitions and who uses them, check, run
+  tests that can't touch the real machine, and answer notes one by one. `marrow --tools` works for any agent. `done/agent-tools`
 - [x] **Constants together.** Constants that stand together in a file are one change in the review, to accept, reject, note or mark as
   seen at once. Each block of lines in it can still be decided by itself. `done/grouped`
 - [x] **Signs of life.** What's going on moves: rings beside agents, subagents and steps, a light along the box, a bar for how

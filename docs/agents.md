@@ -51,6 +51,33 @@ to review what they changed. `Ctrl+Alt+A` goes to one that asked something.
 An agent stops when you close its project or Marrow, and both ask first while it works. One with nothing to do for ten
 minutes lets go of its memory, and starts again when you reply.
 
+## The tools it gets
+
+Every agent that Marrow starts gets these, over the [Model Context Protocol](https://modelcontextprotocol.io):
+
+| Tool | What it does |
+|---|---|
+| `guide` | looks something up in Blood's own guide: a topic, the name of a refusal, or a few words |
+| `definition` | shows the source of a definition, or only its signature |
+| `users` | lists everything that uses a definition |
+| `check` | checks the project, and adds what the guide says of each refusal |
+| `test` | runs tests in Blood's interpreter |
+| `notes` | reads your review notes that wait for an answer |
+| `answer_note` | answers one, which shows in the review right away |
+
+`test` leaves out every test that could reach the real disk, network, clock or another program, and lists them. Blood works
+that out from what a test's code can do. So an agent can't use it to get around its own sandbox or your permission settings.
+
+An agent that you start yourself can have them too. In the copy that **Terminal there** opens, or in any Blood project, run
+the line for yours once:
+
+```sh
+claude mcp add marrow -- marrow --tools .
+codex mcp add marrow -- marrow --tools .
+```
+
+Use the full path of `marrow.exe` in place of the second `marrow` if it isn't on your PATH. Notes are only there in a copy.
+
 ## What to know
 
 - The copy keeps an agent's edits away from your files, but it isn't a locked room. A command the agent runs can do whatever

@@ -38,8 +38,12 @@ Then:
 - `plugins/agents` never waits for an agent. The shell runs the agent's program and passes on its lines (`Crew.listen`),
   `Agent.hear` says what they mean, and answers collect in `Agent.out`. `live.blood` reads and writes nothing, so its tests
   are a conversation in text. An agent only ever works in a proposal's copy.
+- `plugins/tools` is `marrow --tools`, which an agent starts for itself. It runs outside the agent's sandbox, so a tool may only
+  look: nothing in it writes to a project, and tests run with `--engine vm`, where `blood` turns away any that could reach the
+  real machine. Pass names to `blood` only after `fits`. An answer to a note goes through the `answers` folder, since only the
+  review plugin writes `notes.json`.
 - `plugins/git`, `plugins/markdown`, `plugins/coverage`, `plugins/agents` and `plugins/review` may use `libs/` and nothing from `app/` or `parts/`.
-  `plugins/agents` also uses `plugins/review`, to make copies.
+  `plugins/agents` also uses `plugins/review`, to make copies, and `plugins/tools` does for notes.
 - `BOARD.md` lists the features. Move a feature to **In progress** when you start it. Finish it with one commit
   that also moves it to **Done**, and tag that commit `done/NAME`.
 - `ui` skips a node's content when it looks for who hears an input. Work out what an `on_input` handler needs
