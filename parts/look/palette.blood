@@ -64,7 +64,7 @@ fn Palette.on_field(p: Palette) -> Palette {
     q.good = rgb(0xb9dfa8)
     q.bad = rgb(0xffb27d)
     q.warn = rgb(0xf3d98a)
-    q.over_glass(field_clear(p.light))
+    q.on_sheet(.Field)
 }
 
 /// The start screen's rail: bone in light mode, marrow in dark.
@@ -76,7 +76,7 @@ fn Palette.on_rail(p: Palette) -> Palette {
     q.hover = rgb(0xeddfcd)
     q.text = rgb(0x4a0d17)
     q.muted = rgb(0x6d3a3f)
-    q.on_glass()
+    q.on_sheet(.Rail)
 }
 
 /// The names a theme or the settings can give colors to.

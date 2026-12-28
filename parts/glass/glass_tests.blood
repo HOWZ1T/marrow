@@ -23,18 +23,16 @@ test "cells move on, and near ones are painted last" {
     for i in 1..s.cells.len() { assert s.cells[i].depth.at() >= s.cells[i - 1].depth.at() }
 }
 
-/// The pictures of a small window with one pane in it, after a while.
+/// The pictures of a window with two panes in it, after a while.
 fn painted(strength: f32, light: bool, seconds: u64) -> Painter {
-    let s = Stream.new(420.0, 300.0)
+    let s = Stream.new(640.0, 300.0)
     for _ in 0..(seconds * 4) { s.step(0.2) }
     let p = Painter.new()
-    p.fit(420.0, 300.0)
+    p.fit(640.0, 300.0)
     p.paint(s, if light { Paints.bright() } else { Paints.dark() })
-    p.glaze([Pane { x: 60.0, y: 50.0, w: 300.0, h: 200.0, round: 10.0, tint: tint_of(light), clear: 1.0 }], Sort.of(strength, light), light)
+    p.glaze([Pane { x: 20.0, y: 50.0, w: 290.0, h: 200.0, round: 12.0 }, Pane { x: 320.0, y: 50.0, w: 300.0, h: 200.0, round: 12.0, dense: true }], Sort.of(strength, light))
     p
 }
-
-fn tint_of(light: bool) -> Rgb { if light { Rgb.hex(0xf6ede1) } else { Rgb.hex(0x141011) } }
 
 fn Painter.at(p: Painter, x: f32, y: f32) -> Rgb {
     let i = ((y * p.scale).to_u64() * p.w + (x * p.scale).to_u64()) * 4
@@ -43,19 +41,20 @@ fn Painter.at(p: Painter, x: f32, y: f32) -> Rgb {
 
 test "nothing behind the glass is ever brighter, or darker, than the text expects" {
     for light in [false, true] {
-        let paints = if light { Paints.bright() } else { Paints.dark() }
-        let sort = Sort.of(1.0, light)
-        let (bright, dark) = paints.range()
-        let limit = tint_of(light).mix(if light { dark } else { bright }, sort.clear).brightness()
+        let (bright, dark) = (if light { Paints.bright() } else { Paints.dark() }).range()
+        let (most, least) = (bright.brightness(), dark.brightness())
         for k in 1..16u64 {
             let p = painted(1.0, light, k * 9)
-            // Text keeps this far from a pane's edge, where the light is.
-            let y: f32 = 58.0
-            while y < 242.0 {
-                let x: f32 = 68.0
-                while x < 352.0 {
-                    let got = p.at(x, y).brightness()
-                    if light { assert got > limit - 0.02 } else { assert got < limit + 0.01 }
+            // Text keeps this far from a pane's edge, where the light gathers.
+            let y: f32 = 59.0
+            while y < 241.0 {
+                let x: f32 = 29.0
+                while x < 611.0 {
+                    if x < 301.0 || x > 329.0 {
+                        let got = p.at(x, y).brightness()
+                        assert got < most + 0.01
+                        assert got > least - 0.01
+                    }
                     x += 6.0
                 }
                 y += 6.0
@@ -64,16 +63,31 @@ test "nothing behind the glass is ever brighter, or darker, than the text expect
     }
 }
 
-test "stronger glass lets more through, and none lets nothing move the picture" {
-    let faint = painted(0.05, false, 20)
-    let strong = painted(1.0, false, 20)
-    let (a, b): (f32, f32) = (0.0, 0.0)
-    let tint = tint_of(false)
-    for x in 0..40u64 {
-        a += faint.at(80.0 + x.to_f32() * 6.0, 150.0).r - tint.r
-        b += strong.at(80.0 + x.to_f32() * 6.0, 150.0).r - tint.r
+/// How much the red changes along a line through the middle.
+fn Painter.rough(p: Painter, from: f32) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..60u64 {
+        let d = p.at(from + i.to_f32() * 4.0, 150.0).r - p.at(from + i.to_f32() * 4.0 + 4.0, 150.0).r
+        sum += if d < 0.0 { -d } else { d }
     }
-    assert b > a
+    sum
+}
+
+test "dense glass leaves only a glow, for code to lie on" {
+    let (thin, dense): (f32, f32) = (0.0, 0.0)
+    for k in 1..6u64 {
+        let p = painted(1.0, false, k * 13)
+        thin += p.rough(45.0)
+        dense += p.rough(345.0)
+    }
+    assert dense * 2.0 < thin
+}
+
+test "stronger glass lets more through and bends more" {
+    for light in [false, true] {
+        let (weak, strong) = (Sort.of(0.1, light), Sort.of(1.0, light))
+        assert strong.clear > weak.clear && strong.shift > weak.shift && strong.clear < 0.8
+    }
     assert Sort.of(0.0, false).shift == 0.0
 }
 
@@ -81,24 +95,25 @@ test "a pane may stick out of the window, or be too small to see" {
     let p = Painter.new()
     p.fit(300.0, 200.0)
     p.paint(Stream.new(300.0, 200.0), Paints.dark())
-    let tint = tint_of(false)
     p.glaze([
-        Pane { x: -20.0, y: -20.0, w: 340.0, h: 50.0, round: 0.0, tint, clear: 1.0 }
-        Pane { x: 280.0, y: 180.0, w: 200.0, h: 200.0, round: 10.0, tint, clear: 1.0 }
-        Pane { x: 400.0, y: 20.0, w: 50.0, h: 50.0, round: 10.0, tint, clear: 1.0, over: true }
-        Pane { x: 40.0, y: 50.0, w: 1.0, h: 1.0, round: 10.0, tint, clear: 1.0 }
-        Pane { x: 40.0, y: 60.0, w: 14.0, h: 90.0, round: 10.0, tint, clear: 1.0 }
-    ], Sort.of(1.0, false), false)
-    p.fit(4000.0, 30.0)
-    p.paint(Stream.new(4000.0, 30.0), Paints.dark())
-    p.glaze([Pane { x: 0.0, y: 0.0, w: 4000.0, h: 30.0, round: 0.0, tint, clear: 1.0 }], Sort.of(1.0, false), false)
-    assert p.through.len() == p.w * p.h * 4
+        Pane { x: -20.0, y: -20.0, w: 340.0, h: 50.0, round: 0.0, dense: true }
+        Pane { x: 280.0, y: 180.0, w: 200.0, h: 200.0, round: 10.0 }
+        Pane { x: 400.0, y: 20.0, w: 50.0, h: 50.0, round: 10.0, over: true, dense: true }
+        Pane { x: 40.0, y: 50.0, w: 1.0, h: 1.0, round: 10.0 }
+        Pane { x: 40.0, y: 60.0, w: 14.0, h: 90.0, round: 10.0 }
+    ], Sort.of(1.0, false))
+    for (w, h) in [(4000.0f32, 30.0f32), (20.0, 20.0), (30.0, 3000.0)] {
+        p.fit(w, h)
+        p.paint(Stream.new(w, h), Paints.dark())
+        p.glaze([Pane { x: 0.0, y: 0.0, w, h, round: 0.0, dense: true }], Sort.of(1.0, false))
+        assert p.through.len() == p.w * p.h * 4
+    }
 }
 
 test "the pictures stay small on a large screen" {
     let p = Painter.new()
     for (w, h) in [(800.0f32, 500.0f32), (1920.0, 1080.0), (3840.0, 2160.0)] {
         p.fit(w, h)
-        assert p.w * p.h <= 150_500
+        assert p.w * p.h <= 191_000
     }
 }

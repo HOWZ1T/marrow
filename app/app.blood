@@ -115,7 +115,7 @@ pub fn App.glass_level(a: App) -> u64 { std.num.min(a.settings.glass ?? (if a.so
 pub fn App.flows(a: App) -> bool { a.glass_level() > 0 && a.settings.flow && !a.still && a.focused }
 
 /// The room around and between panes, where the blood shows by itself.
-fn App.gap(a: App) -> f32 { if a.glass is .Some(_) { 6.0 } else { 0.0 } }
+fn App.gap(a: App) -> f32 { if a.glass is .Some(_) { panels.GRIP } else { 0.0 } }
 
 pub fn App.palette(a: App) -> look.Palette {
     let p = if a.light { look.Palette.light() } else { look.Palette.dark() }

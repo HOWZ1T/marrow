@@ -1,27 +1,40 @@
-/// Panes of glass: a rounded box that shows the picture of what's behind it, with a lit rim. The shell paints that picture
-/// anew as the blood moves, one for the whole window, and each pane shows its own part of it.
+/// Sheets of glass. The shell paints the light behind the window anew as the blood moves, in one picture that's blurred, and
+/// bent along each sheet's edge. Here a sheet gets what has to be sharp: its color, its rim and its shadow.
 namespace look
 
 /// The glass the window is made of right now.
 @derive(Copy)
 pub struct Glass {
-    /// The picture of the window's background as seen through the panes, and how large the window is.
+    /// The picture of the light behind, as seen through glass, and how large the window is.
     pub through: ui.ImageId
     pub w: f32
     pub h: f32
-    /// The brightest and the darkest that can be behind it, and how much of it comes through.
+    /// The brightest and the darkest that can be behind it, and how much of it comes through a panel.
     pub bright: ui.Color
     pub dark: ui.Color
     pub clear: f32
-    /// How bright rims are, from 0 to 1.
-    pub shine: f32
 }
 
-/// How round a pane's corners are.
-const ROUND: f32 = 10.0
+/// What a sheet is for. Code lies on the same glass as everything else, only denser, so that the eye stays on the text.
+@derive(Copy, Eq)
+pub enum Sheet { Panel, Code, Popup, Field, Rail }
 
-/// How much less comes through a pane with a color of its own, such as the status bar.
-pub fn field_clear(light: bool) -> f32 { if light { 0.25 } else { 0.75 } }
+/// How round a sheet's corners are.
+const ROUND: f32 = 12.0
+
+/// The color of a sheet, and how much of the light comes through it.
+pub fn Palette.sheet(p: Palette, s: Sheet) -> (ui.Color, f32) {
+    let clear = if p.glass is .Some(g) { g.clear } else { 0.0 }
+    match s {
+        .Panel => (p.side_bg, clear)
+        // A touch of the brand's red, so that it belongs with the panels around it.
+        .Code => (p.code_bg.mix_srgb(p.field, if p.light { 0.0 } else { 0.1 }), clear * 0.5)
+        // What opens over the rest is lighter and denser, and so nearer.
+        .Popup => (p.raised, clear * 0.55)
+        .Field => (p.field, clear * (if p.light { 0.12 } else { 0.55 }))
+        .Rail => (p.rail, clear * (if p.light { 1.0 } else { 0.55 }))
+    }
+}
 
 /// How bright a color is, from 0 to 1, the way contrast is measured.
 pub fn brightness(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
@@ -30,6 +43,9 @@ pub fn contrast(a: ui.Color, b: ui.Color) -> f32 {
     let (x, y) = (brightness(a) + 0.05, brightness(b) + 0.05)
     if x > y { x / y } else { y / x }
 }
+
+/// Two colors mixed the way the window mixes them: as light.
+pub fn blend(a: ui.Color, b: ui.Color, t: f32) -> ui.Color { ui.Color { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: 1.0 } }
 
 /// The nearest shade of `ink` that reads well on `ground`: lighter on a dark ground and darker on a light one.
 pub fn legible(ink: ui.Color, ground: ui.Color, light: bool) -> ui.Color {
@@ -42,64 +58,90 @@ pub fn legible(ink: ui.Color, ground: ui.Color, light: bool) -> ui.Color {
     c
 }
 
-/// The tones for what lies on glass: nothing solid behind it, and text that stays readable whatever drifts by.
-pub fn Palette.on_glass(p: Palette) -> Palette { p.over_glass(1.0) }
+/// The hardest ground that text on a sheet can meet, whatever drifts by.
+pub fn Palette.hardest(p: Palette, s: Sheet) -> ui.Color {
+    let (tint, clear) = p.sheet(s)
+    let g = p.glass ?? return tint
+    // The status bar is dark whichever theme is on, so it's the sheet that decides.
+    blend(tint, if brightness(tint) > 0.4 { g.dark } else { g.bright }, clear)
+}
 
-fn Palette.over_glass(p: Palette, less: f32) -> Palette {
+/// The tones for what lies on a panel: nothing solid behind it, and text that stays readable whatever drifts by.
+pub fn Palette.on_glass(p: Palette) -> Palette { p.on_sheet(.Panel) }
+
+/// The same for code, pages and terminals.
+pub fn Palette.on_code(p: Palette) -> Palette { p.on_sheet(.Code) }
+
+/// The tones for a sheet.
+pub fn Palette.on_sheet(p: Palette, s: Sheet) -> Palette {
     let q = p.clone()
-    if p.glass is .Some(g) {
-        let white = ui.Color.from_rgb(0xffffff, 1.0)
-        // The status bar is dark whichever theme is on, so it's the pane that decides.
-        let light = brightness(p.side_bg) > 0.4
-        q.sees = true
-        // The window mixes light, not the numbers of colors, so a little white goes a long way on dark glass.
-        let lift: f32 = if light { 0.5 } else { 0.035 }
+    if p.glass is .None { return move q }
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let ground = p.hardest(s)
+    let light = brightness(p.sheet(s).0) > 0.4
+    q.sees = true
+    // The window mixes light, not the numbers of colors, so a little white goes a long way on dark glass.
+    q.line = if light { ui.Color.from_rgb(0x2e181b, 1.0).with_alpha(0.13) } else { white.with_alpha(0.03) }
+    q.current = white.with_alpha(if light { 0.45 } else { 0.008 })
+    if s is .Code { q.code_bg = p.sheet(s).0 } else {
+        let lift: f32 = if light { 0.55 } else { 0.032 }
         q.raised = white.with_alpha(lift)
-        q.hover = white.with_alpha(if light { 0.3 } else { 0.016 })
-        q.line = if light { ui.Color.from_rgb(0x2e181b, 1.0).with_alpha(0.16) } else { white.with_alpha(0.05) }
-        let ground = p.side_bg.mix_srgb(if light { g.dark } else { g.bright }, std.num.min(g.clear * less, 1.0))
-        // On a dark pane, the row that's picked is the brightest ground there is.
-        if !light { ground = ui.Color { r: ground.r + (1.0 - ground.r) * lift, g: ground.g + (1.0 - ground.g) * lift, b: ground.b + (1.0 - ground.b) * lift, a: 1.0 } }
-        q.text = legible(q.text, ground, light)
-        q.muted = legible(q.muted, ground, light)
-        q.faint = legible(q.faint, ground, light)
-        q.accent = legible(q.accent, ground, light)
-        q.good = legible(q.good, ground, light)
-        q.bad = legible(q.bad, ground, light)
-        q.warn = legible(q.warn, ground, light)
-        q.keyword = legible(q.keyword, ground, light)
-        q.string = legible(q.string, ground, light)
-        q.number = legible(q.number, ground, light)
-        q.kind = legible(q.kind, ground, light)
-        q.call = legible(q.call, ground, light)
-        q.comment = legible(q.comment, ground, light)
+        q.hover = white.with_alpha(if light { 0.3 } else { 0.014 })
+        // On a dark sheet, the row that's picked is the brightest ground there is.
+        if !light { ground = blend(ground, white, lift) }
     }
+    q.text = legible(q.text, ground, light)
+    q.muted = legible(q.muted, ground, light)
+    q.faint = legible(q.faint, ground, light)
+    q.accent = legible(q.accent, ground, light)
+    q.good = legible(q.good, ground, light)
+    q.bad = legible(q.bad, ground, light)
+    q.warn = legible(q.warn, ground, light)
+    q.keyword = legible(q.keyword, ground, light)
+    q.string = legible(q.string, ground, light)
+    q.number = legible(q.number, ground, light)
+    q.kind = legible(q.kind, ground, light)
+    q.call = legible(q.call, ground, light)
+    q.comment = legible(q.comment, ground, light)
     q
 }
 
-/// What's behind a container: its color, or nothing on glass.
+/// What's behind a container: its color, or nothing where a sheet lies there already.
 pub fn Palette.ground(p: Palette) -> ui.Color { if p.sees { ui.Color.clear() } else { p.side_bg } }
 
-/// Show a pane at a place in the window, `w` by `h` large. It fills the node it's drawn in, below what comes after it.
-pub fn draw_pane<M>(g: Glass, x: f32, y: f32, w: f32, h: f32, radius: f32, mut v: ui.View<M>) {
-    // The picture is as large as the window, and has to begin above and left of the pane. A node can't be placed there, but
+/// The same for code, pages and terminals.
+pub fn Palette.paper(p: Palette) -> ui.Color { if p.sees { ui.Color.clear() } else { p.code_bg } }
+
+/// Show a sheet at a place in the window. It fills the node it's drawn in, below what comes after it. One that `floats` throws
+/// a shadow.
+pub fn draw_sheet<M>(p: Palette, s: Sheet, at: ui.Rect, radius: f32, floats: bool, mut v: ui.View<M>) {
+    let g = p.glass ?? return
+    let (tint, clear) = p.sheet(s)
+    // The picture is as large as the window, and has to begin above and left of the sheet. A node can't be placed there, but
     // a small one that grows around a point inside it reaches that far.
     let grow: f32 = 64.0
     let size = ui.Size { w: g.w / grow, h: g.h / grow }
-    let at = v.style(ui.Style { scale: grow, anchor_x: x / (size.w * (grow - 1.0)), anchor_y: y / (size.h * (grow - 1.0)) })
+    let place = v.style(ui.Style { scale: grow, anchor_x: at.x / (size.w * (grow - 1.0)), anchor_y: at.y / (size.h * (grow - 1.0)) })
     let clip = v.style(ui.Style { clip_children: true, radius })
-    v.stack("pane", ui.Box { style: clip, ..ui.Box.fixed(w, h) }) { mut v => v.image_styled("pic", size, g.through, at) }
+    let color = v.style(ui.Style { bg: .Some(tint.with_alpha(1.0 - clear)), radius })
+    let whole = ui.Box.fixed(at.w, at.h)
+    if floats {
+        let drop = v.style(ui.Style { bg: .Some(tint), radius, shadow_blur: 18.0, shadow_dy: 5.0, shadow_alpha: if p.light { 0.13 } else { 0.42 } })
+        v.rect("drop", ui.Box { style: drop, ..whole })
+    }
+    v.stack("pane", ui.Box { style: clip, ..whole }) { mut v => v.image_styled("pic", size, g.through, place) }
+    v.rect("tint", ui.Box { style: color, ..whole })
 }
 
-/// The lit edge of a pane, drawn over what's on it.
-pub fn draw_rim<M>(g: Glass, w: f32, h: f32, radius: f32, light: bool, mut v: ui.View<M>) {
+/// The rim of a sheet, over what's on it: a hair of light, brightest along the top where it falls in.
+pub fn draw_rim<M>(p: Palette, w: f32, h: f32, radius: f32, mut v: ui.View<M>) {
     let white = ui.Color.from_rgb(0xffffff, 1.0)
-    let rim = ui.GlassRim { width: 1.0, glow_spread: 5.0, glow: 0.0, sheen: 1.0, corner: 1.0 }
-    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(white.with_alpha((if light { 0.5 } else { 0.03 }) + (if light { 0.35 } else { 0.13 }) * g.shine)), border_w: 1.0, radius, glass: .Surface, glass_rim: .Some(rim) })
+    let rim = ui.GlassRim { width: 1.0, sheen: 0.9, corner: 0.0 }
+    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(white.with_alpha(if p.light { 0.6 } else { 0.05 })), border_w: 1.0, radius, glass: .Surface, glass_rim: .Some(rim) })
     v.rect("rim", ui.Box { style, ..ui.Box.fixed(w, h) })
 }
 
-/// Round corners for the upper or the lower part of a pane, for what's solid on it. Without glass there are none.
+/// Round corners for the upper or the lower part of a sheet, for what's painted on it. Without glass there are none.
 pub fn Palette.corners(p: Palette, upper: bool) -> Option<ui.CornerRadii> {
     if p.glass is .None { return .None }
     .Some(if upper { ui.CornerRadii { tl: ROUND, tr: ROUND, br: 0.0, bl: 0.0 } } else { ui.CornerRadii { tl: 0.0, tr: 0.0, br: ROUND, bl: ROUND } })

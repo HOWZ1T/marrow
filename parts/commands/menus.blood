@@ -153,9 +153,9 @@ pub fn draw_menu(list: Vec<Menu>, at: MenuAt, p: look.Palette, width: f32, mut v
     let place = menu_place(list, at, width, mut v)
     let (x, w, tall) = (place.x, place.w, place.h)
     let solid = p
-    let p = solid.on_glass()
+    let p = solid.on_sheet(.Popup)
     let veil = v.style(ui.Style { overlay: true })
-    let box = v.style(ui.Style { overlay: true, bg: .Some(solid.raised), border: .Some(p.line), border_w: if p.sees { 0.0 } else { 1.0 }, radius: 8.0, shadow_blur: 22.0, shadow_dy: 8.0, shadow_alpha: 0.26, clip_children: true })
+    let box = v.style(ui.Style { overlay: true, bg: .Some(solid.raised), border: .Some(p.line), border_w: if p.sees { 0.0 } else { 1.0 }, radius: if p.sees { 9.0 } else { 8.0 }, shadow_blur: 26.0, shadow_dy: 9.0, shadow_alpha: if p.sees && !p.light { 0.55 } else { 0.26 }, clip_children: true })
     let on = v.style(ui.Style { bg: .Some(p.select), radius: 5.0, clip_children: true })
     let live = v.style(ui.Style { hover_bg: .Some(p.select), radius: 5.0, clip_children: true })
     let dead = v.style(ui.Style { clip_children: true })
@@ -164,7 +164,7 @@ pub fn draw_menu(list: Vec<Menu>, at: MenuAt, p: look.Palette, width: f32, mut v
     let keys = look.ink(mut v, p.muted, look.mono(11.5))
     v.col("menu-veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: x, top: MENU_H - 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.stack("menu", ui.Box { style: box, ..ui.Box.fixed(w, tall) }) { mut v =>
-            if p.glass is .Some(g) { look.draw_pane(g, x, place.y, w, tall, 8.0, mut v) }
+            if p.sees { look.draw_sheet(solid, .Popup, place, 9.0, false, mut v) }
         v.col("rows", ui.Box { pad: ui.Insets.all(5.0), ..ui.Box.fixed(w, tall) }) { mut v =>
             for i in 0..m.items.len() {
                 let it: view MenuItem = m.items[i]
@@ -179,7 +179,7 @@ pub fn draw_menu(list: Vec<Menu>, at: MenuAt, p: look.Palette, width: f32, mut v
                 }
             }
         }
-            if p.glass is .Some(g) { look.draw_rim(g, w, tall, 8.0, p.light, mut v) }
+            if p.sees { look.draw_rim(p, w, tall, 9.0, mut v) }
         }
         v.on_input({ move e => if e.kind is .Down { .. } { .Take } else { .Pass } })
     }

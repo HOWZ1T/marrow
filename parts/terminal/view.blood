@@ -41,7 +41,8 @@ pub fn Terms.grid(t: Terms, c: Cell, width: f32, height: f32) -> vt.GridSize {
 }
 
 pub fn Terms.draw(t: Terms, by: look.Scroller, c: Cell, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
-    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
+    let p = p.on_code()
+    let base = v.style(ui.Style { bg: .Some(p.paper()), pressed_bg: .Some(p.paper()), hover_bg: .Some(p.paper()), clip_children: true })
     let i = t.front() ?? {
         let soft = look.ink(mut v, p.muted, look.face(13.0))
         v.col("none", ui.Box { style: base, pad: ui.Insets.xy(14.0, 10.0), ..ui.Box.fixed(width, height) }) { mut v => v.text("t", "No terminal is open. Ctrl+` opens one.", soft) }
@@ -87,7 +88,7 @@ pub fn Terms.draw(t: Terms, by: look.Scroller, c: Cell, p: look.Palette, width: 
 }
 
 fn draw_tabs(t: Terms, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
-    let base = v.style(ui.Style { bg: .Some(p.code_bg), clip_children: true })
+    let base = v.style(ui.Style { bg: .Some(p.paper()), clip_children: true })
     v.row("tabs", ui.Box { style: base, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), ..ui.Box.fixed(width, TABS_H) }) { mut v =>
         for i in 0..t.list.len() {
             let on = i == t.at

@@ -89,9 +89,9 @@ pub fn Finder.draw(f: Finder, p: look.Palette, width: f32, mut v: ui.View<Finder
     let place = f.place(width)
     let (w, tall) = (place.w, place.h)
     let solid = p
-    let p = solid.on_glass()
+    let p = solid.on_sheet(.Popup)
     let veil = v.style(ui.Style { overlay: true })
-    let box = v.style(ui.Style { overlay: true, bg: .Some(solid.raised), border: .Some(p.line), border_w: if p.sees { 0.0 } else { 1.0 }, radius: 10.0, shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.32, clip_children: true })
+    let box = v.style(ui.Style { overlay: true, bg: .Some(solid.raised), border: .Some(p.line), border_w: if p.sees { 0.0 } else { 1.0 }, radius: if p.sees { look.ROUND } else { 10.0 }, shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: if p.sees && !p.light { 0.55 } else { 0.32 }, clip_children: true })
     let on = v.style(ui.Style { bg: .Some(p.select), radius: 5.0, clip_children: true })
     let off = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 5.0, clip_children: true })
     let name = look.ink(mut v, p.text, look.face(13.5))
@@ -100,7 +100,7 @@ pub fn Finder.draw(f: Finder, p: look.Palette, width: f32, mut v: ui.View<Finder
     let hint: str = match f.kind { .Files => "Go to file", .Commands => "Run a command", .Symbols => "Go to definition", .Themes => "Choose a theme", .Programs => "Choose a program" }
     v.col("veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: place.x, top: place.y, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.stack("finder", ui.Box { style: box, ..ui.Box.fixed(w, tall) }) { mut v =>
-            if p.glass is .Some(g) { look.draw_pane(g, place.x, place.y, w, tall, 10.0, mut v) }
+            if p.sees { look.draw_sheet(solid, .Popup, place, look.ROUND, false, mut v) }
         v.col("list", ui.Box { pad: ui.Insets.all(6.0), ..ui.Box.fixed(w, tall) }) { mut v =>
             v.row("query", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 1.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => look.query_line(f.query, hint, p, mut v) }
             if f.picks.is_empty() { v.row("none", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", "Nothing matches", soft) } }
@@ -127,7 +127,7 @@ pub fn Finder.draw(f: Finder, p: look.Palette, width: f32, mut v: ui.View<Finder
                 }
             }
         }
-            if p.glass is .Some(g) { look.draw_rim(g, w, tall, 10.0, p.light, mut v) }
+            if p.sees { look.draw_rim(p, w, tall, look.ROUND, mut v) }
         }
         // A press inside the box isn't a press outside it.
         v.on_input({ move e => if e.kind is .Down { .. } { .Take } else { .Pass } })

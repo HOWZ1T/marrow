@@ -61,8 +61,10 @@ fn draw_tools(t: Tools, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
 pub fn Editor.draw_tabs(e: Editor, p: look.Palette, width: f32, mut v: ui.View<Msg>) {
     let p = p.on_glass()
     let bar = v.style(ui.Style { bg: .Some(p.ground()), clip_children: true, radii: p.corners(true) })
-    let on = v.style(ui.Style { bg: .Some(p.code_bg), clip_children: true })
-    let off = v.style(ui.Style { hover_bg: .Some(p.hover), clip_children: true })
+    // On glass a tab is a pill, like the ones in the panels. Without, the front one joins the code below it.
+    let tall: f32 = if p.sees { 26.0 } else { TAB_H }
+    let on = v.style(ui.Style { bg: .Some(if p.sees { p.raised } else { p.code_bg }), clip_children: true, radius: if p.sees { 7.0 } else { 0.0 } })
+    let off = v.style(ui.Style { hover_bg: .Some(p.hover), clip_children: true, radius: if p.sees { 7.0 } else { 0.0 } })
     let shut = v.style(ui.Style { hover_bg: .Some(p.line), radius: 4.0 })
     let clip = v.style(ui.Style { clip_children: true })
     // Tabs are as wide as their names until they no longer fit. Then the long ones give way.
@@ -77,13 +79,14 @@ pub fn Editor.draw_tabs(e: Editor, p: look.Palette, width: f32, mut v: ui.View<M
     if e.has_doc() { for i in 0..e.tools.len() { if e.tools[i].path == e.docs[e.active].path { tools = .Some(i) } } }
     let side = if tools is .Some(i) { e.tools[i].buttons.len().to_f32() * (look.TOOL_W + 2.0) + 12.0 } else { 0.0 }
     let room = width - side
-    let most = if all > room { std.num.max(room / e.docs.len().to_f32() - TAB_PAD, 24.0) } else { room }
+    let free = room - (if p.sees { 12.0 + e.docs.len().to_f32() * 3.0 } else { 0.0 })
+    let most = if all > free { std.num.max(free / e.docs.len().to_f32() - TAB_PAD, 24.0) } else { room }
     v.row("bar", ui.Box { style: bar, ..ui.Box.fixed(width, TAB_H) }) { mut v =>
-    v.row("tabs", ui.Box { style: bar, ..ui.Box.fixed(room, TAB_H) }) { mut v =>
+    v.row("tabs", ui.Box { style: bar, align: .Center, gap: if p.sees { 3.0 } else { 0.0 }, pad: ui.Insets.xy(if p.sees { 6.0 } else { 0.0 }, 0.0), ..ui.Box.fixed(room, TAB_H) }) { mut v =>
         for i in 0..e.docs.len() {
             let live = i == e.active
             let dirty = e.docs[i].buf.is_dirty()
-            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: TAB_H }, align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: if live { on } else { off } }) { mut v =>
+            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: tall }, align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: if live { on } else { off } }) { mut v =>
                 v.on_click(.Tab(i))
                 if e.docs[i].live { look.spinner(p, "busy", 12.0, p.call, mut v) }
                 v.stack("n", ui.Box { style: clip, ..ui.Box.fixed(look.at_most(wides[i], most), 20.0) }) { mut v =>
@@ -109,6 +112,7 @@ pub fn Editor.draw_tabs(e: Editor, p: look.Palette, width: f32, mut v: ui.View<M
 fn digits(n: u64) -> u64 { if n < 10 { 1 } else { 1 + digits(n / 10) } }
 
 pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let p = p.on_code()
     let cw = v.measure_text("MMMMMMMMMM", look.mono(t.size)) / 10.0
     if !(cw > 1.0) { cw = t.size * 0.6 }
     let lines = if e.has_doc() { e.docs[e.active].buf.lines.len() } else { 1 }
@@ -122,7 +126,7 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
         draw_page_tab(e, near, s, p, width, height, ext, mut v)
         return
     }
-    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true, radii: p.corners(false) })
+    let base = v.style(ui.Style { bg: .Some(p.paper()), pressed_bg: .Some(p.paper()), hover_bg: .Some(p.paper()), clip_children: true, radii: p.corners(false) })
     // The last line can come up to the top, but a file that fits stays put.
     let end = if lines.to_f32() * t.line > height { (lines - 1).to_f32() * t.line } else { 0.0 }
     let bar = look.Bar.of(width, height, end)
@@ -206,7 +210,7 @@ fn box_buttons(f: marrow_plugin.Field) -> Vec<page.Span> {
 
 /// The page in the front tab. It takes the code view's place, and the keyboard with it.
 fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width: f32, height: f32, base_ext: Extent, mut v: ui.View<Msg>) {
-    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true, radii: p.corners(false) })
+    let base = v.style(ui.Style { bg: .Some(p.paper()), pressed_bg: .Some(p.paper()), hover_bg: .Some(p.paper()), clip_children: true, radii: p.corners(false) })
     let d: view Doc = e.docs[e.active]
     let foot: Option<pageview.Box> = if d.field is .Some(f) { .Some(pageview.lay_box(d.buf, box_buttons(f), width, height, mut v)) } else { .None }
     let room = if foot is .Some(b) { height - b.height } else { height }

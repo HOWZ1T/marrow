@@ -43,7 +43,7 @@ fn Backdrop.turn(mut b: Backdrop, mut a: App, mut sh: ui.Window, panes: Vec<glas
     } else { b.last = 0 }
     let sort = glass.Sort.of(level.to_f32() / 100.0, a.light)
     b.painter.paint(b.stream, paints)
-    b.painter.glaze(panes, sort, a.light)
+    b.painter.glaze(panes, sort)
     b.was = panes.clone()
     b.level = level
     b.light = a.light
@@ -57,7 +57,7 @@ fn Backdrop.turn(mut b: Backdrop, mut a: App, mut sh: ui.Window, panes: Vec<glas
     }
     let (bright, dark) = paints.range()
     a.blood = b.open[b.side]
-    a.glass = .Some(look.Glass { through: b.through[b.side], w, h, bright: solid(bright), dark: solid(dark), clear: sort.clear, shine: sort.shine / 0.6 })
+    a.glass = .Some(look.Glass { through: b.through[b.side], w, h, bright: solid(bright), dark: solid(dark), clear: sort.clear })
     true
 }
 

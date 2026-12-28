@@ -15,7 +15,7 @@ pub fn Rgb.mix(a: Rgb, b: Rgb, t: f32) -> Rgb { Rgb { r: a.r + (b.r - a.r) * t, 
 /// What the blood is painted with.
 pub struct Paints {
     light: bool
-    /// The plasma, at the top and at the bottom.
+    /// The plasma, where the light falls on it and where it doesn't.
     pub high: Rgb
     pub low: Rgb
     /// A red cell from its darkest part to its brightest, and a white one.
@@ -24,16 +24,16 @@ pub struct Paints {
 }
 
 pub fn Paints.dark() -> Paints {
-    Paints { light: false, high: Rgb.hex(0x2c070e), low: Rgb.hex(0x16060a), reds: [Rgb.hex(0x4d0a16), Rgb.hex(0x9c1a2e), Rgb.hex(0xd8405a)], whites: [Rgb.hex(0x4a2630), Rgb.hex(0x7a4a56), Rgb.hex(0x96626e)] }
+    Paints { light: false, high: Rgb.hex(0x4a0f1b), low: Rgb.hex(0x1a070c), reds: [Rgb.hex(0x5a0c1a), Rgb.hex(0xa31d33), Rgb.hex(0xd23c56)], whites: [Rgb.hex(0x5c2a38), Rgb.hex(0x834956), Rgb.hex(0x9c606c)] }
 }
 
 pub fn Paints.bright() -> Paints {
-    Paints { light: true, high: Rgb.hex(0xfbe9e2), low: Rgb.hex(0xf6d8d2), reds: [Rgb.hex(0xd9636f), Rgb.hex(0xeb8b92), Rgb.hex(0xfbc4c3)], whites: [Rgb.hex(0xe9d3cf), Rgb.hex(0xf6e8e2), Rgb.hex(0xfffaf5)] }
+    Paints { light: true, high: Rgb.hex(0xfdf1ea), low: Rgb.hex(0xf5d3cd), reds: [Rgb.hex(0xe0808a), Rgb.hex(0xee9ea2), Rgb.hex(0xfbccc9)], whites: [Rgb.hex(0xe9d3cf), Rgb.hex(0xf6e8e2), Rgb.hex(0xfffaf5)] }
 }
 
 /// The brightest and the darkest there is behind the glass, which decide what text on it can be read. The blur keeps every
 /// pixel between them, and a test watches that for a long while.
-pub fn Paints.range(p: Paints) -> (Rgb, Rgb) { if p.light { (Rgb.hex(0xfff6f0), Rgb.hex(0xdc707a)) } else { (Rgb.hex(0xba364c), Rgb.hex(0x16060a)) } }
+pub fn Paints.range(p: Paints) -> (Rgb, Rgb) { if p.light { (Rgb.hex(0xfff6f0), Rgb.hex(0xe0888e)) } else { (Rgb.hex(0xbb3450), Rgb.hex(0x16060a)) } }
 
 /// How bright a color is, from 0 to 1, the way contrast is measured.
 pub fn Rgb.brightness(c: Rgb) -> f32 { 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) }
@@ -43,25 +43,24 @@ fn linear(x: f32) -> f32 {
     if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }
 }
 
-/// A pane, in points: where it is, how round its corners are and what color it has. One that lies `over` others keeps off them.
+/// A pane, in points: where it is and how round its corners are. A `dense` one scatters the light so much that only a glow is
+/// left. One that lies `over` others keeps off them.
 @derive(Copy, Eq)
-pub struct Pane { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub round: f32, pub tint: Rgb, pub clear: f32, pub over: bool = false }
+pub struct Pane { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub round: f32, pub dense: bool = false, pub over: bool = false }
 
 /// How the glass is, worked out from its strength, which goes from 0 to 1.
 @derive(Copy)
 pub struct Sort {
-    /// How much of the stream comes through, from 0 to 1.
+    /// How much of the light behind comes through a pane, from 0 to 1. What's left is the pane's own color.
     pub clear: f32
     /// How wide the rounded edge is, and how far it shifts the picture at most, in points.
     pub bevel: f32
     pub shift: f32
-    /// How bright the edge is lit.
-    pub shine: f32
 }
 
 pub fn Sort.of(strength: f32, light: bool) -> Sort {
     let s = std.num.min(std.num.max(strength, 0.0), 1.0)
-    Sort { clear: (if light { 0.24 } else { 0.2 }) + s * (if light { 0.5 } else { 0.42 }), bevel: 7.0 + 9.0 * s, shift: 34.0 * s, shine: 0.15 + 0.45 * s }
+    Sort { clear: if light { 0.2 + 0.5 * s } else { 0.12 + 0.46 * s }, bevel: 8.0 + 10.0 * s, shift: 26.0 * s }
 }
 
 /// What a cell looks like by the distance from its middle, squared, in this many steps.
@@ -111,8 +110,14 @@ pub struct Painter {
     pub open: Vec<u8> = []
     pub through: Vec<u8> = []
     soft: Vec<u8> = []
+    /// The plasma alone, which never changes.
+    base: Vec<u8> = []
     small: Vec<u8> = []
     spare: Vec<u8> = []
+    spare_large: Vec<u8> = []
+    half: Vec<u8> = []
+    tiny: Vec<u8> = []
+    glow: Vec<u8> = []
     shapes: Vec<Shape> = []
     tones: Vec<u8> = []
     toned: Option<bool> = .None
@@ -125,13 +130,13 @@ pub fn Painter.new() -> Painter {
 }
 
 /// The most pixels a picture has.
-const PIXELS: f32 = 150_000.0
+const PIXELS: f32 = 190_000.0
 
 /// Take a window `w` by `h` points large.
 pub fn Painter.fit(mut p: Painter, w: f32, h: f32) {
     let scale = std.num.min(std.f32.sqrt(PIXELS / std.num.max(w * h, 1.0)), 0.5)
-    let pw = std.num.max((w * scale).to_u64(), 8)
-    let ph = std.num.max((h * scale).to_u64(), 8)
+    let pw = std.num.max((w * scale).to_u64(), 32)
+    let ph = std.num.max((h * scale).to_u64(), 32)
     p.scale = pw.to_f32() / w
     if pw == p.w && ph == p.h { return }
     p.w = pw
@@ -139,6 +144,7 @@ pub fn Painter.fit(mut p: Painter, w: f32, h: f32) {
     p.open = Vec.filled(pw * ph * 4, 255u8)
     p.through = Vec.filled(pw * ph * 4, 255u8)
     p.soft = Vec.filled(pw * ph * 4, 255u8)
+    p.toned = .None
     p.small = Vec.filled((pw / 2) * (ph / 2) * 4, 255u8)
     p.spare = Vec.filled((pw / 2) * (ph / 2) * 4, 255u8)
 }
@@ -163,21 +169,30 @@ fn Painter.mix_tones(mut p: Painter, ink: Paints) {
     }
 }
 
-/// Paint the stream into `open`.
-pub fn Painter.paint(mut p: Painter, s: Stream, ink: Paints) {
-    p.mix_tones(ink)
+/// The plasma, with light falling in from the top left and a little from the lower right.
+fn Painter.light_up(mut p: Painter, ink: Paints) {
     let (w, h) = (p.w, p.h)
+    p.base = Vec.filled(w * h * 4, 255u8)
     for y in 0..h {
-        let c = ink.high.mix(ink.low, y.to_f32() / h.to_f32())
-        let (r, g, b) = (byte(c.r + 0.5), byte(c.g + 0.5), byte(c.b + 0.5))
-        let at = y * w * 4
-        for _ in 0..w {
-            p.open[at] = r
-            p.open[at + 1] = g
-            p.open[at + 2] = b
-            at += 4
+        let v = y.to_f32() / h.to_f32()
+        for x in 0..w {
+            let u = x.to_f32() / w.to_f32()
+            let (a, b) = ((u - 0.16) * (u - 0.16) + (v + 0.05) * (v + 0.05), (u - 0.92) * (u - 0.92) + (v - 1.0) * (v - 1.0))
+            let lit = std.num.min(1.0 / (1.0 + 5.0 * a) + 0.4 / (1.0 + 12.0 * b), 1.0)
+            let c = ink.low.mix(ink.high, lit)
+            let at = (y * w + x) * 4
+            p.base[at] = byte(c.r + 0.5)
+            p.base[at + 1] = byte(c.g + 0.5)
+            p.base[at + 2] = byte(c.b + 0.5)
         }
     }
+}
+
+/// Paint the stream into `open`.
+pub fn Painter.paint(mut p: Painter, s: Stream, ink: Paints) {
+    if p.toned != .Some(ink.light) { p.light_up(ink) }
+    p.mix_tones(ink)
+    copy_bytes(p.base[0..p.base.len()], mut p.open[0..p.open.len()])
     for c in s.cells { p.paint_cell(c) }
 }
 
@@ -198,6 +213,8 @@ fn Painter.paint_cell(mut p: Painter, c: Cell) {
     let (vx, vy) = (-sin / (r * flat), cos / (r * flat))
     // The light comes from the top left. Turned the way the cell is:
     let (lu, lv) = (-0.6 * cos - 0.8 * sin, 0.6 * sin - 0.8 * cos)
+    // However small or narrow it is, its edge takes a pixel and a half to fade.
+    let crisp = r * flat / 3.0
     let shape: view Shape = p.shapes[kind]
     let tones = kind * TONES
     for y in y0..y1 {
@@ -210,7 +227,7 @@ fn Painter.paint_cell(mut p: Painter, c: Cell) {
             let q = u * u + v * v
             if q < 1.0 {
                 let i = (q * 255.0).to_u64()
-                let a = shape.solid[i]
+                let a = shape.solid[i] * std.num.min((1.0 - q) * crisp, 1.0)
                 let shade = shape.base[i] + (u * lu + v * lv) * shape.slope[i]
                 let t = (if shade <= 0.0 { 0 } else if shade >= 1.0 { TONES - 1 } else { (shade * 63.0).to_u64() } + tones) * 3
                 p.open[at] = (p.open[at].to_f32() * (1.0 - a) + p.tones[t].to_f32() * a).to_u8()
@@ -222,6 +239,12 @@ fn Painter.paint_cell(mut p: Painter, c: Cell) {
             v += vx
         }
     }
+}
+
+/// Take over the bytes of a picture of the same size.
+fn copy_bytes(from: [u8], mut to: [u8]) {
+    if from.len != to.len { return }
+    for i in 0..to.len { to[i] = from[i] }
 }
 
 /// Shrink a picture `w` by `h` to half its size.
@@ -290,30 +313,36 @@ fn double(from: [u8], mut to: [u8], w: u64, h: u64) {
     }
 }
 
-/// Lay a tint over a row. `part` is how much of the row stays, out of 256.
-@overflow(wrap)
-fn tint_row(from: [u8], mut to: [u8], tint: [u32; 4], part: u32) {
-    let n = to.len / 4
-    if from.len < n * 4 { return }
-    for i in 0..n {
-        to[i * 4] = ((from[i * 4].to_u32() * part + tint[0]) >> 8).to_u8()
-        to[i * 4 + 1] = ((from[i * 4 + 1].to_u32() * part + tint[1]) >> 8).to_u8()
-        to[i * 4 + 2] = ((from[i * 4 + 2].to_u32() * part + tint[2]) >> 8).to_u8()
-    }
-}
-
-/// Paint how the stream looks through the panes into `through`. The rest of that picture means nothing.
-pub fn Painter.glaze(mut p: Painter, panes: Vec<Pane>, sort: Sort, light: bool) {
+/// Paint how the light behind looks through the panes into `through`: blurred, and bent along each pane's edge. The panes'
+/// own color, their rims and their shadows are the window's work, which has every pixel of the screen for it.
+pub fn Painter.glaze(mut p: Painter, panes: Vec<Pane>, sort: Sort) {
     halve(p.open, mut p.small, p.w, p.h)
     // As wide in points at any size, so a finer picture takes more steps.
-    let steps = std.num.min(std.num.max((p.scale * p.scale * 21.0 + 0.5).to_u64(), 1), 6)
+    let steps = std.num.min(std.num.max((p.scale * p.scale * 34.0 + 0.5).to_u64(), 1), 9)
     for _ in 0..steps { blur(mut p.small, mut p.spare, p.w / 2, p.h / 2) }
-    double(p.small, mut p.soft, p.w, p.h)
-    for q in panes { p.glaze_pane(q, sort, light) }
+    double(p.small, mut p.through, p.w, p.h)
+    copy_bytes(p.through[0..p.through.len()], mut p.soft[0..p.soft.len()])
+    // For dense glass the blurred picture is shrunk and blurred again, and once more.
+    let (w, h) = (p.w / 2, p.h / 2)
+    if p.tiny.len() != (w / 4) * (h / 4) * 4 {
+        p.half = Vec.filled((w / 2) * (h / 2) * 4, 255u8)
+        p.tiny = Vec.filled((w / 4) * (h / 4) * 4, 255u8)
+        p.glow = Vec.filled(p.w * p.h * 4, 255u8)
+    }
+    halve(p.small, mut p.half, w, h)
+    halve(p.half, mut p.tiny, w / 2, h / 2)
+    for _ in 0..5u64 { blur(mut p.tiny, mut p.spare, w / 4, h / 4) }
+    double(p.tiny, mut p.half, w / 2, h / 2)
+    double(p.half, mut p.small, w, h)
+    double(p.small, mut p.glow, p.w, p.h)
+    // The stream itself is a little out of focus too. Stretched, a sharp picture would show its pixels.
+    if p.spare_large.len() != p.open.len() { p.spare_large = Vec.filled(p.open.len(), 255u8) }
+    blur(mut p.open, mut p.spare_large, p.w, p.h)
+    for q in panes { p.bend(q, sort) }
 }
 
 @overflow(wrap)
-fn Painter.glaze_pane(mut p: Painter, q: Pane, sort: Sort, light: bool) {
+fn Painter.bend(mut p: Painter, q: Pane, sort: Sort) {
     let k = p.scale
     let (left, top, right, bottom) = (q.x * k, q.y * k, (q.x + q.w) * k, (q.y + q.h) * k)
     if right - left < 2.0 || bottom - top < 2.0 { return }
@@ -328,23 +357,18 @@ fn Painter.glaze_pane(mut p: Painter, q: Pane, sort: Sort, light: bool) {
     let (mid_x, mid_y) = (left + half_w, top + half_h)
     let small = std.num.min(half_w, half_h)
     let bevel = std.num.min(sort.bevel * k, small)
-    let bend = std.num.min(std.num.max(q.round * k, bevel), small)
+    let round = std.num.min(std.num.max(q.round * k, bevel), small)
     let shift = sort.shift * k
-    let clear = sort.clear * q.clear
-    let through = (clear * 256.0).to_u32()
-    let tint: [u32; 4] = [(q.tint.r * (1.0 - clear) * 256.0).to_u32(), (q.tint.g * (1.0 - clear) * 256.0).to_u32(), (q.tint.b * (1.0 - clear) * 256.0).to_u32(), 0]
-    // The flat part in the middle, where a row is one plain step.
+    let more_light: f32 = if p.toned == .Some(true) { 0.1 } else { 0.35 }
+    if q.dense { for y in y0..y1 { copy_bytes(p.glow[((y * p.w + x0) * 4)..((y * p.w + x1) * 4)], mut p.through[((y * p.w + x0) * 4)..((y * p.w + x1) * 4)]) } }
+    // The flat part in the middle, where nothing bends.
     let flat0 = std.num.min(std.num.max(left + bevel + 1.5, 0.0).to_u64(), x1)
     let flat1 = std.num.max(std.num.min((right - bevel - 0.5).to_u64(), x1), flat0)
     for y in y0..y1 {
         let dy = y.to_f32() + 0.5 - mid_y
-        let ay = (if dy < 0.0 { -dy } else { dy }) - (half_h - bend)
-        let in_y = ay <= bend - bevel
+        let ay = (if dy < 0.0 { -dy } else { dy }) - (half_h - round)
+        let in_y = ay <= round - bevel
         let at = (y * p.w + x0) * 4
-        if in_y {
-            let row = y * p.w * 4
-            tint_row(p.soft[(row + flat0 * 4)..(row + flat1 * 4)], mut p.through[(row + flat0 * 4)..(row + flat1 * 4)], tint, through)
-        }
         let x = x0
         while x < x1 {
             if in_y && x == flat0 {
@@ -353,33 +377,22 @@ fn Painter.glaze_pane(mut p: Painter, q: Pane, sort: Sort, light: bool) {
                 if x >= x1 { break }
             }
             let dx = x.to_f32() + 0.5 - mid_x
-            let ax = (if dx < 0.0 { -dx } else { dx }) - (half_w - bend)
+            let ax = (if dx < 0.0 { -dx } else { dx }) - (half_w - round)
             // How deep inside the edge this is, and which way is out.
             let (deep, nx, ny) = if ax > 0.0 && ay > 0.0 {
                 let far = std.f32.sqrt(ax * ax + ay * ay)
-                (bend - far, ax / far, ay / far)
-            } else if ax > ay { (bend - ax, 1.0f32, 0.0f32) } else { (bend - ay, 0.0f32, 1.0f32) }
+                (round - far, ax / far, ay / far)
+            } else if ax > ay { (round - ax, 1.0f32, 0.0f32) } else { (round - ay, 0.0f32, 1.0f32) }
             let nx = if dx < 0.0 { -nx } else { nx }
             let ny = if dy < 0.0 { -ny } else { ny }
             let t = 1.0 - std.num.min(std.num.max(deep / bevel, 0.0), 1.0)
-            // The slope of a round edge: nothing where it begins, steep at the rim.
-            let bent = shift * t * t * (0.35 + 0.65 * t)
-            // Light on the edges that face it, top left, and a little on the ones across, where it comes out again.
-            let face = -(nx * 0.6 + ny * 0.8)
-            let lit = t * t * t * t * t * sort.shine * (0.06 + (if face > 0.0 { 0.74 * face } else { -0.34 * face })) * 255.0
-            let spread = 0.1 * bent
-            let (fx, fy) = (x.to_f32(), y.to_f32())
-            // Sharpness, like the light, stays near the rim, clear of any text.
-            let t = t * t * t
-            let c0 = p.look_up(fx - nx * bent, fy - ny * bent, t)
-            let (r, g, b) = if spread < 0.3 { (c0.r, c0.g, c0.b) } else {
-                (p.look_up(fx - nx * (bent - spread), fy - ny * (bent - spread), t).r, c0.g, p.look_up(fx - nx * (bent + spread), fy - ny * (bent + spread), t).b)
-            }
-            // The edge is clearer than the middle.
-            let c = std.num.min(clear + 0.18 * t * q.clear * (if sort.shift > 0.0 { 1.0 } else { 0.0 }), 1.0)
-            p.through[at] = byte(q.tint.r * (1.0 - c) + r * c + lit)
-            p.through[at + 1] = byte(q.tint.g * (1.0 - c) + g * c + lit)
-            p.through[at + 2] = byte(q.tint.b * (1.0 - c) + b * c + lit)
+            // The slope of a round edge: nothing where it begins, and steep at the rim, which gathers a little light.
+            let bent = shift * t * t
+            let c = p.look_up(x.to_f32() - nx * bent, y.to_f32() - ny * bent, t * t * t * 0.7, q.dense)
+            let gain = 1.0 + more_light * t * t * t
+            p.through[at] = byte(c.r * gain)
+            p.through[at + 1] = byte(c.g * gain)
+            p.through[at + 2] = byte(c.b * gain)
             at += 4
             x += 1
         }
@@ -388,7 +401,7 @@ fn Painter.glaze_pane(mut p: Painter, q: Pane, sort: Sort, light: bool) {
 
 /// The color at a place: blurred in the middle of a pane, and sharper toward its edge.
 @overflow(wrap) @inline
-fn Painter.look_up(p: Painter, x: f32, y: f32, t: f32) -> Rgb {
+fn Painter.look_up(p: Painter, x: f32, y: f32, t: f32, dense: bool) -> Rgb {
     let x = std.num.min(std.num.max(x, 0.0), (p.w - 2).to_f32())
     let y = std.num.min(std.num.max(y, 0.0), (p.h - 2).to_f32())
     let (x0, y0) = (x.to_u32(), y.to_u32())
@@ -397,7 +410,7 @@ fn Painter.look_up(p: Painter, x: f32, y: f32, t: f32) -> Rgb {
     let line = p.w * 4
     let a: [u8] = p.open[at..(at + 8)]
     let b: [u8] = p.open[(at + line)..(at + line + 8)]
-    let s: [u8] = p.soft[at..(at + 4)]
+    let s: [u8] = if dense { p.glow[at..(at + 4)] } else { p.soft[at..(at + 4)] }
     let (wa, wb, wc, wd) = ((1.0 - fx) * (1.0 - fy) * t, fx * (1.0 - fy) * t, (1.0 - fx) * fy * t, fx * fy * t)
     let m = 1.0 - t
     Rgb {

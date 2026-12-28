@@ -22,8 +22,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 
 ## What it does
 
-- **Glass.** The panels, menus and bars are glass, and blood cells drift by behind them. The glass blurs them, and bends them at its
-  edges. Your code, diffs and terminals stay on a solid ground. **Settings** has a slider for how strong the glass is, all the way
+- **Glass.** The whole window is glass, and blood cells drift by behind it. Panels and menus blur them, and bend them at their
+  edges. Code, pages and terminals lie on a denser sheet that lets only a slow glow through. **Settings** has a slider for how strong the glass is, all the way
   down to none, and a switch for whether the blood moves. It rests while you're in another window, and when the system asks for less
   animation. If the system asks for solid windows, there's no glass until you turn it on.
 - **A start screen** with your recent projects, a form for a new one, and settings. Type to search the

@@ -58,11 +58,14 @@ Then:
 - What moves while something goes on is in `parts/look/moving.blood`. It drifts by itself, without a redraw, and holds still
   when `Palette.still` says so. Don't move anything any other way.
 - The window's glass is painted here, since `ui` can't blur or bend what's behind a node on Windows. `parts/glass` simulates the cells
-  and paints two small pictures, the blood itself and the blood through the panes. `app/backdrop.blood` hands them to the window as
-  images, and each pane shows its part (`look.draw_pane`). What opens over the rest needs its place in `panes` (`app/view.blood`).
-- `Palette.on_glass` is for what lies on glass, and the plain palette for what's solid: code, pages, terminals. A container's
-  background is `p.ground()`. Text on glass is moved to a readable shade from the brightest and darkest the blood can get
-  (`Paints.range`), so a change to the blood's colors or to the blur has to keep the tests in `parts/glass` passing.
+  and paints two small pictures: the blood itself, and its light through the panes. `app/backdrop.blood` hands them to the window as
+  images. They get stretched a lot on a large screen, so keep everything in them soft. Whatever has to be sharp (a sheet's color,
+  rim and shadow) is drawn by the window in `parts/look/pane.blood`. Look at any change at 2560 by 1440 too.
+- Every surface is a `look.Sheet`: `Panel`, `Code` (denser, also for pages and terminals), `Popup`, `Field` and `Rail`. Draw what lies
+  on one with `Palette.on_sheet`, and give containers `p.ground()` or `p.paper()` as a background. What opens over the rest also
+  needs its place in `panes` (`app/view.blood`).
+- Text on glass is moved to a readable shade from the brightest and darkest the light can get (`Paints.range`), so a change to the
+  blood's colors or to the blur has to keep the tests in `parts/glass` passing.
 - Pixel loops in `parts/glass/paint.blood` run 30 times a second. Measure before and after a change to them.
 - The start screen (`parts/start`, `app/home.blood`) has no project behind it: `a.project.root` is empty until one opens.
 - A new symbol goes in `parts/look/icons.blood` and in the list in `PLUGINS.md`.

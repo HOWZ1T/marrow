@@ -65,9 +65,11 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **One glass.** Code, pages and terminals lie on the same glass as the panels, only denser. Rims, colors and shadows are drawn at
+  the screen's full sharpness, and the blood is only soft light, so it looks the same on any screen. `done/one-glass`
 - [x] **Drag to pick lines.** In a review, press on a line and drag over others to say what a note is about. `done/drag-lines`
 - [x] **Liquid glass.** Panels of glass over drifting blood cells, which they blur, and bend at their edges. Settings says how strong
-  the glass is, and whether the blood moves. Code stays on a solid ground, and text on glass stays readable. `done/glass`
+  the glass is, and whether the blood moves. Text on glass stays readable. `done/glass`
 - [x] **Send now.** A message that waits for an agent can go into the turn it's working on, without stopping it. `done/send-now`
 - [x] **Fix it yourself.** Edit a change in the agent's copy. The agent hears what you changed with your next message, and Marrow
   points out when it undoes that, and can put yours back. `done/fix-it`

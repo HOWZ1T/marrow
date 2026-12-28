@@ -1,7 +1,7 @@
 namespace marrow
 
 fn glassy(mut a: App) {
-    a.glass = .Some(look.Glass { through: ui.ImageId.none(), w: 1200.0, h: 760.0, bright: ui.Color.from_rgb(0xba364c, 1.0), dark: ui.Color.from_rgb(0x16060a, 1.0), clear: 0.5, shine: 1.0 })
+    a.glass = .Some(look.Glass { through: ui.ImageId.none(), w: 1200.0, h: 760.0, bright: ui.Color.from_rgb(0xba364c, 1.0), dark: ui.Color.from_rgb(0x16060a, 1.0), clear: 0.5 })
 }
 
 test "panes fill the window side by side, with room between them" {

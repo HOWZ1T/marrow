@@ -7,17 +7,17 @@ const FIELD_H: f32 = 38.0
 
 const ROW_H: f32 = 24.0
 
-const GRIP: f32 = 5.0
+const GRIP: f32 = 7.0
 
 /// The thin strip between two parts. Dragging it resizes them. `foot` is what the window keeps below them.
 pub fn draw_grip(p: look.Palette, split: Split, long: f32, foot: f32, mut v: ui.View<Msg>) {
     let upright = split is .Side | .Right
     let key: str = match split { .Side => "grip-side", .Right => "grip-right", .Low => "grip-low", .Panel => "grip-panel" }
     let size = if upright { ui.Box.fixed(GRIP, long) } else { ui.Box.fixed(long, GRIP) }
-    let hot = v.style(ui.Style { hover_bg: .Some(p.hover) })
+    let hot = v.style(ui.Style { hover_bg: .Some(if p.glass is .Some(_) { p.accent.with_alpha(0.25) } else { p.hover }), radius: if p.glass is .Some(_) { GRIP / 2.0 } else { 0.0 } })
     v.stack(key, ui.Box { style: hot, ..size }) { mut v =>
         if p.glass is .Some(_) { return }
-        if upright { look.fill(mut v, 2.0, 0.0, 1.0, long, p.line) } else { look.fill(mut v, 0.0, 2.0, long, 1.0, p.line) }
+        if upright { look.fill(mut v, 3.0, 0.0, 1.0, long, p.line) } else { look.fill(mut v, 0.0, 3.0, long, 1.0, p.line) }
     }
     let window = v.vp()
     v.on_drag({ e =>
@@ -197,7 +197,8 @@ fn press_on(move m: pageview.Press, what: str, owner: Option<u64>) -> Msg {
 
 /// A page in a panel.
 fn draw_page_panel(by: look.Scroller, panel: Panel, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
-    let base = v.style(ui.Style { bg: .Some(p.code_bg), pressed_bg: .Some(p.code_bg), hover_bg: .Some(p.code_bg), clip_children: true })
+    let p = p.on_code()
+    let base = v.style(ui.Style { bg: .Some(p.paper()), pressed_bg: .Some(p.paper()), hover_bg: .Some(p.paper()), clip_children: true })
     let l = pageview.lay_page(panel.id, panel.page, panel.top, "", p, width, height, mut v)
     let bar = look.Bar.of(width, height, l.end)
     v.stack(panel.id, ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
