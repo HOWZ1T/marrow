@@ -309,6 +309,8 @@ fn State.spot(s: State, id: str) -> Spot {
 
 /// Aim at a line, or stretch what's aimed at up to it when you're writing about the same code already.
 fn State.aim(mut s: State, arg: str) -> Vec<marrow_plugin.Act> {
+    let ends = arg.split("\n")
+    if ends.len() == 2 { return s.aim_over(ends[0], ends[1]) }
     let parts = arg.split("\t")
     if parts.len() != 3 { return [] }
     let old = parts[1] == "old"
@@ -323,13 +325,49 @@ fn State.aim(mut s: State, arg: str) -> Vec<marrow_plugin.Act> {
         from = if line < w.at.from { line } else { w.at.from }
         to = if line > w.at.to || line >= w.at.from { line } else { w.at.to }
     }
-    let spot = s.spot(parts[0])
-    if spot.piece.is_empty() { return [] }
+    s.aim_at(parts[0], old, from, to, going)
+}
+
+/// Aim at the lines from one end of a drag to the other. Among them can be old ones and new ones. The new ones count then,
+/// since they're what the agent can still change.
+fn State.aim_over(mut s: State, first: str, last: str) -> Vec<marrow_plugin.Act> {
+    let (a, b) = (first.split("\t"), last.split("\t"))
+    if a.len() != 3 || b.len() != 3 || a[0] != b[0] { return [] }
+    for q in s.pieces {
+        if q.id != a[0] { continue }
+        let (x, y) = (q.line_at(a[1] == "old", a[2]) ?? return [], q.line_at(b[1] == "old", b[2]) ?? return [])
+        let picked = q.lines[(if x < y { x } else { y })..((if x < y { y } else { x }) + 1)].to_vec()
+        let old = true
+        for l in picked { if !(l.side is .Cut) { old = false } }
+        let (from, to): (u64, u64) = (0, 0)
+        for l in picked {
+            let n = if old { l.old } else if l.side is .Cut { 0 } else { l.new }
+            if n == 0 { continue }
+            if from == 0 { from = n }
+            to = n
+        }
+        let going = if s.screen.writing is .Some(w) { w.kind is .New && w.at.piece == a[0] && w.at.from > 0 } else { false }
+        return s.aim_at(a[0], old, from, to, going)
+    }
+    []
+}
+
+/// The place in `lines` of the line with a number, among the old ones or the new.
+fn Piece.line_at(q: Piece, old: bool, number: str) -> Option<u64> {
+    let n = (try std.num.parse_u64(number)).ok() ?? return .None
+    for i in 0..q.lines.len() { if n > 0 && (if old { q.lines[i].side is .Cut && q.lines[i].old == n } else { !(q.lines[i].side is .Cut) && q.lines[i].new == n }) { return .Some(i) } }
+    .None
+}
+
+/// Aim at lines of a piece. `going` keeps what's written about it so far.
+fn State.aim_at(mut s: State, piece: str, old: bool, from: u64, to: u64, going: bool) -> Vec<marrow_plugin.Act> {
+    let spot = s.spot(piece)
+    if spot.piece.is_empty() || from == 0 { return [] }
     spot.from = from
     spot.to = to
     spot.old = old
     let code: Vec<str> = []
-    for q in s.pieces { if q.id == parts[0] { for l in q.lines {
+    for q in s.pieces { if q.id == piece { for l in q.lines {
         let n = if old { l.old } else { l.new }
         if n >= from && n <= to && n > 0 { code.push(l.text.clone()) }
     } } }

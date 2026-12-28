@@ -359,6 +359,7 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             // Before the command, which may open a terminal that wants the keyboard.
             a.take_keys()
             if top is .Some(at) { a.desk.editor.hold(at) }
+            a.desk.editor.update(.Release)
             press_act(mut a, run, arg, "", owner, mut asks)
         }
         .Run(cmd) => do_cmd(mut a, cmd, mut asks, Extent {})

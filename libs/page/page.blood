@@ -42,6 +42,9 @@ pub struct DiffLine {
     /// What a press on a `gap` or on a line of code does.
     @std.Json(omit_empty: true) pub run: str = ""
     @std.Json(omit_empty: true) pub arg: str = ""
+    /// Lines with the same word here can be picked together: a press on one and a drag to another runs `run` with the first
+    /// line's `arg`, a line break, and the last one's.
+    @std.Json(omit_empty: true) pub drag: str = ""
     /// The links of a `bar`, at its right end.
     @std.Json(omit_empty: true) pub links: Vec<Span> = []
 }

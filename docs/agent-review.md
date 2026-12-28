@@ -45,7 +45,7 @@ accept it, and your notes are how you talk back.
 
 ## Notes
 
-- A note goes on a line, several lines, a definition or the whole proposal. Press a line, then another to cover what's between.
+- A note goes on a line, several lines, a definition or the whole proposal. Drag over the lines, or press one and then another to cover what's between.
 - It's a **change request** or a **question**. Marrow tells the agent that a question isn't a request to edit, and
   flags a round that edits code when all it was sent was questions.
 - A note is a draft until it's sent. You can change or delete a draft.

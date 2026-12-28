@@ -207,7 +207,8 @@ preview is made this way, and so can any page of your own.
 | `share` | how far something is, as a bar | `share` from 0 to 1, `indent` |
 
 A line of a `diff` has `side` (`cut`, `add`, `gap` for lines left out, or none for a line on both sides), `old` and `new` for
-its numbers, `text`, and `marks`: pairs of bytes to highlight. A `gap` can have a `run` and an `arg`.
+its numbers, `text`, and `marks`: pairs of bytes to highlight. A `gap` can have a `run` and an `arg`, and so can a line. Lines
+with the same `drag` can be picked together by dragging: `run` then gets the first line's `arg`, a line break and the last one's.
 
 Every block can also have a `quote`: how many quotes it's inside. A span is `text` with `bold`, `italic`,
 `code` or `strike`. With `run` and `arg` it's a link that runs a command:

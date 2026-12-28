@@ -32,6 +32,9 @@ const RUN_W: f32 = 19.0
 /// A tab's room beside its name: the space around it and the cross.
 const TAB_PAD: f32 = 48.0
 
+/// How near the edge of a page a drag has to come to scroll it.
+const EDGE: f32 = 28.0
+
 const TAB_H: f32 = 36.0
 
 /// The size of code, from the settings.
@@ -215,7 +218,7 @@ fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width
             // The page ends with symbols that are nodes of their own, so what's painted beside it goes first.
             bar.paint(l.top, s.holds(""), p, mut v)
             s.paint("", p, mut v)
-            pageview.paint_page(d.page, l, p, mut v)
+            if e.pick is .Some(k) { pageview.paint_page(k.show(d.page, l.hits, l.top), l, p, mut v) } else { pageview.paint_page(d.page, l, p, mut v) }
         }
         if foot is .Some(b) { v.stack("box", ui.Box { style: clip, ..ui.Box.fixed(width, b.height) }) { mut v => pageview.paint_box(b, d.buf, if d.field is .Some(f) { f.hint } else { "" }, d.field is .Some(g) && g.busy, near.keys, p, mut v) } }
     }
@@ -228,6 +231,19 @@ fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width
     let owner = d.owner
     v.on_input({ move i =>
         if s.hear(i, look.Scroll { what: "", bar, top: l.top, unit: 1.0 }) is .Some(m) { return .Send(Msg.Scroll(at_end(move m, d.follows, l.end))) }
+        if e.pick is .Some(k) {
+            match i.kind {
+                .Move => {
+                    // Close to an edge, the page comes along.
+                    let by = if i.y < EDGE { i.y - EDGE } else if i.y > room - EDGE { i.y - (room - EDGE) } else { 0.0 }
+                    let (last, to) = k.reach(l.hits, l.top, look.clamp_f(i.y, 0.0, room)) ?? return .Take
+                    return .Send(Msg.PickTo { last, to, top: look.clamp_f(l.top + look.clamp_f(by, -EDGE, EDGE), 0.0, l.end) })
+                }
+                .Up { button: _ } => return .Send(press_on(k.asks(), owner, l.top, if foot is .None && i.y > room - FOOT { i.y - (room - FOOT) } else { 0.0 }, d.follows))
+                .Cancel => return .Send(Msg.Release)
+                _ => {}
+            }
+        }
         if foot is .Some(b) {
             match i.kind {
                 .Down { button, clicks } if button is .Left && i.y >= b.top() => {
@@ -242,7 +258,7 @@ fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width
         match i.kind {
             .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext })
             .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
-            .Down { button, clicks: _ } => if button is .Left && i.y < room && pageview.hit_at(l.hits, i.x, i.y) is .Some(m) { .Send(press_on(move m, owner, l.top, if foot is .None && i.y > room - FOOT { i.y - (room - FOOT) } else { 0.0 }, d.follows)) } else if button is .Left { .Send(Msg.Touch) } else { .Take }
+            .Down { button, clicks: _ } => if button is .Left && i.y < room && pageview.pick_at(l.hits, l.top, i.x, i.y) is .Some(k) { .Send(Msg.PickFrom(move k)) } else if button is .Left && i.y < room && pageview.hit_at(l.hits, i.x, i.y) is .Some(m) { .Send(press_on(move m, owner, l.top, if foot is .None && i.y > room - FOOT { i.y - (room - FOOT) } else { 0.0 }, d.follows)) } else if button is .Left { .Send(Msg.Touch) } else { .Take }
             .Wheel { dx: _, dy, precise: _ } => .Send(Msg.Scroll(at_end(.To { what: "", top: look.clamp_f(l.top + dy, 0.0, l.end) }, d.follows, l.end)))
             _ => .Pass
         }

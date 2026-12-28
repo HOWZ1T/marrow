@@ -226,6 +226,43 @@ test "a page follows its links, copies code and scrolls no further than its end"
     }
 }
 
+test "dragging over lines of a page picks them, up or down, and only ones that go together" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("fn main() {}")
+        let lines: Vec<page.DiffLine> = []
+        for i in 1..61u64 { lines.push(page.DiffLine { old: i, new: i, text: "line $i", run: "x.pick", arg: "$i", drag: if i == 6 { "other" } else { "one" } }) }
+        r.held.app.desk.plugins.push(Plugin { name: "x", run: [] })
+        let asks: Vec<Ask> = []
+        r.held.app.take(0, marrow_plugin.Act { verb: "show", id: "p", title: "Page", blocks: [page.Block { kind: "diff", lines: move lines }] }, mut asks)
+        r.frame()
+        let at = r.scene.rect_of(code_id()) ?? return assert false
+        let (x, y) = (at.x + 200.0, at.y + pageview.page_top(at.w) + 8.0)
+        let row = pageview.DIFF_LINE
+        r.send(.Down { x, y: y + row })
+        r.send(.Move { x, y: y + row * 3.0 })
+        r.send(.Move { x: x + 90.0, y: y + row * 4.0 })
+        let k = r.held.app.desk.editor.pick.clone() ?? return assert false
+        assert k.first == "2" && k.last == "5"
+        assert k.asks() is .Run { run: "x.pick", arg: "2\n5", .. }
+        // The sixth belongs elsewhere, so the nearest one that fits counts.
+        r.send(.Move { x, y: y + row * 5.1 })
+        assert (r.held.app.desk.editor.pick.clone() ?? return assert false).last == "5"
+        r.send(.Move { x, y })
+        assert (r.held.app.desk.editor.pick.clone() ?? return assert false).asks() is .Run { arg: "2\n1", .. }
+        // At the lower edge the page scrolls along, and the first line stays the first.
+        for _ in 0..6u64 { r.send(.Move { x, y: at.y + at.h - 2.0 }) }
+        assert r.held.app.desk.editor.docs[r.held.app.desk.editor.active].top > 60.0
+        let far = r.held.app.desk.editor.pick.clone() ?? return assert false
+        assert far.first == "2" && far.last.len() == 2 && far.last.byte(0) >= '2'
+        r.send(.Up { x, y: at.y + at.h - 2.0 })
+        assert r.held.app.desk.editor.pick is .None
+        // A press without a drag is about one line.
+        r.send(.Down { x, y: at.y + 60.0 })
+        let one = r.held.app.desk.editor.pick.clone() ?? return assert false
+        assert one.asks() is .Run { arg, .. } && arg == one.first
+    }
+}
+
 test "words wrap at spaces and long ones break" {
     let faces: Vec<f32> = []
     for _i in 0..256u64 { faces.push(0.5) }

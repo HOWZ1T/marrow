@@ -110,3 +110,32 @@ test "a piece with several blocks offers each, and the questions show below what
     s.done = [Step { what: "accept", count: 2 }, Step { what: "reject", count: 1 }]
     assert of(p, [], [], s).contains("Nothing is left to decide. You've accepted 2 changes and rejected 1.")
 }
+
+priv fn aimed(s: State) -> Spot { if s.screen.writing is .Some(w) { w.at.clone() } else { Spot {} } }
+
+test "a note can be about the lines from one end of a drag to the other" {
+    let s = State { pieces: pieces("m.blood", .Some(BEFORE), .Some(AFTER)) }
+    let id = s.pieces[0].id.clone()
+    let _ = s.aim("$id\tnew\t2\n$id\tnew\t4")
+    assert aimed(s).from == 2 && aimed(s).to == 4 && !aimed(s).old
+    assert aimed(s).code.contains("fn add") && aimed(s).code.contains("a + b + 1")
+    // The other way round it's the same, and what's written stays.
+    let boxes = s.screen.boxes
+    let _ = s.aim("$id\tnew\t3\n$id\tnew\t1")
+    assert aimed(s).from == 1 && aimed(s).to == 3 && s.screen.boxes == boxes
+    // From an old line to a new one, the new ones count.
+    let _ = s.aim("$id\told\t3\n$id\tnew\t4")
+    assert !aimed(s).old && aimed(s).to == 4
+    // Over old lines alone, it's about those.
+    let _ = s.aim("$id\told\t3\n$id\told\t3")
+    assert aimed(s).old && aimed(s).from == 3 && aimed(s).to == 3
+    // Lines of two changes can't share a note.
+    let was = aimed(s)
+    let _ = s.aim("$id\tnew\t2\n${s.pieces[1].id}\tnew\t6")
+    let _ = s.aim("$id\tnew\t2\n$id\tnew\t999")
+    assert aimed(s).from == was.from && aimed(s).to == was.to
+    // One press more stretches it, as before.
+    let _ = s.aim("$id\tnew\t2")
+    let _ = s.aim("$id\tnew\t3")
+    assert aimed(s).from == 2 && aimed(s).to == 3
+}

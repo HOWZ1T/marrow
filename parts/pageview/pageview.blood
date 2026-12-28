@@ -323,7 +323,7 @@ fn page_left(page: Vec<page.Block>, width: f32) -> f32 {
 fn page_top(width: f32) -> f32 { if width > 620.0 { 32.0 } else { 14.0 } }
 
 /// Something on the page that can be pressed.
-struct Hit { x: f32, y: f32, w: f32, h: f32, run: str, arg: str, to: Option<f32> = .None, stays: bool = false }
+struct Hit { x: f32, y: f32, w: f32, h: f32, run: str, arg: str, to: Option<f32> = .None, stays: bool = false, drag: str = "" }
 
 /// Where everything on a page goes, and where it's scrolled to. `ui` skips a node's content when it looks for who hears an
 /// input, so this has to be known before the node opens.
@@ -585,6 +585,60 @@ pub enum Press {
     To(f32)
     /// With `stays`, what was pressed keeps its place while something unfolds below it.
     Run { run: str, arg: str, stays: bool = false }
+}
+
+/// Lines being picked with the mouse button down, from one to another.
+pub struct Pick {
+    pub run: str
+    /// What the lines have in common, and where they begin from the left.
+    pub drag: str
+    pub x: f32
+    /// The lines' own words for `run`, and where they are from the top of the page.
+    pub first: str
+    pub last: str
+    pub from: f32
+    pub to: f32
+}
+
+/// What letting go asks for: one line, or the first and the last.
+pub fn Pick.asks(k: Pick) -> Press { .Run { run: k.run.clone(), arg: if k.first == k.last { k.first.clone() } else { "${k.first}\n${k.last}" }, stays: true } }
+
+/// The line under the pointer, when a drag can begin there.
+pub fn pick_at(hits: Vec<Hit>, top: f32, x: f32, y: f32) -> Option<Pick> {
+    for h in hits {
+        if h.drag.is_empty() || x < h.x || x > h.x + h.w || y < h.y || y >= h.y + h.h { continue }
+        return .Some(Pick { run: h.run.clone(), drag: h.drag.clone(), x: h.x, first: h.arg.clone(), last: h.arg.clone(), from: h.y + top, to: h.y + top })
+    }
+    .None
+}
+
+/// The line that a drag has come to: the one beside the pointer, or the nearest of the lines that go together.
+pub fn Pick.reach(k: Pick, hits: Vec<Hit>, top: f32, y: f32) -> Option<(str, f32)> {
+    let best: Option<u64> = .None
+    let least: f32 = 0.0
+    for i in 0..hits.len() {
+        if hits[i].drag != k.drag || hits[i].x != k.x { continue }
+        let off = if y < hits[i].y { hits[i].y - y } else { std.num.max(y - hits[i].y - hits[i].h, 0.0) }
+        if best is .None || off < least {
+            best = .Some(i)
+            least = off
+        }
+    }
+    let i = best ?? return .None
+    .Some((hits[i].arg.clone(), hits[i].y + top))
+}
+
+/// The page with the lines in sight that are picked so far picked out.
+pub fn Pick.show(k: Pick, blocks: Vec<page.Block>, hits: Vec<Hit>, top: f32) -> Vec<page.Block> {
+    let (a, b) = if k.from < k.to { (k.from, k.to) } else { (k.to, k.from) }
+    let picked: Set<str> = Set.new()
+    for h in hits { if h.drag == k.drag && h.x == k.x && h.y + top > a - 0.5 && h.y + top < b + 0.5 { let _ = picked.insert(h.arg.clone()) } }
+    let out = blocks.clone()
+    for i in 0..out.len() {
+        if out[i].kind != "diff" { continue }
+        for j in 0..out[i].lines.len() { if out[i].lines[j].drag == k.drag { out[i].lines[j].on = picked.contains(out[i].lines[j].arg) } }
+    }
+    out
 }
 
 /// What a press at a place on the page does.

@@ -110,7 +110,7 @@ fn paint_diff<M>(b: page.Block, x: f32, y: f32, room: f32, w: Widths, mut pen: P
     if s.split { pen.fill(mut v, x + s.half - 0.5, y + 1.0, 1.0, tall - 2.0, p.line) }
 }
 
-fn Pen.press_line(mut k: Pen, l: page.DiffLine, x: f32, y: f32, w: f32, h: f32) { if !l.run.is_empty() { k.hits.push(Hit { x, y, w, h, run: l.run.clone(), arg: l.arg.clone(), stays: true }) } }
+fn Pen.press_line(mut k: Pen, l: page.DiffLine, x: f32, y: f32, w: f32, h: f32) { if !l.run.is_empty() { k.hits.push(Hit { x, y, w, h, run: l.run.clone(), arg: l.arg.clone(), stays: true, drag: l.drag.clone() }) } }
 
 fn paint_gap<M>(l: page.DiffLine, x: f32, y: f32, room: f32, base: ui.Color, mut pen: Pen, mut v: ui.View<M>) {
     let p = pen.p.clone()

@@ -218,6 +218,7 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, all: Vec<Piece>, mut
         // Only what's new counts its old lines from another start.
         if old && s.fresh { continue }
         lines[i].run = "review.note-line"
+        lines[i].drag = q.id.clone()
         lines[i].arg = "${q.id}\t${if old { "old" } else { "new" }}\t${if old { lines[i].old } else { lines[i].new }}"
         if s.writing is .Some(w) && w.at.piece == q.id && w.at.from > 0 && w.at.old == old {
             let at = if old { lines[i].old } else { lines[i].new }
@@ -278,7 +279,7 @@ fn show_notes_bar(s: Screen, mut out: Vec<page.Block>) {
     if missed > 0 { said.push("$missed without an answer") }
     let line: str = ""
     for w in said { line.push(if line.is_empty() { w } else { ", $w" }) }
-    out.push(page.Block { kind: "text", spans: [page.Span { text: "Notes", bold: true }, say(if line.is_empty() { "  Press a line, or Note beside a name, to tell the agent what to change or ask about it." } else { "  $line." })] })
+    out.push(page.Block { kind: "text", spans: [page.Span { text: "Notes", bold: true }, say(if line.is_empty() { "  Press a line, drag over several, or press Note beside a name, to tell the agent what to change or ask about it." } else { "  $line." })] })
     let bar: Vec<page.Span> = []
     if new > 0 { bar.push(page.Span { text: if s.agent { if new == 1 { "Send the note" } else { "Send $new notes" } } else { if new == 1 { "Copy the note for your agent" } else { "Copy $new notes for your agent" } }, bold: true, run: "review.note-send" }) }
     bar.push(link("Note on the whole change", "review.note", ""))
