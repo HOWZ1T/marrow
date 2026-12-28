@@ -8,6 +8,8 @@ const LONG: u64 = 300
 
 /// How you like to look at a proposal, and what you've opened in it.
 pub struct Screen {
+    /// Which of the task's projects take packages from which.
+    pub ties: Vec<Tie> = []
     /// The two versions side by side.
     pub split: bool = true
     /// Only what's new since you last looked.
@@ -119,6 +121,11 @@ pub fn field_of(s: Screen) -> Option<marrow_plugin.Field> {
     .Some(move f)
 }
 
+/// Say it when one of the projects takes packages of another from Git.
+fn show_ties(s: Screen, mut out: Vec<page.Block>) {
+    for t in s.ties { out.push(page.Block { kind: "step", mark: "branch", spans: marked("`${leaf(t.from)}` takes `${t.name}` from Git. Marrow checks it with the version in this change. Your own goes on with the published one until you push `${leaf(t.to)}` and update it.") }) }
+}
+
 /// The whole page.
 pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec<page.Block> {
     let list = if s.fresh { since(all, looks) } else { all.clone() }
@@ -137,10 +144,11 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
         if s.contract.asked() { out.push(page.Block { kind: "step", mark: "pencil", tone: if s.busy { "call" } else { "" }, live: s.busy, spans: [say(if s.busy { "The agent is working on the contract. It shows up here, for you to agree on before any code is written." } else { "The agent was asked for a contract first. It shows up here, for you to agree on before any code is written." })] }) } else {
             out.push(page.Block { kind: "text", spans: [say("Nothing has changed in the copy yet. Start an agent there, and its changes show up here by themselves.")] })
         }
-        out.push(page.Block { kind: "actions", buttons: [link("Open a terminal there", "terminal.open", p.copy), link("Copy the path", "clip.copy", p.copy), if s.contract.asked() { link("Do without a contract", "review.contract-drop", "") } else { link("Ask for a contract first", "review.contract-ask", "") }] })
+        out.push(page.Block { kind: "actions", buttons: [link("Open a terminal there", "terminal.open", p.main_copy()), link("Copy the path", "clip.copy", p.main_copy()), if s.contract.asked() { link("Do without a contract", "review.contract-drop", "") } else { link("Ask for a contract first", "review.contract-ask", "") }] })
         return out
     }
-    out.push(page.Block { kind: "text", spans: [say("${summary(all, looks)}${if s.done.is_empty() { "" } else { " ${tally(s.done)}" }}")] })
+    out.push(page.Block { kind: "text", spans: [say("${if p.parts.is_empty() { "" } else { "One task in ${p.names()}. " }}${summary(all, looks)}${if s.done.is_empty() { "" } else { " ${tally(s.done)}" }}")] })
+    show_ties(s, mut out)
     let every: Vec<Pick> = []
     for q in all { if !(q.what is .Undone) { every.push(Pick { id: q.id.clone() }) } }
     let bar: Vec<page.Span> = []
@@ -394,7 +402,7 @@ fn users_line(list: Vec<User>, p: Proposal, many: bool) -> Vec<page.Span> {
     let out: Vec<page.Span> = [say("Used by ")]
     for i in 0..(if list.len() > 12 { 12 } else { list.len() }) {
         if i > 0 { out.push(say(", ")) }
-        out.push(page.Span { text: list[i].name.clone(), code: true, run: "go.place", arg: "${p.root}/${list[i].file}:${list[i].line}:1" })
+        out.push(page.Span { text: list[i].name.clone(), code: true, run: "go.place", arg: "${p.yours(list[i].file) ?? ""}:${list[i].line}:1" })
     }
     if list.len() > 12 { out.push(say(" and ${list.len() - 12} more")) }
     out.push(say(" in your project."))

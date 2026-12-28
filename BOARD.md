@@ -12,8 +12,6 @@ Nothing right now.
 
 ### Next
 
-- [ ] **Tasks across projects.** One task that covers several projects, such as a library and the program that uses it. The
-  agent gets a copy of each, and you review them as one change.
 
 ### Everyday editing
 
@@ -50,6 +48,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Tasks across projects.** One task that covers several projects, such as a library and the program that uses it. The agent
+  gets a copy of each, Marrow checks them with each other, and you review, accept and commit it as one change. `done/across-projects`
 - [x] **Tooltips.** Rest the pointer on a button, a tab, a project, a mark in the margin or a name in the code to see what it is and
   which key does the same. Names show how their definition begins, with its comment. Plugins can give theirs. `done/tooltips`
 - [x] **Right-click menus and file actions.** A right press on code, a file, a tab, a definition, a problem, a test, a project, an agent

@@ -151,7 +151,7 @@ pub struct Mark {
 /// | `close` | closes a tab that `show` opened | `id` |
 /// | `edit` | changes an open file, as one undo step | `path`, `line`, `col`, `end_line`, `end_col`, `text` |
 /// | `clear` | empties the field of a panel or a tab | `id` |
-/// | `reload` | reads files from disk again, after the plugin changed them | `arg`: `check` runs the checks and tests too |
+/// | `reload` | reads files from disk again, after the plugin changed them | `arg`: `check` runs the checks and tests too, and `args` are the folders of all projects it's about, when that's more than this one |
 /// | `note` | shows a line in the status bar | `text` |
 /// | `run` | runs one of the IDE's commands | `run`, `arg` |
 /// | `program` | starts a program that works with the plugin. It ends with the plugin | `id`, the program and its arguments in `args`, and the folder it runs in, in `path` |

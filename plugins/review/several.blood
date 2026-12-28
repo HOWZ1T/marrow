@@ -1,0 +1,72 @@
+/// One task in several projects. Its proposal has a copy of each, laid out like the originals, so a path from one project to
+/// another leads to the other's copy. Everywhere else a file is a path from the folder that holds the copies, and only here
+/// does it matter which project that's in.
+namespace marrow.review
+
+/// One of the projects a proposal is for. `at` is its folder among the copies, and empty when it's the only one.
+@derive(std.Json, Eq)
+pub struct Site { pub at: str = "", pub root: str }
+
+/// Where each project goes: as they lie in the closest folder that holds them all. One inside another goes along with that.
+pub fn lay_out(roots: Vec<str>) -> Vec<Site> {
+    let list: Vec<str> = []
+    for r in roots { if !list.contains(r) && !(roots.any { o => o != r && r.starts_with("$o/") }) { list.push(r.clone()) } }
+    if list.len() == 1 { return [Site { root: list[0].clone() }] }
+    // The folders that all of them are in. Their own names stay.
+    let shared: u64 = 0
+    let first = list[0].split("/")
+    while shared + 1 < first.len() && (list.all { r => {
+        let w = r.split("/")
+        shared + 1 < w.len() && w[shared] == first[shared]
+    } }) { shared += 1 }
+    list.map { r =>
+        let w = r.split("/")
+        let at: str = ""
+        for i in shared..w.len() {
+            if w[i].is_empty() { continue }
+            if !at.is_empty() { at.push("/") }
+            // Projects on two drives have nothing in common but that. A colon can't be in a folder's name there.
+            at.push(w[i].replace(":", ""))
+        }
+        Site { at, root: r.clone() }
+    }
+}
+
+/// Its projects, the one it's kept with first.
+pub fn Proposal.places(p: Proposal) -> Vec<Site> { if p.parts.is_empty() { [Site { root: p.root.clone() }] } else { p.parts.clone() } }
+
+/// The project a file is in, and its path from there. Outside of all of them there's nothing.
+pub fn Proposal.place_of(p: Proposal, path: str) -> Option<(Site, str)> {
+    if p.parts.is_empty() { return .Some((Site { root: p.root.clone() }, path.clone())) }
+    for q in p.parts { if path.starts_with("${q.at}/") { return .Some((q.clone(), path[(q.at.len() + 1)..path.len()].clone())) } }
+    .None
+}
+
+/// Your own file at a path. An agent can put files beside its copies too, and those have no place among yours.
+pub fn Proposal.yours(p: Proposal, path: str) -> Option<str> {
+    let (q, rest) = p.place_of(path) ?? return .None
+    .Some("${q.root}/$rest")
+}
+
+/// The copy of one of its projects.
+pub fn Proposal.copy_of(p: Proposal, q: Site) -> str { under(p.copy, q.at) }
+
+/// The copy of the project it's kept with.
+pub fn Proposal.main_copy(p: Proposal) -> str {
+    for q in p.places() { if q.root == p.root { return p.copy_of(q) } }
+    p.copy.clone()
+}
+
+fn under(folder: str, at: str) -> str { if at.is_empty() { folder.clone() } else { "$folder/$at" } }
+
+/// The projects that `blood` can check.
+fn Proposal.checked(p: Proposal) -> Vec<Site> needs { std.sys.Fs } { p.places().filter { q => is_blood(p.copy_of(q)) } }
+
+/// The names of its projects: "shop and ledger".
+pub fn Proposal.names(p: Proposal) -> str { in_a_row(p.places().map { q => leaf(q.root) }) }
+
+/// What `blood` says in one project, with its places as paths from where all of them are.
+fn from_all(at: str, said: str) -> str { if at.is_empty() { said.clone() } else { said.replace("--> ", "--> $at/") } }
+
+/// The proposals of other projects that cover this one too.
+pub fn elsewhere(home: str, root: str) -> Vec<Proposal> needs { std.sys.Fs } { every(home).filter { p => p.root != root && (p.parts.any { q => q.root == root }) } }

@@ -28,6 +28,20 @@ accept it, and your notes are how you talk back.
   with a repository of its own and no hooks. To run a program from the copy, open a terminal there.
 - Rejecting everything, or accepting the last piece, offers to delete the copy. It never goes without asking.
 
+## Several projects
+
+- One task can cover several projects, such as a library and the program that uses it. Open them all, and pick them when you start the
+  agent. It gets a copy of each, and what it does in all of them is one change with one review.
+- The review is in the project you started from. The others say in their **Review** panel where it is.
+- The copies lie next to each other as the originals do, so a path from one to another leads to the copy.
+- A program often takes a library from Git, at a version that was published. Marrow checks it with the library as it is in the copy
+  instead, by trying both as one workspace in a folder of its own. The agent's `check` and `test` tools do the same.
+- Your own program goes on with the published library after you accept. It fits again once you've pushed the library and updated
+  it there. The review says so.
+- Where projects can't be one workspace, such as when both have a package with the same name, each is checked by itself.
+- **Commit** makes a commit in every repository that has some of the change, all with the same message. If one of them has
+  something in the way, such as files you staged, none is made.
+
 ## Seeing the change
 
 - Pieces are grouped by definition, in the order: new access, then changed, new and removed definitions, then other files.

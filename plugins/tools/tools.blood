@@ -89,9 +89,10 @@ pub fn State.use_tool(mut s: State, tool: str, args: std.json.Value) -> Said nee
             definition(folder, name, short_one)
         }
         "check" => {
+            let (folder, whole) = s.places[k].room()
             let r = check(folder)
             // What the guide says of a refusal is worth more than the refusal's name.
-            let out = r.said.text.clone()
+            let out = "$whole${r.said.text}"
             for c in r.codes { out.push(s.guide.on_code(folder, c)) }
             Said { ok: r.said.ok, text: short(out) }
         }
@@ -100,8 +101,10 @@ pub fn State.use_tool(mut s: State, tool: str, args: std.json.Value) -> Said nee
             if args.get_view("names") is .Some(l) && l.is_array() { for i in 0..l.len() { if l.at_view(i) is .Some(one) { names.push((one.as_str() ?? "").trim()) } } }
             for n in names { if !fits(n) { return no("`$n` isn't the name of a test") } }
             let token = text_of(args, "replay")
+            let (folder, whole) = s.places[k].room()
             if !token.is_empty() { return if fits(token) { replay(folder, token) } else { no("That isn't a token from a failure") } }
-            run_tests(folder, names, if args.get_view("more") is .Some(x) { x.as_bool() ?? false } else { false })
+            let r = run_tests(folder, names, if args.get_view("more") is .Some(x) { x.as_bool() ?? false } else { false })
+            Said { ok: r.ok, text: "$whole${r.text}" }
         }
         "notes" => {
             if home.is_empty() { return no("There are no review notes for this folder") }
@@ -131,6 +134,14 @@ pub fn State.use_tool(mut s: State, tool: str, args: std.json.Value) -> Said nee
         }
         _ => no("There's no tool called $tool")
     }
+}
+
+/// Where to check and test: the folder itself, or all the projects of a task together when one takes packages from another.
+/// Then there's something to say about it first.
+fn Place.room(p: Place) -> (str, str) needs { std.sys.Fs, std.sys.Process } {
+    if p.proposal.is_empty() { return (p.folder.clone(), "") }
+    let dir = marrow.review.as_tied(p.proposal, "joined-agent") ?? return (p.folder.clone(), "")
+    (dir, "This is about all projects of the task together, each with the others as they are in your copies. Paths are from ${p.proposal}/copy.\n\n")
 }
 
 /// A name that's safe to hand to `blood`: it can't be taken for an option.

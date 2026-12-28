@@ -177,6 +177,8 @@ pub fn App.take(mut a: App, i: u64, act: marrow_plugin.Act, mut asks: Vec<Ask>) 
         "reload" => {
             a.reload_files()
             if act.arg == "check" { asks.push(.Check) }
+            // Another project reads its files when it comes to the front, and then its checks run again too.
+            for k in 0..a.others.len() { if act.arg == "check" && act.args.contains(a.others[k].project.root) { a.others[k].started = false } }
         }
         "note" => a.desk.note = act.text.clone()
         "run" => {

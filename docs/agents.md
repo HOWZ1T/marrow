@@ -27,8 +27,8 @@ A name Marrow knows, such as `Claude Code`, replaces the command it would use.
 ## Starting one
 
 `Ctrl+Shift+A`, or **New agent** in the **Agents** panel. Pick the agent and the projects, write the task in the box, and press
-Enter. Marrow makes a copy of each project and starts the agent there. With several projects, the agent is listed with the
-one you started it from, and each project's **Review** has its own part of the change.
+Enter. Marrow makes a copy of each project and starts the agent there. With several projects it's one task with one
+review: see [Several projects](agent-review.md#several-projects).
 
 **Contract first** has it propose signatures, access and test names before it writes any code. See
 [agent-review.md](agent-review.md#contract-first).

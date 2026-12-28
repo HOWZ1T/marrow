@@ -2,7 +2,7 @@
 /// folder of the proposal it works on, and goes when that goes.
 namespace marrow.agents
 
-/// Another project it may work in, and the copy it has of that.
+/// Another project it may work in, the copy it has of that, and the proposal that copy is in.
 @derive(std.Json)
 pub struct Place { pub root: str, pub id: str, pub copy: str }
 
@@ -219,7 +219,7 @@ fn load(store: str, root: str) -> Vec<Record> needs { std.sys.Fs } {
         if (try std.json.decode<Record>(text)).ok() is .Some(r) && !r.talks.is_empty() {
             let mine = r.clone()
             mine.id = p.id.clone()
-            mine.copy = p.copy.clone()
+            mine.copy = p.main_copy()
             // Whatever it was doing ended with the window it ran in.
             for i in 0..mine.talks.len() { if mine.talks[i].state == "running" || mine.talks[i].state == "asks" { mine.talks[i].close("stopped", mine.talks[i].from) } }
             out.push(move mine)

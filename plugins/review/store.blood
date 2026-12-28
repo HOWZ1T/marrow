@@ -5,6 +5,7 @@
 /// | `proposal.json` | its title, the project it's for, and what was left out |
 /// | `copy/NAME` | the copy an agent works in |
 /// | `base` | the same files as they were at the start, which only Marrow touches |
+/// |  | For several projects, `copy` and `base` hold one folder for each: see `several.blood` |
 /// | `looked.json` | the pieces you've seen, as they were then |
 /// | `judge` | an empty Git repository of Marrow's own, to ask what Git would ignore |
 ///
@@ -16,13 +17,15 @@ namespace marrow.review
 pub struct Proposal {
     pub id: str = ""
     pub title: str = ""
-    /// The project it's for.
+    /// The project it's for, and kept with.
     pub root: str = ""
-    /// The copy, in full.
+    /// The copy, in full. For several projects it's the folder that holds the copies.
     pub copy: str = ""
+    /// All its projects, when there are several.
+    @std.Json(omit_empty: true) pub parts: Vec<Site> = []
     /// What isn't in the copy: files Git ignores, links, and nested repositories.
     pub left: Vec<str> = []
-    /// The proposal this one goes with, when one agent works in several projects.
+    /// The proposal this one goes with. Marrow used to make one for each project of a task.
     @std.Json(omit_empty: true) pub part_of: str = ""
 }
 
@@ -129,35 +132,25 @@ fn choose(root: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Process
 }
 
 /// Make a proposal: a copy for the agent, and one for Marrow to compare with.
-pub fn create(home: str, root: str, title: str) -> Proposal needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+pub fn create(home: str, root: str, title: str) -> Proposal needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } { create_for(home, [root.clone()], title)? }
+
+/// The same for a task in several projects. It's kept with the first.
+pub fn create_for(home: str, roots: Vec<str>, title: str) -> Proposal needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(home)?
     let n: u64 = 1
     for e in std.sys.Fs.list(home)? { if number_of(e.name) >= n { n = number_of(e.name) + 1 } }
     let id = "$n-${slug(title)}"
     let part = "$home/$id.part"
-    let name = leaf(root)
-    let copy = "$part/copy/$name"
-    let (files, left) = choose(root)
+    let parts = lay_out(roots)
+    // One project's copy has its name, and several have theirs from how they lie.
+    let copies: str = if parts.len() == 1 { "copy/${leaf(parts[0].root)}" } else { "copy" }
+    let left: Vec<str> = []
     let done = try {
-        for to in [copy.clone(), "$part/base"] {
-            std.sys.Fs.make_dir_all(to)?
-            let made: str = ""
-            for f in files {
-                let dir = folder_of(f)
-                if dir != made && !dir.is_empty() {
-                    std.sys.Fs.make_dir_all("$to/$dir")?
-                    made = move dir
-                }
-                let _ = std.sys.Fs.copy_file("$root/$f", "$to/$f")?
-            }
-        }
-        // The agent gets a repository with one commit, so its own Git shows what it did.
-        if git(copy, ["init", "-q", "--template="]).ok {
-            let _ = git(copy, ["add", "-A", "-f"])
-            let _ = git(copy, ["-c", "user.name=Marrow", "-c", "user.email=marrow@localhost", "commit", "-q", "--allow-empty", "-m", "Before: $title"])
-        }
+        for q in parts { for l in copy_in(q.root, under("$part/$copies", q.at), under("$part/base", q.at), title)? { left.push(under_name(q.at, l)) } }
         let _ = git(part, ["init", "-q", "--template=", "judge"])
-        let p = Proposal { id: id.clone(), title: title.clone(), root: root.clone(), copy: "$home/$id/copy/$name", left: left.clone() }
+        // The first one may have gone along with one it's in.
+        let main = if (parts.any { q => q.root == roots[0] }) { roots[0].clone() } else { parts[0].root.clone() }
+        let p = Proposal { id: id.clone(), title: title.clone(), root: move main, copy: "$home/$id/$copies", parts: if parts.len() == 1 { [] } else { parts.clone() }, left: left.clone() }
         std.sys.write_text("$part/proposal.json", std.json.encode(p))?
         std.sys.Fs.rename(part, "$home/$id")?
         p
@@ -171,11 +164,29 @@ pub fn create(home: str, root: str, title: str) -> Proposal needs { std.sys.Fs, 
     }
 }
 
-/// Say that a proposal goes with another.
-pub fn go_with(home: str, p: Proposal, main: str) needs { std.sys.Fs } {
-    let q = p.clone()
-    q.part_of = main.clone()
-    let _ = try std.sys.write_text("$home/${p.id}/proposal.json", std.json.encode(q))
+fn under_name(at: str, name: str) -> str { if at.is_empty() { name.clone() } else { "$at/$name" } }
+
+/// Copy a project for the agent, and for Marrow. Returns what was left out.
+fn copy_in(root: str, copy: str, base: str, title: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let (files, left) = choose(root)
+    for to in [copy.clone(), base.clone()] {
+        std.sys.Fs.make_dir_all(to)?
+        let made: str = ""
+        for f in files {
+            let dir = folder_of(f)
+            if dir != made && !dir.is_empty() {
+                std.sys.Fs.make_dir_all("$to/$dir")?
+                made = move dir
+            }
+            let _ = std.sys.Fs.copy_file("$root/$f", "$to/$f")?
+        }
+    }
+    // The agent gets a repository with one commit, so its own Git shows what it did.
+    if git(copy, ["init", "-q", "--template="]).ok {
+        let _ = git(copy, ["add", "-A", "-f"])
+        let _ = git(copy, ["-c", "user.name=Marrow", "-c", "user.email=marrow@localhost", "commit", "-q", "--allow-empty", "-m", "Before: $title"])
+    }
+    left
 }
 
 fn number_of(name: str) -> u64 {
@@ -184,12 +195,15 @@ fn number_of(name: str) -> u64 {
 }
 
 /// The proposals for one project, newest first.
-pub fn all(home: str, root: str) -> Vec<Proposal> needs { std.sys.Fs } {
+pub fn all(home: str, root: str) -> Vec<Proposal> needs { std.sys.Fs } { every(home).filter { p => p.root == root } }
+
+/// The proposals there are, newest first.
+fn every(home: str) -> Vec<Proposal> needs { std.sys.Fs } {
     let out: Vec<Proposal> = []
     for e in std.sys.Fs.list(home) ?? [] {
         if !(e.kind is .Dir) || e.name.ends_with(".part") || e.name.ends_with(".gone") { continue }
         let text = std.sys.Fs.read_text("$home/${e.name}/proposal.json") ?? continue
-        if (try std.json.decode<Proposal>(text)).ok() is .Some(p) && p.root == root && p.id == e.name { out.push(p.clone()) }
+        if (try std.json.decode<Proposal>(text)).ok() is .Some(p) && p.id == e.name { out.push(p.clone()) }
     }
     out.sort_by { a, b => number_of(b.id).cmp(number_of(a.id)) }
     out

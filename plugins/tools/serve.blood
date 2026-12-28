@@ -52,14 +52,14 @@ pub fn places(folders: Vec<str>) -> Vec<Place> needs { std.sys.Fs } {
     out
 }
 
-/// A copy is at `ID/copy/NAME`, with `proposal.json` in `ID`, and that has to name this folder.
+/// A copy is at `ID/copy/NAME`, or deeper for a task in several projects, with `proposal.json` in `ID`, and that has to name
+/// this folder.
 priv fn proposal_of(folder: str) -> str needs { std.sys.Fs } {
-    let a = folder.rfind("/") ?? return ""
-    let b = folder[0..a].rfind("/") ?? return ""
-    if folder[b..a] != "/copy" { return "" }
-    let home = folder[0..b].clone()
+    let cut = folder.rfind("/copy/") ?? return ""
+    let home = folder[0..cut].clone()
+    let rest = folder[(cut + 6)..folder.len()].clone()
     let p = (try std.json.decode<marrow.review.Proposal>(std.sys.Fs.read_text("$home/proposal.json") ?? "")).ok() ?? return ""
-    if marrow.review.leaf(p.copy) == marrow.review.leaf(folder) { home } else { "" }
+    if (if p.parts.is_empty() { marrow.review.leaf(p.copy) == rest } else { p.parts.any { q => q.at == rest } }) { home } else { "" }
 }
 
 /// The answer to a line, or nothing when it needs none.

@@ -410,11 +410,11 @@ pub fn with_rule(text: str, rule: str) -> str {
     "$out$end${if last.starts_with("- ") || last.starts_with("* ") || lines[lines.len() - 1].starts_with("  ") { "" } else { end }}$line$end"
 }
 
-/// Add a rule to the project's `AGENTS.md`, and to the copy and its start alike, so that it isn't a change to review.
-pub fn add_rule(home: str, p: Proposal, rule: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+/// Add a rule to a project's `AGENTS.md`, and to the copy and its start alike, so that it isn't a change to review.
+pub fn add_rule(home: str, p: Proposal, q: Site, rule: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     // Read them all before writing any, so that one that can't be read leaves the rest alone.
     let out: Vec<(str, str)> = []
-    for path in ["${p.root}/AGENTS.md", "$home/${p.id}/base/AGENTS.md", "${p.copy}/AGENTS.md"] {
+    for path in ["${q.root}/AGENTS.md", "${under("$home/${p.id}/base", q.at)}/AGENTS.md", "${p.copy_of(q)}/AGENTS.md"] {
         // A link could lead anywhere.
         if (try std.sys.Fs.lstat(path)).ok() is .Some(s) && !(s.kind is .File) { continue }
         let was = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }

@@ -1,6 +1,6 @@
 namespace marrow.review
 
-priv fn trip() -> Trip { Trip { id: "1-x", home: "/r/1-x", copy: "/r/1-x/copy/p", gate: Gate { print: "7" } } }
+priv fn trip() -> Trip { Trip { id: "1-x", home: "/r/1-x", top: "/r/1-x/copy/p", gate: Gate { print: "7" } } }
 
 const PASSES: str = "{\"ok\":true,\"diagnostics\":[]}"
 

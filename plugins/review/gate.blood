@@ -39,6 +39,8 @@ pub struct Failure {
     pub replay: str = ""
     /// The tests pass by themselves. Marrow found this with more inputs, or with one that was kept.
     pub found: bool = false
+    /// The project it's in, when there are several.
+    @std.Json(omit_empty: true) pub at: str = ""
 }
 
 pub fn Gate.bad(g: Gate) -> bool { !g.problems.is_empty() || !g.failures.is_empty() }
@@ -79,8 +81,8 @@ fn failures_in(t: Tested) -> (Vec<Failure>, u64) {
         out.push(Failure { name: c.name.clone(), why: said_by(o), seed: o.seed, replay: if o.reduced.is_empty() { o.original.clone() } else { o.reduced.clone() } })
     }
     let left: u64 = 0
-    // `request` is no test: nothing could run, for a reason that the check has told already.
-    for r in t.refusals { if r.name == "request" { continue } else if r.is_real() { left += 1 } else { out.push(Failure { name: r.name.clone(), why: short_problem(r.why) }) } }
+    // `request` is no test: nothing could run, for a reason that the check has told already. Without a name it says there are none.
+    for r in t.refusals { if r.name == "request" || r.name.is_empty() { continue } else if r.is_real() { left += 1 } else { out.push(Failure { name: r.name.clone(), why: short_problem(r.why) }) } }
     (move out, left)
 }
 
@@ -98,9 +100,15 @@ enum Doing { Check, OldCheck, Test, OldTest, Search, OldSearch, Replay, Again }
 
 struct Trip {
     id: str
-    /// The proposal's folder, the copy, and how things were at the start.
+    /// The proposal's folder, and the copy or the folder that holds several.
     home: str
-    copy: str
+    top: str
+    /// The project it's at, those that come after, and what came of those before. See `Site.at`.
+    at: str = ""
+    rest: Vec<str> = []
+    sum: Option<Gate> = .None
+    /// They're checked together, as one workspace. See `tied.blood`.
+    one: bool = false
     doing: Doing = .Check
     gate: Gate
     /// The tests that take input, and how many more inputs they get.
@@ -111,11 +119,56 @@ struct Trip {
     kept: Vec<Kept> = []
 }
 
+/// Everything there is to run on a proposal as it is now. Nothing, when `blood` can't check any of it.
+fn trip_for(home: str, p: Proposal) -> Option<Trip> needs { std.sys.Fs, std.sys.Process } {
+    let sites = p.checked()
+    let list = sites.map { q => q.at.clone() }
+    if list.is_empty() { return .None }
+    let gate = Gate { print: print_of(p.copy), bare: load_contract(home, p.id).asked() }
+    if put_together("$home/${p.id}", p.copy, sites) { return .Some(Trip { id: p.id.clone(), home: "$home/${p.id}", top: p.copy.clone(), one: true, gate, kept: load_kept(home, p.id) }) }
+    let first = list[0].clone()
+    .Some(Trip { id: p.id.clone(), home: "$home/${p.id}", top: p.copy.clone(), at: first, rest: list[1..list.len()].to_vec(), gate, kept: load_kept(home, p.id) })
+}
+
+/// Have the copies as one workspace, and the start as another.
+fn put_together(folder: str, top: str, sites: Vec<Site>) -> bool needs { std.sys.Fs, std.sys.Process } { sites.len() > 1 && tie_in(top, sites, "$folder/joined") && tie_in("$folder/base", sites, "$folder/joined-start") }
+
+/// Go on to the next project once one is done. Without another, the gate is what came of all of them.
+fn Trip.turn_page(mut r: Trip) -> bool {
+    for i in 0..r.gate.problems.len() { r.gate.problems[i] = from_all(r.at, r.gate.problems[i]) }
+    for i in 0..r.gate.failures.len() { r.gate.failures[i].at = r.at.clone() }
+    if !r.gate.trouble.is_empty() && !r.at.is_empty() { r.gate.trouble = "In ${r.at}: ${r.gate.trouble}" }
+    if std.mem.take(mut r.sum) is .Some(s) { r.gate = s.and(r.gate) }
+    if r.rest.is_empty() { return false }
+    r.at = r.rest[0].clone()
+    let _ = try r.rest.remove(0)
+    let next = Gate { print: r.gate.print.clone(), bare: r.gate.bare }
+    r.sum = .Some(std.mem.replace(mut r.gate, move next))
+    r.doing = .Check
+    r.hungry = []
+    r.line = []
+    true
+}
+
+/// What came of two projects.
+fn Gate.and(a: Gate, b: Gate) -> Gate {
+    let out = a.clone()
+    for p in b.problems { out.problems.push(p.clone()) }
+    for f in b.failures { out.failures.push(f.clone()) }
+    out.passed += b.passed
+    out.left += b.left
+    out.old += b.old
+    out.old_problems += b.old_problems
+    out.tried += b.tried
+    if out.trouble.is_empty() { out.trouble = b.trouble.clone() }
+    out
+}
+
 /// The command for this step.
 fn Trip.command(r: Trip) -> std.sys.Command {
     let old = r.doing is .OldCheck | .OldTest | .OldSearch
     let cmd = std.sys.command("blood")
-    for a in ["--json", "--all-errors", "--db", "${r.home}/${if old { "store-start" } else { "store" }}"] { std.sys.arg(mut cmd, a) }
+    for a in ["--json", "--all-errors", "--db", under("${r.home}/${if old { "store-start" } else { "store" }}", r.at)] { std.sys.arg(mut cmd, a) }
     if r.doing is .Check | .OldCheck { std.sys.arg(mut cmd, "check") } else { for a in ["test", "--engine", "vm"] { std.sys.arg(mut cmd, a) } }
     match r.doing {
         // Before the change only those that fail now matter.
@@ -128,7 +181,7 @@ fn Trip.command(r: Trip) -> std.sys.Command {
         .Replay | .Again => for a in ["--replay", r.line[0].token.clone()] { std.sys.arg(mut cmd, a) }
         _ => {}
     }
-    std.sys.in_dir(mut cmd, if old { "${r.home}/base" } else { r.copy.clone() })
+    std.sys.in_dir(mut cmd, if r.one { "${r.home}/${if old { "joined-start" } else { "joined" }}" } else { under(if old { "${r.home}/base" } else { r.top }, r.at) })
     cmd
 }
 
@@ -223,9 +276,9 @@ fn Trip.search(mut r: Trip) -> bool {
 
 /// Replay what fails now, for its values, and what was kept from before, to see whether it holds.
 fn Trip.replays(mut r: Trip) -> bool {
-    for f in r.gate.failures { if !f.replay.is_empty() && r.line.len() < 5 { r.line.push(Kept { of: f.name.clone(), token: f.replay.clone(), why: f.why.clone(), found: f.found }) } }
+    for f in r.gate.failures { if !f.replay.is_empty() && r.line.len() < 5 { r.line.push(Kept { at: r.at.clone(), of: f.name.clone(), token: f.replay.clone(), why: f.why.clone(), found: f.found }) } }
     let now = r.line.map { k => k.token.clone() }
-    for k in r.kept { if !now.contains(k.token) { r.line.push(k.clone()) } }
+    for k in r.kept { if k.at == r.at && !now.contains(k.token) { r.line.push(k.clone()) } }
     r.doing = .Replay
     !r.line.is_empty()
 }
@@ -295,7 +348,7 @@ pub fn Gate.for_agent(g: Gate, kept: Vec<Kept>) -> str {
         for f in g.failures {
             let with: str = if f.seed is .Some(n) { ", with seed $n" } else { "" }
             for k in kept { if k.token == f.replay && !k.values.is_empty() { with = ", with ${k.input()}" } }
-            out.push("\n- ${f.name}: ${f.why}$with${if f.found { " (found by trying more inputs than the test does by itself)" } else { "" }}${if f.replay.is_empty() { "" } else { ". Replay it with `blood test --replay \"${f.replay}\" --engine vm`" }}")
+            out.push("\n- ${f.name}: ${f.why}$with${if f.found { " (found by trying more inputs than the test does by itself)" } else { "" }}${if f.replay.is_empty() { "" } else { ". Replay it${if f.at.is_empty() { "" } else { " in ${f.at}" }} with `blood test --replay \"${f.replay}\" --engine vm`" }}")
         }
         out.push("\n")
     }
@@ -346,7 +399,7 @@ fn show_gate(s: Screen, p: Proposal, mut out: Vec<page.Block>) {
         if n > 5 { continue }
         let card: Option<Kept> = .None
         for k in s.kept { if k.token == f.replay && !f.replay.is_empty() { card = .Some(k.clone()) } }
-        if card is .Some(k) { show_card(k, s.replaying, mut out) } else { out.push(page.Block { kind: "item", mark: "-", spans: [page.Span { text: f.name.clone(), bold: true }, say("  ${f.why}${if f.seed is .Some(k) { ", with seed $k" } else { "" }}")] }) }
+        if card is .Some(k) { show_card(k, s.replaying, mut out) } else { out.push(page.Block { kind: "item", mark: "-", spans: [page.Span { text: f.name.clone(), bold: true }, say("  ${if f.at.is_empty() { "" } else { "in ${f.at}: " }}${f.why}${if f.seed is .Some(k) { ", with seed $k" } else { "" }}")] }) }
     }
     if n > 5 { out.push(page.Block { kind: "text", spans: [say("And ${n - 5} more.")] }) }
     out.push(page.Block { kind: "actions", buttons: [link(if s.agent { "Ask the agent to fix it" } else { "Copy this for the agent" }, "review.gate-tell", ""), link("Run again", "review.gate", "")] })

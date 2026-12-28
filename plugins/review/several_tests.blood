@@ -1,0 +1,120 @@
+/// One task in two projects, in real folders with a real Git and a real `blood`.
+namespace marrow.review
+
+priv fn ats(list: Vec<str>) -> Vec<str> { lay_out(list).map { q => q.at.clone() } }
+
+test "projects keep their places next to each other" {
+    assert ats(["/code/shop"]) == [""]
+    assert ats(["/code/shop", "/code/till"]) == ["shop", "till"]
+    assert ats(["/code/apps/till", "/code/shop"]) == ["apps/till", "shop"]
+    assert ats(["/code/shop", "/code/shop-two"]) == ["shop", "shop-two"]
+    // One that's inside another goes along with it.
+    assert ats(["/code/all/till", "/code/all"]) == [""] && lay_out(["/code/all/till", "/code/all"])[0].root == "/code/all"
+    assert ats(["C:/x/shop", "D:/till"]) == ["C/x/shop", "D/till"]
+    assert ats(["/a/shop", "/b/till"]) == ["a/shop", "b/till"]
+}
+
+test "projects become one workspace by their manifests" {
+    let all: Vec<(Site, Vec<Manifest>)> = [
+        (Site { at: "shop", root: "/shop" }, [manifest("package.blood", "Package {\n    name: \"shop\" // the { shop\n    toolchain: \"1.2.3\"\n    batches: [Batch { name: \"a\", include: [\"x\"] }]\n}\n")])
+        (Site { at: "apps/till", root: "/apps/till" }, [
+            manifest("workspace.blood", "Workspace { members: [\"app\", \"libs/*\"], grants: [Grant { via: [\"http\"], caps: [.Fs] }] }")
+            manifest("app/package.blood", "Package {\n    name: \"till\"\n    deps: [\n        Dep { name: \"shop\", source: .Git { url: \"u\", tag: \"v1\" }, caps: [.Fs] }\n        Dep { name: \"csv\", source: .Git { url: \"c\", rev: \"1\" } }\n        Dep { name: \"near\", source: .Path { path: \"../libs/near\" } }\n    ]\n}\n")
+        ])
+    ]
+    assert all[1].1[1].takes == ["shop", "csv"]
+    let got = as_one(all) ?? []
+    assert got.map { g => g.0.clone() } == ["shop/package.blood", "apps/till/app/package.blood", "workspace.blood"]
+    assert got[0].1 == "Package {\n    name: \"shop\" // the { shop\n    \n    \n}\n"
+    assert got[1].1.contains("Dep { name: \"shop\",  caps: [.Fs] }") && got[1].1.contains("url: \"c\"") && got[1].1.contains("../libs/near")
+    assert got[2].1.contains("members: [\"shop\", \"apps/till/app\", \"apps/till/libs/*\"]") && got[2].1.contains("toolchain: \"1.2.3\"") && got[2].1.contains("Grant { via")
+    // Two packages with one name can't be in a workspace.
+    assert as_one([(Site { at: "a", root: "/a" }, [manifest("package.blood", "Package { name: \"x\" }")]), (Site { at: "b", root: "/b" }, [manifest("package.blood", "Package { name: \"x\" }")])]) is .None
+}
+
+test "a file's place says which project it's in" {
+    let p = Proposal { root: "/code/till", copy: "/h/1-x/copy", parts: [Site { at: "till", root: "/code/till" }, Site { at: "shop", root: "/code/shop" }] }
+    assert p.yours("shop/lib.blood") == .Some("/code/shop/lib.blood") && p.main_copy() == "/h/1-x/copy/till" && p.names() == "till and shop"
+    // An agent's file beside the copies belongs nowhere.
+    assert p.yours("notes.txt") is .None && p.yours("shopping/x") is .None
+    let one = Proposal { root: "/code/till", copy: "/h/1-x/copy/till" }
+    assert one.yours("a/b") == .Some("/code/till/a/b") && one.main_copy() == one.copy
+}
+
+test "a change to a library and the program that uses it is checked, accepted, committed and undone as one" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("several")?
+        let went: Option<()> = try case_two(dir.path())
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv const SHOP: str = "namespace shop\n\npub fn price(n: u64) -> u64 { n * 5 }\n"
+priv const TILL: str = "namespace till\n\npub fn total(n: u64) -> u64 { shop.price(n) + 1 }\n\ntest \"a total\" { assert total(2) == 11 }\n"
+
+priv fn case_two(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let home = "$at/home"
+    let (shop, till) = ("$at/code/shop", "$at/code/till")
+    put("$shop/package.blood", "Package {\n    name: \"shop\"\n    version: \"0.1.0\"\n    caps: []\n}\n")
+    put("$shop/lib.blood", SHOP)
+    put("$till/package.blood", "Package {\n    name: \"till\"\n    version: \"0.1.0\"\n    caps: []\n    deps: [Dep { name: \"shop\", source: .Git { url: \"file://$shop\", tag: \"v0.1.0\" } }]\n}\n")
+    put("$till/lib.blood", TILL)
+    for root in [shop.clone(), till.clone()] { for a in ["init|-q|-b|main", "config|user.name|You", "config|user.email|you@localhost", "config|core.autocrlf|false", "config|commit.gpgsign|false", "add|-A", "commit|-q|-m|First"] { let _ = own_git(root, a.split("|").map { w => w.clone() }) } }
+    // The program takes the library as it was published.
+    let _ = own_git(shop, ["tag", "v0.1.0"])
+    let cmd = std.sys.command("blood")
+    for a in ["pkg", "lock"] { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, till)
+    assert std.sys.Process.run_status(cmd)?.status == std.sys.Exit.Code { code: 0 }
+
+    let p = create_for(home, [till.clone(), shop.clone()], "Prices take a rate")?
+    assert p.root == till && p.parts.len() == 2
+    assert all(home, till).len() == 1 && all(home, shop).is_empty() && elsewhere(home, shop).len() == 1 && elsewhere(home, till).is_empty()
+    let d = Desk { home: home.clone(), root: till.clone(), p }
+    // The library's function takes something more now, so neither half works without the other.
+    put("${d.p.copy}/shop/lib.blood", SHOP.replace("price(n: u64)", "price(n: u64, rate: u64)").replace("n * 5", "n * rate"))
+    put("${d.p.copy}/till/lib.blood", TILL.replace("shop.price(n)", "shop.price(n, 5)"))
+    put("${d.p.copy}/plan.txt", "mine\n")
+    let list = d.all()
+    let ids = list.map { q => q.id.clone() }
+    assert ids == ["shop/lib.blood#fn shop price", "till/lib.blood#fn till total", "plan.txt#file"]
+
+    // The program is checked with the library as it is in its own copy.
+    assert ties(manifests(d.p.copy, d.p.places())).map { t => "${t.from} ${t.to} ${t.name}" } == ["till shop shop"]
+    let t = trip_for(home, d.p) ?? Trip { id: "", home: "", top: "", gate: Gate {} }
+    assert t.one
+    let rounds: u64 = 0
+    loop {
+        let ran = std.sys.Process.run_status(t.command())?
+        rounds += 1
+        assert rounds < 9
+        if !t.take(ran.stdout) && !t.turn_page() { break }
+    }
+    assert !t.gate.bad() && t.gate.passed == 1 && t.gate.trouble.is_empty()
+
+    // One without the other is no good, and Marrow knows which other.
+    let one = [Pick { id: list[0].id.clone() }].to_vec()
+    let said = try_out(home, d.p, plan_accept(home, d.p, list, one, false))?
+    assert !said.is_empty() && said[0].contains("till/lib.blood")
+    assert plan_accept(home, d.p, list, [Pick { id: list[2].id.clone() }], false).why.contains("beside the projects")
+    let both = [Pick { id: list[0].id.clone() }, Pick { id: list[1].id.clone() }].to_vec()
+    let plan = plan_accept(home, d.p, list, both, false)
+    assert try_out(home, d.p, plan)?.is_empty()
+    let _ = carry_out(home, d.p, plan, "accept", "both", ["Changed\tprice", "Changed\ttotal"], 2)?
+    assert read("$shop/lib.blood").contains("rate: u64") && read("$till/lib.blood").contains("price(n, 5)")
+
+    let f = finish_of(home, d.p)
+    assert f.repos.len() == 2 && f.due.map { x => x.path.clone() } == ["till/lib.blood", "shop/lib.blood"]
+    // Something staged in one of them stops both.
+    put("$shop/extra.txt", "x\n")
+    let _ = own_git(shop, ["add", "extra.txt"])
+    assert commit(home, d.p, f, "Rates") is .Err(w) && w.contains("in shop")
+    assert own_git(till, ["log", "--format=%s"]).out == "First\n"
+    let _ = own_git(shop, ["reset", "-q", "--", "extra.txt"])
+    assert commit(home, d.p, f, "Rates") is .Ok(_)
+    for root in [shop.clone(), till.clone()] { assert own_git(root, ["log", "--format=%s"]).out == "Rates\nFirst\n" && own_git(root, ["show", "--stat", "--format=", "HEAD"]).out.contains("lib.blood") }
+    assert load_made(home, d.p.id).map { m => m.of.clone() } == ["till", "shop"] && finish_of(home, d.p).due.is_empty()
+    assert undo(home, d.p)?.is_empty()
+    assert read("$shop/lib.blood") == SHOP && read("$till/lib.blood") == TILL
+}

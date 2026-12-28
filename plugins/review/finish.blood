@@ -30,15 +30,17 @@ pub struct Due {
     pub cut: u64 = 0
 }
 
-/// A commit you made of this proposal.
+/// A commit you made of this proposal, and the projects it's in when there are several.
 @derive(std.Json)
-pub struct Made { pub hash: str = "", pub title: str = "" }
+pub struct Made { pub hash: str = "", pub title: str = "", @std.Json(omit_empty: true) pub of: str = "" }
+
+/// A Git repository that gets a commit, and the projects in it.
+pub struct Repo { pub top: str, pub branch: str, pub parts: Vec<Site> }
 
 /// What there is to commit, and where.
 pub struct Finish {
-    /// The project is in a Git repository.
-    pub repo: bool = false
-    pub branch: str = ""
+    /// The Git repositories the projects are in. A project can be in none, and several can share one.
+    pub repos: Vec<Repo> = []
     pub due: Vec<Due> = []
     /// Files that Git ignores, so they stay out.
     pub ignored: Vec<str> = []
@@ -70,20 +72,27 @@ pub fn load_made(home: str, id: str) -> Vec<Made> needs { std.sys.Fs } {
 /// Work out what a commit of everything you accepted would hold.
 pub fn finish_of(home: str, p: Proposal) -> Finish needs { std.sys.Fs, std.sys.Process } {
     let out = Finish { made: load_made(home, p.id) }
-    let where_at = own_git(p.root, ["rev-parse", "--show-prefix"])
-    if !where_at.ok { return out }
-    out.repo = true
-    out.branch = own_git(p.root, ["symbolic-ref", "-q", "--short", "HEAD"]).out.trim().clone()
     let all = steps(home, p)
     let paths: Vec<str> = []
     for s in all { if s.what == "accept" { for f in s.files { if f.whose == .Yours && f.commit.is_empty() && !paths.contains(f.path) { paths.push(f.path.clone()) } } } }
-    if paths.is_empty() { return out }
     paths.sort()
-    let held = in_commit(p.root, paths)
-    let hidden = hidden_by_git(p.root, paths)
-    for path in paths {
-        let d = due_of(home, p, all, path, held) ?? continue
-        if d.how is .New | .Whole && !held.contains(path) && hidden.contains(path) { out.ignored.push(path.clone()) } else { out.due.push(move d) }
+    for q in p.places() {
+        let at = own_git(q.root, ["rev-parse", "--show-toplevel"])
+        if !at.ok { continue }
+        let top = at.out.trim().clone()
+        let k: Option<u64> = .None
+        for i in 0..out.repos.len() { if out.repos[i].top == top { k = .Some(i) } }
+        if k is .Some(i) { out.repos[i].parts.push(q.clone()) } else { out.repos.push(Repo { top, branch: own_git(q.root, ["symbolic-ref", "-q", "--short", "HEAD"]).out.trim().clone(), parts: [q.clone()] }) }
+        // Its files, by their paths from the project, which is how Git gets to hear of them.
+        let mine: Vec<str> = []
+        for path in paths { if p.place_of(path) is .Some(w) && w.0 == q { mine.push(w.1.clone()) } }
+        if mine.is_empty() { continue }
+        let held = in_commit(q.root, mine)
+        let hidden = hidden_by_git(q.root, mine)
+        for rest in mine {
+            let d = due_of(home, p, all, q, rest, held) ?? continue
+            if d.how is .New | .Whole && !held.contains(rest) && hidden.contains(rest) { out.ignored.push(d.path.clone()) } else { out.due.push(move d) }
+        }
     }
     out
 }
@@ -121,11 +130,13 @@ fn hidden_by_git(root: str, paths: Vec<str>) -> Set<str> needs { std.sys.Process
 }
 
 /// What one file would be in the commit, or nothing when what you accepted is in the last one already.
-fn due_of(home: str, p: Proposal, all: Vec<Step>, path: str, held: Map<str, (str, str)>) -> Option<Due> needs { std.sys.Fs, std.sys.Process } {
+/// `rest` is its path from the project.
+fn due_of(home: str, p: Proposal, all: Vec<Step>, q: Site, rest: str, held: Map<str, (str, str)>) -> Option<Due> needs { std.sys.Fs, std.sys.Process } {
+    let path = under_name(q.at, rest)
     let d = Due { path: path.clone(), how: .Part }
-    let known = (try held.get(path)).ok()
+    let known = (try held.get(rest)).ok()
     let before: Option<str> = .None
-    if known is .Some(k) { before = .Some(own_git(p.root, ["cat-file", "blob", k.1.clone()]).out) }
+    if known is .Some(k) { before = .Some(own_git(q.root, ["cat-file", "blob", k.1.clone()]).out) }
     let now: Option<str> = before.clone()
     let mixed = false
     let plain = true
@@ -170,13 +181,13 @@ fn due_of(home: str, p: Proposal, all: Vec<Step>, path: str, held: Map<str, (str
     }
     if mixed {
         // Once you've committed it by hand there's nothing left to do.
-        if known is .Some(_) && own_git(p.root, ["diff", "--quiet", "HEAD", "--", path.clone()]).ok { return .None }
+        if known is .Some(_) && own_git(q.root, ["diff", "--quiet", "HEAD", "--", rest.clone()]).ok { return .None }
         d.how = .Whole
         return .Some(d)
     }
     d.how = if known is .None { .New } else { .Part }
     if !plain {
-        if known is .Some(_) && own_git(p.root, ["diff", "--quiet", "HEAD", "--", path.clone()]).ok { return .None }
+        if known is .Some(_) && own_git(q.root, ["diff", "--quiet", "HEAD", "--", rest.clone()]).ok { return .None }
         return .Some(d)
     }
     if now == before { return .None }
@@ -191,39 +202,64 @@ fn like(text: str, other: str) -> str {
     if other.contains("\r\n") { bare.replace("\n", "\r\n") } else { bare }
 }
 
-/// Commit what's picked. Returns the commit, or why there's none.
+/// Commit what's picked, once in every repository that has some of it. Returns the commits, or why there are none.
 pub fn commit(home: str, p: Proposal, f: Finish, message: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
     let picked = f.due.filter { d => f.picks(d) }
     if picked.is_empty() { return .Err("There's nothing to commit") }
     if message.trim().is_empty() { return .Err("Write what the commit does first") }
-    for r in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] { if own_git(p.root, ["rev-parse", "-q", "--verify", r.clone()]).ok { return .Err("A merge, a pick or a revert is under way in your repository. Finish that first.") } }
-    let staged = own_git(p.root, ["diff", "--cached", "--name-only", "-z"])
-    if !staged.ok { return .Err(last_words(staged.err)) }
-    let many = staged.out.split("\0").filter { l => !l.is_empty() }.len()
-    if many > 0 { return .Err("You have ${count(many, "staged file")}, and ${if many == 1 { "it" } else { "they" }} would go into the same commit. Commit or unstage ${if many == 1 { "it" } else { "them" }} first.") }
-    let top = own_git(p.root, ["rev-parse", "--show-prefix"]).out.trim_end().clone()
-    let modes = in_commit(p.root, picked.map { d => d.path.clone() })
+    let into = f.repos.filter { r => picked.any { d => r.has(p, d.path) } }
+    // Look at every repository before the first commit is made.
+    for r in into {
+        let root = r.parts[0].root.clone()
+        let there: str = if into.len() == 1 { "" } else { " in ${leaf(r.top)}" }
+        for w in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] { if own_git(root, ["rev-parse", "-q", "--verify", w.clone()]).ok { return .Err("A merge, a pick or a revert is under way${if there.is_empty() { " in your repository" } else { there }}. Finish that first.") } }
+        let staged = own_git(root, ["diff", "--cached", "--name-only", "-z"])
+        if !staged.ok { return .Err(last_words(staged.err)) }
+        let many = staged.out.split("\0").filter { l => !l.is_empty() }.len()
+        if many > 0 { return .Err("You have ${count(many, "staged file")}$there, and ${if many == 1 { "it" } else { "they" }} would go into the same commit. Commit or unstage ${if many == 1 { "it" } else { "them" }} first.") }
+    }
+    let said: Vec<str> = []
+    for r in into {
+        match commit_in(home, p, r, picked.filter { d => r.has(p, d.path) }, message, f.repos.len() > 1) {
+            .Ok(hash) => said.push(if into.len() == 1 { hash.clone() } else { "$hash in ${leaf(r.top)}" })
+            .Err(why) => return .Err(if said.is_empty() { why.clone() } else { "Committed ${in_a_row(said)}, but not in ${leaf(r.top)}. $why" })
+        }
+    }
+    .Ok(in_a_row(said))
+}
+
+fn Repo.has(r: Repo, p: Proposal, path: str) -> bool { if p.place_of(path) is .Some(w) { r.parts.contains(w.0) } else { false } }
+
+fn commit_in(home: str, p: Proposal, r: Repo, picked: Vec<Due>, message: str, several: bool) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let root = r.parts[0].root.clone()
     let dir = "$home/${p.id}"
     let why: str = ""
-    for d in picked {
-        let ran = put_in(p.root, dir, top, d, if modes.get_view(d.path) is .Some(m) { m.0.clone() } else { "" })
-        if ran.ok { continue }
-        why = "${d.path}: ${last_words(ran.err)}"
-        break
+    for q in r.parts {
+        let mine: Vec<(Due, str)> = []
+        for d in picked { if p.place_of(d.path) is .Some(w) && w.0 == q { mine.push((d.clone(), w.1.clone())) } }
+        if mine.is_empty() || !why.is_empty() { continue }
+        let top = own_git(q.root, ["rev-parse", "--show-prefix"]).out.trim_end().clone()
+        let modes = in_commit(q.root, mine.map { m => m.1.clone() })
+        for (d, rest) in mine {
+            let ran = put_in(q.root, dir, top, d, rest, if modes.get_view(rest) is .Some(m) { m.0.clone() } else { "" })
+            if ran.ok { continue }
+            why = "${d.path}: ${last_words(ran.err)}"
+            break
+        }
     }
     if why.is_empty() {
         if (try std.sys.write_text("$dir/message", "${message.trim()}\n")).is_err() { why = "Can't write to the proposal's folder" } else {
-            let ran = own_git(p.root, ["commit", "-q", "-F", "$dir/message"])
+            let ran = own_git(root, ["commit", "-q", "-F", "$dir/message"])
             if !ran.ok { why = "Git didn't make the commit: ${last_words("${ran.out}\n${ran.err}")}" }
         }
     }
     if !why.is_empty() {
-        take_out(p.root, picked)
+        for d in picked { if p.place_of(d.path) is .Some(w) { take_out(w.0.root, w.1) } }
         return .Err(why)
     }
-    let hash = own_git(p.root, ["rev-parse", "--short", "HEAD"]).out.trim().clone()
+    let hash = own_git(root, ["rev-parse", "--short", "HEAD"]).out.trim().clone()
     let made = load_made(home, p.id)
-    made.push(Made { hash: hash.clone(), title: message.trim().split("\n")[0].clone() })
+    made.push(Made { hash: hash.clone(), title: message.trim().split("\n")[0].clone(), of: if several { leaf(r.top) } else { "" } })
     let _ = try std.sys.write_text("$dir/commits.json", std.json.encode(made))
     for s in steps(home, p) {
         let step = s.clone()
@@ -234,10 +270,10 @@ pub fn commit(home: str, p: Proposal, f: Finish, message: str) -> Result<str, st
 }
 
 /// Put one file in the index as it should be in the commit.
-fn put_in(root: str, dir: str, top: str, d: Due, mode: str) -> Ran needs { std.sys.Fs, std.sys.Process } {
+fn put_in(root: str, dir: str, top: str, d: Due, rest: str, mode: str) -> Ran needs { std.sys.Fs, std.sys.Process } {
     match d.how {
-        .Whole => return own_git(root, ["add", "--", d.path.clone()])
-        .Gone => return own_git(root, ["update-index", "--force-remove", "--", d.path.clone()])
+        .Whole => return own_git(root, ["add", "--", rest.clone()])
+        .Gone => return own_git(root, ["update-index", "--force-remove", "--", rest.clone()])
         _ => {}
     }
     let from = d.file.clone()
@@ -247,17 +283,17 @@ fn put_in(root: str, dir: str, top: str, d: Due, mode: str) -> Ran needs { std.s
     }
     // What's based on the last commit is as Git keeps it already. What's new goes through your settings for line ends.
     let args: Vec<str> = ["hash-object", "-w"]
-    args.push(if d.how is .Part && d.text is .Some(_) { "--no-filters" } else { "--path=${d.path}" })
+    args.push(if d.how is .Part && d.text is .Some(_) { "--no-filters" } else { "--path=$rest" })
     args.push(move from)
     let made = own_git(root, args)
     if !made.ok { return made }
-    own_git(root, ["update-index", "--add", "--cacheinfo", "${if mode.is_empty() { "100644" } else { mode.clone() }},${made.out.trim()},$top${d.path}"])
+    own_git(root, ["update-index", "--add", "--cacheinfo", "${if mode.is_empty() { "100644" } else { mode.clone() }},${made.out.trim()},$top$rest"])
 }
 
-/// Leave the index as it was: nothing was staged.
-fn take_out(root: str, list: Vec<Due>) needs { std.sys.Process } {
+/// Leave a file in the index as it was: nothing was staged.
+fn take_out(root: str, rest: str) needs { std.sys.Process } {
     let first = !own_git(root, ["rev-parse", "-q", "--verify", "HEAD"]).ok
-    for d in list { let _ = if first { own_git(root, ["rm", "-q", "--cached", "--ignore-unmatch", "--", d.path.clone()]) } else { own_git(root, ["reset", "-q", "--", d.path.clone()]) } }
+    let _ = if first { own_git(root, ["rm", "-q", "--cached", "--ignore-unmatch", "--", rest.clone()]) } else { own_git(root, ["reset", "-q", "--", rest.clone()]) }
 }
 
 /// The end of what a program said, where the reason usually is.
@@ -328,22 +364,27 @@ fn show_finish(p: Proposal, all: Vec<Piece>, s: Screen, mut out: Vec<page.Block>
     let bar: Vec<page.Span> = []
     if !all.is_empty() { bar.push(link("Back to the changes", "review.wrap", "")) }
     if !s.done.is_empty() { bar.push(link("Undo the last one", "review.undo", "")) }
-    bar.push(link("Open a terminal there", "terminal.open", p.copy))
+    bar.push(link("Open a terminal there", "terminal.open", p.main_copy()))
     out.push(page.Block { kind: "actions", buttons: move bar })
 
     out.push(page.Block { kind: "heading", level: 2, id: "commit", spans: [say("Commit what you accepted")] })
-    for m in f.made { out.push(page.Block { kind: "step", mark: "check", tone: "good", spans: [say("Committed as "), page.Span { text: m.hash.clone(), code: true }, say(": ${m.title}")] }) }
-    if !f.repo { out.push(page.Block { kind: "text", spans: [say("Your project isn't in a Git repository, so there's nothing to commit to. What you accepted is in your files.")] }) }
+    show_ties(s, mut out)
+    for m in f.made { out.push(page.Block { kind: "step", mark: "check", tone: "good", spans: [say(if m.of.is_empty() { "Committed as " } else { "Committed in ${m.of} as " }), page.Span { text: m.hash.clone(), code: true }, say(": ${m.title}")] }) }
+    if f.repos.is_empty() { out.push(page.Block { kind: "text", spans: [say("Your project isn't in a Git repository, so there's nothing to commit to. What you accepted is in your files.")] }) }
     else if f.due.is_empty() { if f.made.is_empty() || !f.ignored.is_empty() { out.push(page.Block { kind: "text", spans: [say(if (s.done.any { d => d.what == "accept" }) { "What you accepted is in your last commit already." } else { "Once you've accepted something, you can commit just that here." })] }) } }
     else {
         let n: u64 = 0
         for d in f.due { if f.picks(d) { n += 1 } }
-        let on = if f.branch.is_empty() { "with no branch checked out" } else { "on ${f.branch}" }
-        out.push(page.Block { kind: "text", spans: [say("Only the parts you accepted go in, $on. Your own changes stay as they are, uncommitted, even in the same files.")] })
+        let into = f.repos.filter { r => f.due.any { d => r.has(p, d.path) } }
+        let on = in_a_row(into.map { r => {
+            let branch = if r.branch.is_empty() { "with no branch checked out" } else { "on ${r.branch}" }
+            if into.len() == 1 { branch } else { "$branch in ${leaf(r.top)}" }
+        } })
+        out.push(page.Block { kind: "text", spans: [say("Only the parts you accepted go in, $on. ${if into.len() == 1 { "" } else { "Each repository gets a commit of its own, with the same message. " }}Your own changes stay as they are, uncommitted, even in the same files.")] })
         if n > 0 { out.push(page.Block { kind: "actions", buttons: [page.Span { text: "Commit ${count(n, "file")}\u{2026}", bold: true, run: "review.commit" }] }) }
         for d in f.due {
             let yes = f.picks(d)
-            let spans: Vec<page.Span> = [page.Span { text: d.path.clone(), code: true, run: "go.place", arg: "${p.root}/${d.path}:1:1" }]
+            let spans: Vec<page.Span> = [page.Span { text: d.path.clone(), code: true, run: "go.place", arg: "${p.yours(d.path) ?? ""}:1:1" }]
             spans.push(say(match d.how {
                 .New => "\u{2002}new file${if d.add > 0 { ", ${count(d.add, "line")}" } else { "" }}"
                 .Gone => "\u{2002}deleted"

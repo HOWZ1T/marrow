@@ -53,7 +53,7 @@ pub struct Touched {
 }
 
 fn at_of(home: str, p: Proposal, whose: Whose, path: str) -> str {
-    match whose { .Yours => "${p.root}/$path", .Start => "$home/${p.id}/base/$path", .Agent => "${p.copy}/$path" }
+    match whose { .Yours => p.yours(path) ?? "$home/${p.id}/nowhere/$path", .Start => "$home/${p.id}/base/$path", .Agent => "${p.copy}/$path" }
 }
 
 /// Whether a path could reach into a Git repository's own files, by any of the names a system has for that folder, or
@@ -129,6 +129,10 @@ fn read_side(path: str) -> (bool, Option<str>) needs { std.sys.Fs } {
 pub fn plan_accept(home: str, p: Proposal, all: Vec<Piece>, picks: Vec<Pick>, force: bool) -> Plan needs { std.sys.Fs } {
     let out = Plan {}
     for (path, list) in by_file(all, picks) {
+        if p.place_of(path) is .None {
+            out.why = "$path is beside the projects and not in one, so there's no place for it among your files."
+            continue
+        }
         if is_trap(path) || (try std.sys.Fs.lstat(at_of(home, p, .Agent, path))).ok() is .Some(s) && !(s.kind is .File) {
             out.why = "$path can't be accepted: it isn't an ordinary file."
             continue
@@ -292,25 +296,35 @@ struct CheckReport { ok: bool = false, diagnostics: Vec<str> = [], message: str 
 /// What `blood check` says about your files with this plan carried out, tried in a copy. Nothing means it's fine, or there's
 /// nothing for `blood` to check.
 pub fn try_out(home: str, p: Proposal, plan: Plan) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    if !is_kind("${p.root}/package.blood", false) && !is_kind("${p.root}/workspace.blood", false) { return [] }
+    let parts = p.places().filter { q => is_blood(q.root) }
+    if parts.is_empty() { return [] }
     let dir = "$home/${p.id}/trial"
-    // What Git ignores often holds secrets, and an agent could look in here. Problems that come from leaving it out are
-    // there without the plan as well.
-    let known: Set<str> = Set.new()
-    for f in choose(p.root).0 { let _ = known.insert(f.clone()) }
-    let own: Set<str> = Set.new()
-    for f in mirror.files(p.root) { if !known.contains(f.path) { let _ = own.insert(f.path.clone()) } }
-    mirror.sync(p.root, dir, own)?
+    untie(dir, parts)
+    for q in parts { copy_yours(q.root, under(dir, q.at))? }
     let put: Vec<str> = []
     for s in plan.shifts {
         if s.whose != .Yours { continue }
         become("$dir/${s.path}", s.make)?
         put.push(s.path.clone())
     }
-    let said = check_in(dir)
+    let said: Vec<str> = []
+    // A program is tried with your version of the library, also when it takes another from Git.
+    if parts.len() > 1 && tie_up(dir, parts)? { said = check_in(dir) } else { for q in parts { for d in check_in(under(dir, q.at)) { said.push(from_all(q.at, d)) } } }
+    untie(dir, parts)
     // Files that were changed for this are as new as yours, so they have to go or the next copy would trust them.
     for f in put { if is_kind("$dir/$f", false) { std.sys.Fs.remove("$dir/$f")? } }
     said
+}
+
+/// Copy a project of yours to try something in.
+fn copy_yours(root: str, dir: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    // What Git ignores often holds secrets, and an agent could look in here. Problems that come from leaving it out are
+    // there without the plan as well.
+    let known: Set<str> = Set.new()
+    for f in choose(root).0 { let _ = known.insert(f.clone()) }
+    let own: Set<str> = Set.new()
+    for f in mirror.files(root) { if !known.contains(f.path) { let _ = own.insert(f.path.clone()) } }
+    mirror.sync(root, dir, own)?
 }
 
 fn check_in(dir: str) -> Vec<str> needs { std.sys.Process } {

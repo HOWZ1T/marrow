@@ -43,6 +43,9 @@ Then:
   Its stage decides what the review page offers: nothing can be accepted while it's `asked`.
 - A commit of what was accepted (`plugins/review/finish.blood`) is worked out from the steps in `undo/`, on top of the last commit, and
   uses `own_git`, which runs the user's hooks. Everything else in the review plugin uses `git`, which never does.
+- A proposal can be for several projects (`plugins/review/several.blood`). A path there starts at the folder with the copies, and only
+  `Proposal.yours` and `place_of` turn it into a project's own. `tied.blood` makes them one workspace to check together, in a folder that
+  neither you nor the agent works in.
 - The gate (`plugins/review/gate.blood`) is a `Trip`: it says which command comes next and takes in what it printed, and
   `State.go_on` runs them one at a time without waiting. The agents plugin reports `review.turn` when an agent begins and ends.
   A name `blood` doesn't know is a refusal too, so only failures that ran count as old ones.

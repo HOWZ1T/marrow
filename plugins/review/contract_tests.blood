@@ -92,7 +92,7 @@ test "a contract's page has nothing to accept yet, and agreeing is one press" {
 }
 
 test "a contract only has to check, since its tests can't pass yet" {
-    let t = Trip { id: "1-x", home: "/r/1-x", copy: "/r/1-x/copy/p", gate: Gate { bare: true } }
+    let t = Trip { id: "1-x", home: "/r/1-x", top: "/r/1-x/copy/p", gate: Gate { bare: true } }
     assert !t.take("{\"ok\":true,\"diagnostics\":[]}") && !t.gate.bad() && t.gate.good_news().contains("fit together")
 }
 

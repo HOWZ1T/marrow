@@ -146,7 +146,7 @@ for line in sys.stdin:
 | `remove` | takes one of this plugin's panels away | `id` |
 | `edit` | changes an open file, as one undo step | `path`, `line`, `col`, `end_line`, `end_col`, `text` |
 | `clear` | empties the field of a panel or a tab | `id` |
-| `reload` | reads open files and the tree from disk again, after the plugin changed files | `arg`: `check` runs the checks and tests too |
+| `reload` | reads open files and the tree from disk again, after the plugin changed files | `arg`: `check` runs the checks and tests too. `args`: the folders of all projects it's about, when that's more than this one |
 | `note` | says something in the status bar | `text` |
 | `run` | runs any command | `run`, `arg` |
 | `program` | starts a program that works with the plugin, such as a language server. It ends with the plugin | `id`, the program and its arguments in `args`, and in `path` the folder it runs in |

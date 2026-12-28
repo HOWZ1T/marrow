@@ -1,0 +1,235 @@
+/// Checking several projects together. A program takes a library from a Git repository, at a version that was published. For a
+/// task that changes both, that's the wrong one. So Marrow tries them in a folder of its own, as the packages of one workspace,
+/// where the program gets the library as it is in the copy beside it.
+///
+/// Only the manifests differ there. Nothing is fetched: what the projects need besides each other is what they were locked to.
+namespace marrow.review
+
+/// A field of a manifest: its name, where it starts and ends in the text, and where its value starts.
+priv struct Slot { name: str, from: u64, value: u64, to: u64 }
+
+/// Where what starts at `i` ends: a string, a comment, something in brackets, or one letter.
+priv fn past(t: str, i: u64) -> u64 {
+    let c = t.byte(i)
+    let k = i + 1
+    if c == '"' {
+        while k < t.len() && t.byte(k) != '"' { k += if t.byte(k) == '\\' { 2 } else { 1 } }
+        return std.num.min(k + 1, t.len())
+    }
+    if c == '/' && k < t.len() && t.byte(k) == '/' {
+        while k < t.len() && t.byte(k) != '\n' { k += 1 }
+        return k
+    }
+    if c != '{' && c != '[' && c != '(' { return k }
+    while k < t.len() && t.byte(k) != '}' && t.byte(k) != ']' && t.byte(k) != ')' { k = past(t, k) }
+    std.num.min(k + 1, t.len())
+}
+
+/// The fields between the brackets that open at `open`.
+priv fn slots(t: str, open: u64) -> Vec<Slot> {
+    let out: Vec<Slot> = []
+    let end = words_end(t, open)
+    let i = open + 1
+    while i < end {
+        if !is_word(t.byte(i)) {
+            i = past(t, i)
+            continue
+        }
+        let from = i
+        while i < end && is_word(t.byte(i)) { i += 1 }
+        let name = t[from..i].clone()
+        while i < end && t.byte(i) == ' ' { i += 1 }
+        if i >= end || t.byte(i) != ':' { continue }
+        i += 1
+        while i < end && t.byte(i) == ' ' { i += 1 }
+        let value = i
+        let last = i
+        while i < end && t.byte(i) != ',' && t.byte(i) != '\n' && !t[i..t.len()].starts_with("//") {
+            i = past(t, i)
+            if t.byte(i - 1) != ' ' { last = i }
+        }
+        out.push(Slot { name, from, value, to: last })
+    }
+    out
+}
+
+/// The place of the bracket that closes the one at `open`.
+priv fn words_end(t: str, open: u64) -> u64 { past(t, open) - 1 }
+
+priv fn slot(list: Vec<Slot>, name: str) -> Option<Slot> {
+    for s in list { if s.name == name { return .Some(s.clone()) } }
+    .None
+}
+
+/// The brackets that open right inside a list.
+priv fn openings(t: str, s: Slot) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i = s.value + 1
+    while i + 1 < s.to {
+        if t.byte(i) == '{' { out.push(i) }
+        i = past(t, i)
+    }
+    out
+}
+
+/// A string's own text.
+priv fn unquoted(t: str, s: Slot) -> str {
+    let one = t[s.value..s.to].clone()
+    one.replace("\"", "")
+}
+
+/// Text without some stretches of it, and without the comma after each.
+priv fn without(t: str, cuts: Vec<(u64, u64)>) -> str {
+    let list = cuts.clone()
+    list.sort_by { a, b => a.0.cmp(b.0) }
+    let out: str = ""
+    let at: u64 = 0
+    for c in list {
+        out.push(t[at..c.0])
+        at = c.1
+        if at < t.len() && t.byte(at) == ',' { at += 1 }
+    }
+    out.push(t[at..t.len()])
+    out
+}
+
+/// A manifest, read for what matters here.
+pub struct Manifest {
+    pub path: str
+    pub text: str
+    pub workspace: bool
+    pub name: str = ""
+    /// What it takes from outside its own project, by name.
+    pub takes: Vec<str> = []
+    pub members: Vec<str> = []
+}
+
+fn manifest(path: str, text: str) -> Manifest {
+    let m = Manifest { path: path.clone(), text: text.clone(), workspace: leaf(path) == "workspace.blood" }
+    let open = text.find("{") ?? return m
+    let all = slots(text, open)
+    if slot(all, "name") is .Some(s) { m.name = unquoted(text, s) }
+    if slot(all, "members") is .Some(s) {
+        let inner = text[(s.value + 1)..(s.to - 1)].clone()
+        let list = inner.replace(",", "\n").replace("\"", "")
+        for one in list.split("\n") { if !one.trim().is_empty() { m.members.push(one.trim().clone()) } }
+    }
+    for kind in ["deps", "test_deps"] {
+        let list = slot(all, kind) ?? continue
+        for b in openings(text, list) {
+            let own = slots(text, b)
+            if slot(own, "source") is .Some(from) && slot(own, "name") is .Some(n) && text[from.value..from.to].starts_with(".Git") { m.takes.push(unquoted(text, n)) }
+        }
+    }
+    m
+}
+
+/// The packages of another project that some project here takes from Git: who takes, and what.
+pub struct Tie { pub from: str, pub to: str, pub name: str }
+
+/// Which of these projects take packages from which. `list` has each project's manifests.
+pub fn ties(list: Vec<(Site, Vec<Manifest>)>) -> Vec<Tie> {
+    let out: Vec<Tie> = []
+    for (a, mine) in list { for (b, other) in list {
+        if a == b { continue }
+        for m in mine { for t in m.takes { for o in other {
+            if o.workspace || o.name != t || (out.any { x => x.from == a.at && x.name == t }) { continue }
+            out.push(Tie { from: a.at.clone(), to: b.at.clone(), name: t.clone() })
+        } } }
+    } }
+    out
+}
+
+/// The manifests of each project under a folder that holds them all.
+pub fn manifests(top: str, sites: Vec<Site>) -> Vec<(Site, Vec<Manifest>)> needs { std.sys.Fs } {
+    sites.map { q => {
+        let list: Vec<Manifest> = []
+        for f in mirror.files(under(top, q.at)) { if is_pack(f.path) { list.push(manifest(f.path, std.sys.Fs.read_text("${under(top, q.at)}/${f.path}") ?? "")) } }
+        (q.clone(), move list)
+    } }
+}
+
+/// What the files of one workspace for all of these say. Nothing when they don't fit in one.
+fn as_one(list: Vec<(Site, Vec<Manifest>)>) -> Option<Vec<(str, str)>> {
+    let seen: Set<str> = Set.new()
+    for (_, all) in list { for m in all { if !m.workspace && !seen.insert(m.name.clone()) { return .None } } }
+    let out: Vec<(str, str)> = []
+    let (members, grants, tool): (str, str, str) = ("", "", "")
+    for (q, all) in list {
+        let wide = all.find { m => m.path == "workspace.blood" }
+        if wide is .Some(w) { for one in w.members { members.push("${if members.is_empty() { "" } else { ", " }}\"${under_name(q.at, one)}\"") } } else { members.push("${if members.is_empty() { "" } else { ", " }}\"${q.at}\"") }
+        for m in all {
+            let t: view str = m.text
+            let own = slots(t, t.find("{") ?? continue)
+            // One toolchain and one list of grants, in the workspace.
+            if (m.workspace || wide is .None) && slot(own, "grants") is .Some(g) { grants.push("${t[(g.value + 1)..(g.to - 1)]}\n") }
+            if tool.is_empty() && slot(own, "toolchain") is .Some(k) { tool = t[k.value..k.to].clone() }
+            if m.workspace { continue }
+            let cuts: Vec<(u64, u64)> = []
+            // Batches name files from the workspace's folder, which is another one here. They only make building quicker.
+            for name in ["grants", "toolchain", "batches"] { if slot(own, name) is .Some(s) { cuts.push((s.from, s.to)) } }
+            for kind in ["deps", "test_deps"] { if slot(own, kind) is .Some(d) { for b in openings(t, d) {
+                let dep = slots(t, b)
+                if slot(dep, "name") is .Some(n) && slot(dep, "source") is .Some(s) && t[s.value..s.to].starts_with(".Git") && seen.contains(unquoted(t, n)) { cuts.push((s.from, s.to)) }
+            } } }
+            if !cuts.is_empty() { out.push((under_name(q.at, m.path), without(t, cuts))) }
+        }
+    }
+    let extra: str = "${if tool.is_empty() { "" } else { "    toolchain: $tool\n" }}${if grants.trim().is_empty() { "" } else { "    grants: [\n$grants    ]\n" }}"
+    out.push(("workspace.blood", "Workspace {\n    members: [$members]\n$extra}\n"))
+    .Some(move out)
+}
+
+/// The files that differ in a folder where projects are checked as one.
+fn tied_files(list: Vec<(Site, Vec<Manifest>)>) -> Vec<str> {
+    let out: Vec<str> = ["workspace.blood", "package.lock"]
+    for (q, all) in list {
+        for f in ["workspace.blood", "package.lock"] { out.push(under_name(q.at, f)) }
+        for m in all { out.push(under_name(q.at, m.path)) }
+    }
+    out
+}
+
+/// Make a folder that holds these projects into one workspace. Returns whether they're one now. If not, nothing changed.
+fn tie_up(dir: str, sites: Vec<Site>) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let list = manifests(dir, sites)
+    if ties(list).is_empty() { return false }
+    let new = as_one(list) ?? return false
+    let was: Vec<(str, Option<str>)> = tied_files(list).map { f => (f.clone(), (try std.sys.Fs.read_text("$dir/$f")).ok()) }
+    for (f, _) in was { if f.ends_with("workspace.blood") || f.ends_with("package.lock") { if is_kind("$dir/$f", false) { std.sys.Fs.remove("$dir/$f")? } } }
+    for (f, text) in new { std.sys.write_text("$dir/$f", text)? }
+    if lock(dir) { return true }
+    for (f, text) in was { if text is .Some(t) { std.sys.write_text("$dir/$f", t)? } else if is_kind("$dir/$f", false) { std.sys.Fs.remove("$dir/$f")? } }
+    false
+}
+
+/// Take away what `tie_up` wrote, or the next copy would take it for yours.
+fn untie(dir: str, sites: Vec<Site>) needs { std.sys.Fs } { for f in tied_files(manifests(dir, sites)) { if is_kind("$dir/$f", false) { let _ = try std.sys.Fs.remove("$dir/$f") } } }
+
+/// Lock what the projects need besides each other, from what's on this computer already.
+fn lock(dir: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("blood")
+    for a in ["pkg", "lock", "--offline"] { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, dir)
+    std.sys.timeout(mut cmd, 60_000_000_000)
+    let o = (try std.sys.Process.run_status(cmd)).ok() ?? return false
+    o.status == std.sys.Exit.Code { code: 0 }
+}
+
+/// Bring a folder up to date with the projects under `top`, as one workspace. Returns whether they fit in one.
+pub fn tie_in(top: str, sites: Vec<Site>, dir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let went: Option<bool> = try {
+        untie(dir, sites)
+        for q in sites { mirror.sync(under(top, q.at), under(dir, q.at), Set.new())? }
+        tie_up(dir, sites)?
+    }
+    went ?? false
+}
+
+/// The copies of a proposal as one workspace, for the tools an agent has. `name` tells it from Marrow's own.
+pub fn as_tied(folder: str, name: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let p = (try std.json.decode<Proposal>(std.sys.Fs.read_text("$folder/proposal.json") ?? "")).ok() ?? return .None
+    let sites = p.checked()
+    if sites.len() < 2 { return .None }
+    if tie_in("$folder/copy", sites, "$folder/$name") { .Some("$folder/$name") } else { .None }
+}

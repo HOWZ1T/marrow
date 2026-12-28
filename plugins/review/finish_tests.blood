@@ -42,7 +42,7 @@ test "a commit has what you accepted, and your own changes stay out of it" {
 
 priv fn case_commit(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let d = settled(at)?
-    assert finish_of(d.home, d.p).repo && finish_of(d.home, d.p).due.is_empty()
+    assert finish_of(d.home, d.p).repos.len() == 1 && finish_of(d.home, d.p).due.is_empty()
     // You're in the middle of something in the same file, and in another.
     let mine = LIB.replace("pub fn fits", "/// Whether it fits.\npub fn fits")
     put("${d.root}/lib.blood", mine)
@@ -54,7 +54,7 @@ priv fn case_commit(at: str) needs { std.sys.Fs, std.sys.Process } fails { std.s
     d.take(["twice", "new.txt", "notes.txt"])?
     d.take(["more", "kept.log"])?
     let f = finish_of(d.home, d.p)
-    assert f.branch == "main" && f.ignored == ["kept.log"]
+    assert f.repos[0].branch == "main" && f.ignored == ["kept.log"]
     assert f.due.map { x => "${x.path} ${x.how} ${x.add} ${x.cut}" } == ["lib.blood How.Part 3 1", "new.txt How.New 1 0", "notes.txt How.Gone 0 3"]
     assert draft(d.p, steps(d.home, d.p), f) == "Change it\n\nNew: new.txt, more, kept.log\nChanged: twice\nRemoved: notes.txt"
     // One of them stays out for now.

@@ -132,7 +132,15 @@ fn Agent.offered(a: Agent) -> Vec<acp.Tools> {
 fn Agent.where_it_is(a: Agent) -> str {
     let out = "[From Marrow, the code editor this task comes from]\nYou're working in a separate copy of the project, at ${a.rec.copy}."
     for m in a.rec.more { out.push(" The task also covers ${marrow.review.leaf(m.root)}, and your copy of that is at ${m.copy}.") }
+    if !a.rec.more.is_empty() { out.push(" They lie as the originals do, so a path from one to another leads to the other copy. A change that needs more than one of them is reviewed as one. Marrow calls a file by its path from ${folder_above(a.rec.copy, a.rec.more)}. If one takes packages of another from Git, `blood` by itself uses the published version. Marrow's check and test tools use the one in your copies.") }
     out.push(" Make your changes there and nowhere else. The person looks through them in Marrow and decides which to keep, so there's no need to commit or push them, or to copy them anywhere.")
+    out
+}
+
+/// The folder that all the copies are in.
+fn folder_above(copy: str, more: Vec<Place>) -> str {
+    let out = copy.clone()
+    while !out.is_empty() && !(more.all { m => m.copy.starts_with("$out/") }) || out == copy { out = folder_of(out) }
     out
 }
 

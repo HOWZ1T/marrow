@@ -87,6 +87,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
   `Alt+1` to `Alt+9`, to go to it. The others keep their files, terminals, checks, agents and plugins going.
   `Ctrl+Shift+W` closes a project.
   `marrow A B` opens several folders together.
+- **One task in several projects.** An agent can change a library and the program that uses it together. You review, accept and commit
+  that as one change, and Marrow checks the two with each other.
 - **Test coverage.** `Shift+F5` runs the tests and shows how much of each file and folder they run, in the **Coverage**
   panel. `F5` measures too, after its own test run. Open a file there to see the code no test runs, or press `Shift+F8` to go from one piece to the
   next. In the code, a green line runs down every block that ran, an amber one down what didn't, and the exact part that

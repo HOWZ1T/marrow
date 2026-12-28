@@ -5,6 +5,8 @@ pub struct State {
     home: str = ""
     root: str = ""
     list: Vec<Proposal> = []
+    /// Those kept with another project that cover this one too.
+    away: Vec<Proposal> = []
     /// The open proposal, and how it differs from the start.
     at: str = ""
     changes: Vec<Change> = []
@@ -62,6 +64,7 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
             s.home = e.home.replace("\\", "/")
             s.root = e.root.clone()
             s.list = all(s.home, s.root)
+            s.away = elsewhere(s.home, s.root)
             let out = commands()
             out.push(marrow_plugin.Act { verb: "tick" })
             out.push(s.panel())
@@ -83,7 +86,9 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
             s.glance()
             // Starting an agent makes a proposal too, and that can be for several projects.
             let list = all(s.home, s.root)
-            let new = list.len() != s.list.len() || (list.len() > 0 && list[0].id != s.list[0].id)
+            let away = elsewhere(s.home, s.root)
+            let new = list.len() != s.list.len() || (list.len() > 0 && list[0].id != s.list[0].id) || away.len() != s.away.len()
+            s.away = move away
             s.list = move list
             let told = s.take_left()
             let looked = s.look()
@@ -143,6 +148,7 @@ fn State.look(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
         s.raw = read_pieces(s.home, s.list[i], s.changes)
         s.pieces = bundle(s.raw)
         s.screen.reach = read_access(s.home, s.list[i], s.raw)
+        s.screen.ties = if s.list[i].parts.is_empty() { [] } else { ties(manifests(s.list[i].copy, s.list[i].places())) }
         s.hold()
         return true
     }
@@ -222,7 +228,7 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
                 let _ = s.screen.users.remove(e.arg)
                 return s.both("refresh", "")
             }
-            let list = users_of_all(s.root, e.arg) ?? return [note("Blood can't say who uses ${e.arg.replace(" ", ", ")}. It has to be in your project, and your project has to check without problems.")]
+            let list = s.users(e.arg) ?? return [note("Blood can't say who uses ${e.arg.replace(" ", ", ")}. It has to be in your project, and your project has to check without problems.")]
             let _ = s.screen.users.insert(e.arg.clone(), move list)
             s.both("refresh", "")
         }
@@ -472,11 +478,13 @@ fn State.keep_note(mut s: State, i: u64, e: marrow_plugin.Event) -> Vec<marrow_p
         .New | .Why => { let _ = s.screen.notes.add(w.question, w.at, e.arg) }
         .Edit | .Reply => s.screen.notes.reply(w.id, e.arg)
         .Rule => {
-            let path = "${s.list[i].root}/AGENTS.md"
+            // The project that the note is about, or else the one the task is kept with.
+            let into = if s.list[i].place_of(w.at.path) is .Some(q) && !w.at.path.is_empty() { q.0.clone() } else { s.list[i].places().find({ q => q.root == s.list[i].root }) ?? s.list[i].places()[0].clone() }
+            let path = "${into.root}/AGENTS.md"
             if e.unsaved.contains(path) { return [note("AGENTS.md has changes you haven't saved. Save it first.")] }
-            let went: Option<()> = try add_rule(s.home, s.list[i], e.arg)
-            if went is .None { return [note("Can't write to AGENTS.md in your project.")] }
-            said = "Added to AGENTS.md in your project. Agents read it from their next task on."
+            let went: Option<()> = try add_rule(s.home, s.list[i], into, e.arg)
+            if went is .None { return [note("Can't write to AGENTS.md in ${leaf(into.root)}.")] }
+            said = "Added to AGENTS.md in ${leaf(into.root)}. Agents read it from their next task on."
         }
         .Commit => return s.commit_it(i, e.arg)
     }
@@ -684,7 +692,7 @@ fn State.accept(mut s: State, e: marrow_plugin.Event, sure: bool, theirs: bool) 
     s.screen.asked = .None
     let plan = plan_accept(s.home, p, s.raw, picks, theirs)
     if !plan.why.is_empty() { return s.told(plan.why) }
-    for f in plan.shifts { if f.whose == .Yours && e.unsaved.contains("${p.root}/${f.path}") { return s.told("${f.path} has changes you haven't saved. Save it first.") } }
+    for f in plan.shifts { if f.whose == .Yours && p.yours(f.path) is .Some(full) && e.unsaved.contains(full) { return s.told("${f.path} has changes you haven't saved. Save it first.") } }
     let left = plan.clash.clone()
     if !left.is_empty() {
         if shown_for(s.pieces, picks) is .Some(_) && (picks.all { k => left.contains(k.id) }) {
@@ -753,12 +761,28 @@ fn State.clash_of(s: State, p: Proposal, picks: Vec<Pick>) -> Asked needs { std.
     let out = Asked { kind: "clash", picks: picks.clone(), name: s.names_of(picks) }
     for q in s.raw {
         if !(picks.any { k => k.id == q.id }) { continue }
-        let mine = std.sys.Fs.read_text("${p.root}/${q.path}") ?? ""
+        let mine = std.sys.Fs.read_text(p.yours(q.path) ?? "") ?? ""
         let theirs = std.sys.Fs.read_text("${p.copy}/${q.path}") ?? ""
         out.path = q.path.clone()
         for l in compare(text_of_part(q, mine), text_of_part(q, theirs), 0, 0) { out.lines.push(l.clone()) }
     }
     out
+}
+
+/// Have your files read again, in each of its projects.
+fn reload(p: Proposal) -> marrow_plugin.Act { marrow_plugin.Act { verb: "reload", arg: "check", args: p.places().map { q => q.root.clone() } } }
+
+/// Who uses some definitions, in any of the open proposal's projects.
+fn State.users(s: State, names: str) -> Option<Vec<User>> needs { std.sys.Process } {
+    let i = s.open() ?? return .None
+    let out: Vec<User> = []
+    let known = false
+    for q in s.list[i].places() {
+        let list = users_of_all(q.root, names) ?? continue
+        known = true
+        for u in list { out.push(User { file: under_name(q.at, u.file), ..u.clone() }) }
+    }
+    if known { .Some(out) } else { .None }
 }
 
 /// Carry out a decision, and show what's left.
@@ -791,7 +815,7 @@ fn State.decide(mut s: State, what: str, picks: Vec<Pick>, theirs: bool) -> Vec<
     s.again()
     let out = s.both("refresh", "")
     let yours = step.files.any { f => f.whose == .Yours }
-    if yours { out.push(marrow_plugin.Act { verb: "reload", arg: "check" }) }
+    if yours { out.push(reload(p)) }
     out.push(note(match what { "accept" => if many == 1 && picks.len() == 1 { "Accepted $name. It's in your files now." } else { "Accepted $name. They're in your files now." }, "reject" => "Rejected $name. The agent's copy is back to how it was there.", _ => "Kept your own version of $name." }))
     out
 }
@@ -819,7 +843,7 @@ fn State.commit_it(mut s: State, i: u64, message: str) -> Vec<marrow_plugin.Act>
     match commit(s.home, s.list[i], s.screen.finish, message) {
         .Ok(hash) => {
             s.screen.writing = .None
-            let on = s.screen.finish.branch.clone()
+            let on: str = if s.screen.finish.repos.len() == 1 { s.screen.finish.repos[0].branch.clone() } else { "" }
             s.screen.done = steps(s.home, s.list[i])
             s.sum_up()
             let out = s.both("refresh", "commit")
@@ -884,13 +908,13 @@ fn State.take_back(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Ac
     for f in last.files {
         if f.whose != .Yours { continue }
         mine = true
-        if e.unsaved.contains("${p.root}/${f.path}") { return s.told("${f.path} has changes you haven't saved. Save it first.") }
+        if p.yours(f.path) is .Some(full) && e.unsaved.contains(full) { return s.told("${f.path} has changes you haven't saved. Save it first.") }
     }
     let why = (try undo(s.home, p)).ok() ?? "A file couldn't be written, so the undo stopped"
     s.screen.asked = .None
     s.again()
     let out = s.both("refresh", "")
-    if mine { out.push(marrow_plugin.Act { verb: "reload", arg: "check" }) }
+    if mine { out.push(reload(p)) }
     // What the agent was going to hear isn't so any more, or it has heard it and has to hear this too.
     if why.is_empty() && last.what == "back" { leave_word(s.home, s.at, if word_for(s.home, s.at).is_empty() { "The person undid that: your copy is again as it was before they put it back. Read the files again before you go on." } else { "" }) }
     out.push(note(if !why.is_empty() { why } else if last.what == "back" { "The agent's copy is as it was before you went back" } else { "${last.title} is back to review" }))
@@ -925,6 +949,7 @@ fn State.choose(mut s: State, id: str) needs { std.sys.Fs, std.sys.Process } {
     s.screen.users = Map.new()
     s.looks = if id.is_empty() { [] } else { load_looks(s.home, id) }
     s.screen.asked = .None
+    s.screen.ties = []
     s.screen.writing = .None
     s.screen.contract = if id.is_empty() { Contract {} } else { load_contract(s.home, id) }
     s.screen.busy = s.busy.contains(id)
@@ -1043,7 +1068,7 @@ fn State.put_back(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
 fn State.see_gate(mut s: State) -> bool needs { std.sys.Fs } {
     let was = s.screen.gating
     s.screen.gating = .Off
-    if s.open() is .Some(i) && !s.pieces.is_empty() && is_blood(s.list[i].copy) {
+    if s.open() is .Some(i) && !s.pieces.is_empty() && !s.list[i].checked().is_empty() {
         s.screen.gating = if (s.trip is .Some(t) && t.id == s.at && !(t.doing is .Again)) || s.wants.contains(s.at) { .Going } else if s.busy.contains(s.at) { .Waiting } else if s.screen.gate.print == print_of(s.list[i].copy) { .Done } else { .Stale }
     }
     was != s.screen.gating
@@ -1053,7 +1078,7 @@ fn State.see_gate(mut s: State) -> bool needs { std.sys.Fs } {
 fn State.want(mut s: State, id: str, again: bool) needs { std.sys.Fs } {
     if s.wants.contains(id) || (s.trip is .Some(t) && t.id == id) || (s.busy.contains(id) && !again) { return }
     for p in s.list {
-        if p.id != id || !is_blood(p.copy) { continue }
+        if p.id != id || p.checked().is_empty() { continue }
         if !again && load_gate(s.home, id).print == print_of(p.copy) { return }
         s.wants.push(id.clone())
         break
@@ -1104,7 +1129,7 @@ fn State.go_on(mut s: State, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { s
         let _ = try s.wants.remove(0)
         for p in s.list {
             if p.id != id { continue }
-            let t = Trip { id: id.clone(), home: "${s.home}/$id", copy: p.copy.clone(), gate: Gate { print: print_of(p.copy), bare: load_contract(s.home, id).asked() }, kept: load_kept(s.home, id) }
+            let t = trip_for(s.home, p) ?? continue
             if !j.start(t.command()) { return s.gated(t, "Marrow can't run blood. Is it installed?") }
             s.trip = .Some(move t)
         }
@@ -1113,7 +1138,7 @@ fn State.go_on(mut s: State, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { s
     }
     let text = j.done() ?? return []
     let t = s.trip.clone() ?? return []
-    if t.take(text) {
+    if t.take(text) || (!(t.doing is .Again) && t.turn_page()) {
         if !j.start(t.command()) { return s.gated(t, "Marrow can't run blood. Is it installed?") }
         s.trip = .Some(move t)
         return []
@@ -1135,12 +1160,13 @@ fn State.replayed(mut s: State, t: Trip, kept: Vec<Kept>) -> Vec<marrow_plugin.A
 }
 
 /// Run one kept input again, on the copy as it is.
-fn State.replay(mut s: State, token: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs } {
+fn State.replay(mut s: State, token: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
     let i = s.open() ?? return []
     if s.trip is .Some(_) || !s.wants.is_empty() { return [note("Marrow is running the tests, and this one with them.")] }
     for k in s.screen.kept {
         if k.token != token { continue }
-        s.rerun = .Some(Trip { id: s.at.clone(), home: "${s.home}/${s.at}", copy: s.list[i].copy.clone(), doing: .Again, gate: Gate { print: print_of(s.list[i].copy) }, line: [k.clone()], kept: s.screen.kept.clone() })
+        let one = k.at.is_empty() && !s.list[i].parts.is_empty() && put_together("${s.home}/${s.at}", s.list[i].copy, s.list[i].checked())
+        s.rerun = .Some(Trip { one, id: s.at.clone(), home: "${s.home}/${s.at}", top: s.list[i].copy.clone(), at: k.at.clone(), doing: .Again, gate: Gate { print: print_of(s.list[i].copy) }, line: [k.clone()], kept: s.screen.kept.clone() })
         s.screen.replaying = token.clone()
     }
     s.both("refresh", "")
@@ -1153,13 +1179,13 @@ fn State.gated(mut s: State, t: Trip, trouble: str) -> Vec<marrow_plugin.Act> ne
     if !trouble.is_empty() { g.trouble = trouble.clone() }
     let out: Vec<marrow_plugin.Act> = [marrow_plugin.Act { verb: "tick" }]
     // Someone changed the copy meanwhile, so this is about a version that's gone. Its turn comes again once things are calm.
-    if print_of(t.copy) != g.print {
+    if print_of(t.top) != g.print {
         if s.see_gate() { for a in s.both("refresh", "") { out.push(a.clone()) } }
         return out
     }
     let kept = t.kept.clone()
     // Their names are in the test, as it is now.
-    for i in 0..kept.len() { if (kept[i].values.any { v => v.name.starts_with("local") }) { kept[i].values = named(kept[i].values, test_text(t.copy, kept[i].of)) } }
+    for i in 0..kept.len() { if (kept[i].values.any { v => v.name.starts_with("local") }) { kept[i].values = named(kept[i].values, test_text(under(t.top, kept[i].at), kept[i].of)) } }
     if !kept.is_empty() { save_kept(s.home, t.id, kept) }
     if t.doing is .Again { return s.replayed(t, kept) }
     save_gate(s.home, t.id, g)
@@ -1180,22 +1206,26 @@ fn State.panel(s: State) -> marrow_plugin.Act {
     let rows: Vec<marrow_plugin.Row> = []
     for p in s.list {
         let on = p.id == s.at
-        rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), open: .Some(on), run: "review.open", arg: p.id.clone(), menu: menu_of(p) })
+        rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), detail: if p.parts.is_empty() { "" } else { p.names() }, open: .Some(on), run: "review.open", arg: p.id.clone(), menu: menu_of(p) })
         if !on { continue }
         rows.push(marrow_plugin.Row { indent: 1, buttons: [
             marrow_plugin.Button { label: "Review", run: "review.show" }
             marrow_plugin.Button { label: "Delete", run: "review.delete", arg: p.id.clone(), confirm: "Delete this proposal and its copy? This can't be undone. Press Delete again to go ahead." }
         ] })
         rows.push(marrow_plugin.Row { indent: 1, buttons: [
-            marrow_plugin.Button { label: "Terminal there", run: "terminal.open", arg: p.copy.clone() }
-            marrow_plugin.Button { label: "Open the copy", run: "project.open", arg: p.copy.clone() }
+            marrow_plugin.Button { label: "Terminal there", run: "terminal.open", arg: p.main_copy() }
+            marrow_plugin.Button { label: "Open the copy", run: "project.open", arg: p.main_copy() }
         ] })
         rows.push(marrow_plugin.Row { text: if s.pieces.is_empty() { "Nothing changed yet" } else { summary_line(s.pieces, s.looks) }, tone: "muted", indent: 1 })
         if !p.left.is_empty() {
             rows.push(marrow_plugin.Row { text: "${count(p.left.len(), "item")} left out of the copy", tone: "muted", open: .Some(s.left), indent: 1, run: "review.left" })
             if s.left { for l in p.left { rows.push(marrow_plugin.Row { text: l.clone(), tone: "muted", indent: 2 }) } }
         }
-        for q in s.pieces { rows.push(piece_row(q, is_seen(s.looks, q))) }
+        for q in s.pieces { rows.push(piece_row(p, q, is_seen(s.looks, q))) }
+    }
+    if !s.away.is_empty() {
+        rows.push(marrow_plugin.Row { id: "away", text: "Reviewed in another project", heading: true })
+        for p in s.away { rows.push(marrow_plugin.Row { text: p.title.clone(), detail: leaf(p.root), indent: 1, run: "project.open", arg: p.root.clone(), tip: "This task covers ${p.names()}, and its review is in ${leaf(p.root)}. Press to go there." }) }
     }
     marrow_plugin.Act {
         verb: "panel", id: "review", title: "Review", slot: "left", rows: move rows
@@ -1217,17 +1247,18 @@ fn menu_of(p: Proposal) -> Vec<marrow_plugin.Button> {
     [
         marrow_plugin.Button { label: "Review", run: "review.go", arg: p.id.clone() }
         marrow_plugin.Button { label: "Finish", run: "review.end", arg: p.id.clone() }
-        marrow_plugin.Button { label: "Terminal in the copy", run: "terminal.open", arg: p.copy.clone() }
-        marrow_plugin.Button { label: "Open the copy as a project", run: "project.open", arg: p.copy.clone() }
-        marrow_plugin.Button { label: "Copy the copy's path", run: "clip.copy", arg: p.copy.clone() }
+        marrow_plugin.Button { label: "Terminal in the copy", run: "terminal.open", arg: p.main_copy() }
+        marrow_plugin.Button { label: "Open the copy as a project", run: "project.open", arg: p.main_copy() }
+        marrow_plugin.Button { label: "Copy the copy's path", run: "clip.copy", arg: p.main_copy() }
         marrow_plugin.Button { label: "Delete", run: "review.delete", arg: p.id.clone(), confirm: "The proposal and its copy go, and that can't be undone. What you accepted stays." }
     ]
 }
 
-fn piece_row(q: Piece, seen: bool) -> marrow_plugin.Row {
+fn piece_row(p: Proposal, q: Piece, seen: bool) -> marrow_plugin.Row {
+    let into: str = if !p.parts.is_empty() && p.place_of(q.path) is .Some(w) { " in ${leaf(w.0.at)}" } else { "" }
     let (mark, tone) = match q.what { .New => ("A", "good"), .Removed => ("D", "bad"), .Moved => ("R", "accent"), _ => ("M", "warn") }
     marrow_plugin.Row {
-        text: q.name.clone(), detail: if q.path == q.name { "" } else { leaf(q.path) }
+        text: q.name.clone(), detail: "${if q.path == q.name { "" } else { leaf(q.path) }}$into"
         mark: if seen { "\u{2713}" } else { mark.clone() }, tone: if seen { "faint" } else { tone.clone() }, indent: 1
         run: "review.show", arg: q.id.clone()
         menu: if q.what is .Undone { [] } else { [
@@ -1333,6 +1364,7 @@ fn State.work(s: State) -> marrow_plugin.Act {
             if t.id != p.id { continue }
             let (word, dot) = state_of(t)
             // Its agent is listed with the other project, so there's nothing to say here yet.
+            // That's how it was before one proposal could be for several projects.
             if !p.part_of.is_empty() && t.all == 0 { continue }
             rows.push(marrow_plugin.Row { id: p.id.clone(), text: p.title.clone(), detail: move word, live: dot == "call", dot: move dot, run: "review.go", arg: p.id.clone(), buttons: [marrow_plugin.Button { label: "Review", run: "review.go", arg: p.id.clone() }], menu: menu_of(p) })
         }

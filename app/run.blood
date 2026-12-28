@@ -194,6 +194,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             let _ = a.save_all()
             let e = a.event("run")
             for d in a.desk.editor.docs { if d.buf.is_dirty() { e.unsaved.push(words.slashes(d.path)) } }
+            for o in a.others { for d in o.editor.docs { if d.buf.is_dirty() && !d.read_only { e.unsaved.push(words.slashes(d.path)) } } }
             e.run = run.clone()
             e.arg = arg.clone()
             e.projects = a.roots()

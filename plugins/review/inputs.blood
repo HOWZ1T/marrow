@@ -14,6 +14,8 @@ pub struct Kept {
     /// Marrow found it by trying more inputs than the test does by itself.
     pub found: bool = false
     pub stands: Stands = .Fails
+    /// The project it's in, when there are several.
+    @std.Json(omit_empty: true) pub at: str = ""
 }
 
 /// `Gone` when there's no such test any more, or it takes other input now.
