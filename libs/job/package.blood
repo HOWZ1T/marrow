@@ -1,0 +1,7 @@
+/// `job`: one program at a time in the background, whose output is there once it's done.
+Package {
+    name: "job"
+    version: "0.1.0"
+    caps: [.Process]
+    test_caps: [.Clock]
+}

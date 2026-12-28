@@ -58,6 +58,8 @@ pub struct Agent {
     heard: Vec<(u64, str)> = []
     /// Marrow's own program, which gives the agent Blood tools. Empty when it isn't known.
     tools: str = ""
+    /// The review plugin has been told that it's at work.
+    told_busy: bool = false
 }
 
 pub const CLIENT: acp.Client = acp.Client { name: "marrow", title: "Marrow", version: "0.2.0" }

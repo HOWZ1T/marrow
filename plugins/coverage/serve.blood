@@ -28,11 +28,11 @@ pub fn serve() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, 
     let port = marrow_plugin.Port.new()
     let s = State {}
     let m = Measure { root: "", home: "" }
-    let j = Job.new()
+    let j = job.Job.new()
     while port.next() is .Some(e) {
         for a in s.hear(e, mut m, mut j) { marrow_plugin.send(a) }
     }
-    Job.close(move j)
+    job.Job.close(move j)
 }
 
 fn note(text: str) -> marrow_plugin.Act { marrow_plugin.Act { verb: "note", text: text.clone() } }
@@ -44,7 +44,7 @@ fn slug(root: str) -> str {
     "${leaf(root)}-$h"
 }
 
-fn State.hear(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: Job) -> Vec<marrow_plugin.Act> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn State.hear(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     match e.on {
         "start" => {
             s.home = "${e.home.replace("\\", "/")}/${slug(e.root)}"
@@ -75,7 +75,7 @@ fn State.hear(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: Job) 
     }
 }
 
-fn State.begin(mut s: State, mut m: Measure, mut j: Job) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+fn State.begin(mut s: State, mut m: Measure, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
     m.root = s.root.clone()
     m.home = s.home.clone()
     m.leave = s.leave.clone()
@@ -83,12 +83,12 @@ fn State.begin(mut s: State, mut m: Measure, mut j: Job) -> Vec<marrow_plugin.Ac
     s.after(m.start(mut j), mut m)
 }
 
-fn State.go_on(mut s: State, mut m: Measure, mut j: Job) -> Vec<marrow_plugin.Act> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn State.go_on(mut s: State, mut m: Measure, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     if m.stage is .Idle { return [] }
     let went = m.step(mut j)
     if went is .Done {
         let hits = read_hits(std.sys.Fs.read_text("${s.home}/hits") ?? "")
-        let got = Outcome { missed: missed(std.text.from_utf8_lossy(m.out.view_of())), at: std.time.wall_ns() / 1_000_000_000 }
+        let got = Outcome { missed: missed(m.out), at: std.time.wall_ns() / 1_000_000_000 }
         for f in m.list { got.files.push(judge(f, hits)) }
         if hits.is_empty() { s.why = "No test ran any of this project's code. If it has tests, check that they pass." } else {
             let _ = try std.sys.write_text("${s.home}/result.json", std.json.encode(got))
@@ -109,7 +109,7 @@ fn State.after(mut s: State, went: Went, mut m: Measure) -> Vec<marrow_plugin.Ac
     [s.panel(m)]
 }
 
-fn State.obey(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: Job) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+fn State.obey(mut s: State, e: marrow_plugin.Event, mut m: Measure, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
     match e.run {
         "coverage.run" => if m.stage is .Idle {
             let out: Vec<marrow_plugin.Act> = [marrow_plugin.Act { verb: "run", run: "panel.reveal", arg: "coverage" }]

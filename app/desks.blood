@@ -212,7 +212,7 @@ fn tile_of(d: Desk, front: u64) -> Tile {
     let (_, tone) = d.project.health()
     let n: u64 = 0
     let list = work_of(d)
-    for r in list { if r.indent == 0 && (r.dot == "warn" || r.dot == "bad") { n += 1 } }
+    for r in list { if r.indent == 0 && waits(r.dot) { n += 1 } }
     Tile { id: d.id, name: d.project.name.clone(), front: d.id == front, tone: tone.clone(), waiting: n, busy: rows_live(list) }
 }
 
@@ -261,15 +261,18 @@ fn work_of(d: Desk) -> Vec<marrow_plugin.Row> {
             let same: Option<u64> = .None
             if r.indent == 0 && !r.id.is_empty() { for j in 0..before { if out[j].indent == 0 && out[j].id == r.id { same = .Some(j) } } }
             if same is .Some(j) {
-                if r.dot != "warn" || out[j].dot == "call" { continue }
-                out[j].detail = if out[j].dot == "warn" && !out[j].detail.is_empty() { "${out[j].detail}, ${r.detail}" } else { r.detail.clone() }
-                out[j].dot = "warn"
+                if !waits(r.dot) || out[j].dot == "call" { continue }
+                out[j].detail = if waits(out[j].dot) && !out[j].detail.is_empty() { "${out[j].detail}, ${r.detail}" } else { r.detail.clone() }
+                out[j].dot = if out[j].dot == "bad" { "bad" } else { r.dot.clone() }
                 for b in r.buttons { out[j].buttons.push(b.clone()) }
             } else { out.push(move r) }
         }
     }
     out
 }
+
+/// Whether a row with this dot waits for the user.
+fn waits(dot: str) -> bool { dot == "warn" || dot == "bad" }
 
 /// How many agents that run in Marrow are at work here. They stop with the project.
 fn Desk.at_work(d: Desk) -> u64 {

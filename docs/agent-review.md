@@ -57,13 +57,24 @@ accept it, and your notes are how you talk back.
   them for you to paste, and its answers stay in its own window.
 - **Make it a rule** adds the note to the project's `AGENTS.md`. You see the line and can edit it first.
 
+## The checks Marrow runs itself
+
+- Once an agent is done with a turn, Marrow runs the checks and tests on its version. What the agent says of its tests is never
+  what counts. Without an agent that Marrow runs, it does so when the copy has been quiet for about ten seconds.
+- Tests run where they can't reach the real machine. The page says how many were left out for that.
+- What fails is tried on how things were before as well. A test that already failed is counted apart, and doesn't warn you.
+- **Ask the agent to fix it** sends it what fails, with the input that a test failed on.
+- The **Agents** list and the number on the project show it too, so you needn't open the review to know.
+- Any change in the copy makes a result out of date, and the next run starts by itself.
+
 ## Deciding
 
 - Accept or reject a block, a definition, a file or the whole proposal. A rejection can carry a reason, which is sent as a note.
 - **Accepting part is checked** first: Marrow tries your files plus the accepted pieces, and if they need another piece
   to compile it names it and offers to accept both.
 - If you changed the same code meanwhile, Marrow merges the two. Where it can't, it shows both and you choose.
-- Accepting over failed checks or tests asks once more, naming what fails.
+- Accepting over failed checks or tests asks once more, naming what fails. After you've said yes, it doesn't ask again for that
+  version.
 - **Undo** takes back the last accept, as long as you haven't edited that code since. If you have, Marrow shows both.
 - An accepted piece that a later round changes comes back for review.
 - **Fix it yourself**: edit the proposal in the review. The agent is told what you changed. If a later round undoes it,

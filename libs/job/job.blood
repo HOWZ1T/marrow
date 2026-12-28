@@ -1,0 +1,73 @@
+/// One program at a time in the background. Nothing here waits.
+namespace job
+
+pub linear struct Job {
+    priv child: Option<std.sys.IoChild>
+    priv out: std.bytes.Bytes
+}
+
+pub fn Job.new() -> Job { Job { child: .None, out: std.bytes.Bytes.new() } }
+
+priv fn Job.put(mut j: Job, move next: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    let old = std.mem.replace(mut j.child, move next)
+    match move old {
+        .Some(k) => k.abort()
+        .None => {}
+    }
+}
+
+/// Start a program, in place of the one that's running. Returns false when it can't be started.
+pub fn Job.start(mut j: Job, cmd: std.sys.Command) -> bool needs { std.sys.Process } {
+    j.stop()
+    let got = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false })
+    match move got {
+        .Ok(child) => {
+            j.put(.Some(move child))
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+/// End it, and forget what it said.
+pub fn Job.stop(mut j: Job) needs { std.sys.Process } {
+    j.put(.None)
+    j.out.clear()
+}
+
+pub fn Job.close(move j: Job) needs { std.sys.Process } {
+    let Job { child, out: _ } = move j
+    match move child {
+        .Some(k) => k.abort()
+        .None => {}
+    }
+}
+
+pub fn Job.busy(j: Job) -> bool { j.child is .Some(_) }
+
+/// What the program printed, once, when it has finished. Nothing until then, and when none is running.
+pub fn Job.done(mut j: Job) -> Option<str> needs { std.sys.Process } {
+    let held = std.mem.replace(mut j.child, .None)
+    match move held {
+        .None => .None
+        .Some(k) => {
+            // Read what's there and no more, so that a program that prints on and on can't hold anyone up.
+            for _ in 0..64u64 {
+                let n = try { k.read_stdout_within(mut j.out, 0)? } catch {
+                    std.sys.IoError { kind, .. } => if kind is .TimedOut | .WouldBlock {
+                        j.put(.Some(move k))
+                        return .None
+                    } else { 0 }
+                }
+                if n == 0 {
+                    let _ = try k.close_exit()
+                    let text = std.text.from_utf8_lossy(j.out.view_of())
+                    j.out.clear()
+                    return .Some(text)
+                }
+            }
+            j.put(.Some(move k))
+            .None
+        }
+    }
+}

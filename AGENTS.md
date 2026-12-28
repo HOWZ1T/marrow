@@ -30,6 +30,9 @@ Then:
   code that writes to the user's files. `take.blood` moves pieces between texts and touches no disk.
 - `bundle.blood` joins constants that stand together into one piece to look at. `State.pieces` are what's shown, and `State.raw` what's
   there: `expand` turns what's picked into raw pieces before anything is planned.
+- The gate (`plugins/review/gate.blood`) is a `Trip`: it says which command comes next and takes in what it printed, and
+  `State.go_on` runs them one at a time without waiting. The agents plugin reports `review.turn` when an agent begins and ends.
+  A name `blood` doesn't know is a refusal too, so only failures that ran count as old ones.
 - A note's place is a `Spot`: a piece, its lines and the code on them, so that it's found again after the code moves. Notes reach
   the agent as text that starts with the round's number (`Notes.send`), and `answers` reads the replies. The review plugin runs
   `agents.tell`, and the agents plugin answers with `review.heard` when the turn is over, however it ended.

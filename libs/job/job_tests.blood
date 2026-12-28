@@ -1,0 +1,23 @@
+namespace job
+
+test "a program's output comes once it's done, and another takes its place" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live } {
+        let j = Job.new()
+        assert !j.busy() && j.done() is .None
+        let slow = std.sys.command("git")
+        for a in ["cat-file", "--batch"] { std.sys.arg(mut slow, a) }
+        let _ = j.start(slow)
+        let cmd = std.sys.command("git")
+        std.sys.arg(mut cmd, "--version")
+        assert j.start(cmd) && j.busy()
+        let text: Option<str> = .None
+        for _ in 0..500u64 {
+            text = j.done()
+            if text is .Some(_) { break }
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+        assert text is .Some(t) && t.starts_with("git version") && !j.busy()
+        assert !j.start(std.sys.command("no-such-program-here"))
+        Job.close(move j)
+    }
+}

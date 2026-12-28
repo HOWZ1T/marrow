@@ -18,6 +18,12 @@ pub struct State {
     left: bool = false
     /// The proposal that a second press deletes.
     armed: str = ""
+    /// The run of checks and tests that's going on, the proposals that wait for one, and those whose agent is at work.
+    trip: Option<Trip> = .None
+    wants: Vec<str> = []
+    busy: Set<str> = Set.new()
+    /// Those whose agent says when it's at work, so there's no need to guess.
+    known: Set<str> = Set.new()
     /// How every proposal stands, for the list of agents.
     stands: Vec<Stand> = []
     told: str = ""
@@ -26,6 +32,7 @@ pub struct State {
 pub fn serve() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let port = marrow_plugin.Port.new()
     let s = State {}
+    let j = job.Job.new()
     while port.next() is .Some(e) {
         if e.on == "run" && e.run == "review.new" && !e.arg.trim().is_empty() { marrow_plugin.send(note("Copying the project...")) }
         if e.on == "run" && e.run == "review.accept" && s.open() is .Some(_) {
@@ -35,7 +42,9 @@ pub fn serve() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
             s.screen.trying = ""
         }
         for a in s.hear(e) { marrow_plugin.send(a) }
+        for a in s.go_on(mut j) { marrow_plugin.send(a) }
     }
+    job.Job.close(move j)
 }
 
 fn note(text: str) -> marrow_plugin.Act { marrow_plugin.Act { verb: "note", text: text.clone() } }
@@ -61,7 +70,8 @@ pub fn State.hear(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act
             let new = list.len() != s.list.len() || (list.len() > 0 && list[0].id != s.list[0].id)
             s.list = move list
             let told = s.take_left()
-            let out = if s.look() || told { s.both("refresh", "") } else { [] }
+            let looked = s.look()
+            let out = if s.see_gate() || looked || told { s.both("refresh", "") } else { [] }
             if new && out.is_empty() { out.push(s.panel()) }
             if s.survey() || new { out.push(s.work()) }
             out
@@ -83,7 +93,7 @@ fn commands() -> Vec<marrow_plugin.Act> {
         ("review.show", "Review: Show the changes", "")
     ]
     // Without a name it isn't in any list, but another plugin can run it.
-    for id in ["review.go", "review.heard"] { out.push(marrow_plugin.Act { verb: "command", id: id.clone() }) }
+    for id in ["review.go", "review.heard", "review.turn"] { out.push(marrow_plugin.Act { verb: "command", id: id.clone() }) }
     for c in list { out.push(marrow_plugin.Act { verb: "command", id: c.0.clone(), title: c.1.clone(), keys: c.2.clone(), menu: "Review" }) }
     out
 }
@@ -120,6 +130,7 @@ fn State.look(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
 
 fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
     if e.run == "review.heard" { return s.heard(e.arg) }
+    if e.run == "review.turn" { return s.turned(e.arg) }
     if e.run.starts_with("review.note") { return s.note(e) }
     match e.run {
         "review.start" => [marrow_plugin.Act { verb: "run", run: "panel.type", arg: "review" }]
@@ -179,6 +190,21 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             s.both("refresh", "")
         }
         "review.accept" => s.accept(e, false, false)
+        "review.accept-over" => {
+            s.screen.gate.waved = true
+            save_gate(s.home, s.at, s.screen.gate)
+            s.accept(e, false, false)
+        }
+        "review.gate" => {
+            if s.open() is .None { return [] }
+            s.want(s.at.clone(), true)
+            s.both("refresh", "")
+        }
+        "review.gate-tell" => {
+            if !s.screen.gate.bad() { return [] }
+            let text = s.screen.gate.for_agent()
+            if has_agent(s.home, s.at) { [marrow_plugin.Act { verb: "run", run: "agents.tell", arg: "${s.at}\n$text" }, note("Asked the agent to fix it.")] } else { [marrow_plugin.Act { verb: "run", run: "clip.copy", arg: text }, note("Copied. Paste it to the agent that works in this copy.")] }
+        }
         "review.accept-anyway" => s.accept(e, true, false)
         "review.take-theirs" => s.accept(e, true, true)
         "review.keep-mine" => s.decide("keep", expand(s.raw, s.pieces, read_picks(e.arg)), false)
@@ -465,6 +491,10 @@ fn State.accept(mut s: State, e: marrow_plugin.Event, sure: bool, theirs: bool) 
         picks.retain { k => !left.contains(k.id) }
         if picks.is_empty() { return s.told("You changed all of these too, so each one needs you to choose. Accept them one by one.") }
     }
+    if !sure && s.screen.gating is .Done && s.screen.gate.bad() && !s.screen.gate.waved {
+        s.screen.asked = .Some(Asked { kind: "gate", picks: picks.clone(), name: s.names_of(picks) })
+        return s.quietly(s.place(picks))
+    }
     if !sure {
         let said = (try try_out(s.home, p, plan)).ok() ?? { return s.told("Can't make a copy to try this in, so nothing was accepted.") }
         if !said.is_empty() {
@@ -624,6 +654,104 @@ fn State.choose(mut s: State, id: str) needs { std.sys.Fs, std.sys.Process } {
     s.screen.agent = !id.is_empty() && has_agent(s.home, id)
     s.screen.done = if s.open() is .Some(i) { steps(s.home, s.list[i]) } else { [] }
     let _ = s.look()
+    s.screen.gate = if id.is_empty() { Gate {} } else { load_gate(s.home, id) }
+    let _ = s.see_gate()
+    // A version that Marrow hasn't tried yet gets its turn when you open it.
+    if s.screen.gating is .Stale { s.want(id, false) }
+}
+
+// ---- the gate ----
+
+/// Bring up to date how far the open proposal's checks are. Returns whether that's news.
+fn State.see_gate(mut s: State) -> bool needs { std.sys.Fs } {
+    let was = s.screen.gating
+    s.screen.gating = .Off
+    if s.open() is .Some(i) && !s.pieces.is_empty() && is_blood(s.list[i].copy) {
+        s.screen.gating = if (s.trip is .Some(t) && t.id == s.at) || s.wants.contains(s.at) { .Going } else if s.busy.contains(s.at) { .Waiting } else if s.screen.gate.print == print_of(s.list[i].copy) { .Done } else { .Stale }
+    }
+    was != s.screen.gating
+}
+
+/// Put a proposal in line for a run, unless what's known of it still holds.
+fn State.want(mut s: State, id: str, again: bool) needs { std.sys.Fs } {
+    if s.wants.contains(id) || (s.trip is .Some(t) && t.id == id) || (s.busy.contains(id) && !again) { return }
+    for p in s.list {
+        if p.id != id || !is_blood(p.copy) { continue }
+        if !again && load_gate(s.home, id).print == print_of(p.copy) { return }
+        s.wants.push(id.clone())
+        break
+    }
+    let _ = s.see_gate()
+}
+
+/// An agent began or ended its turn. `arg` is the proposal, and `1` or `0`.
+fn State.turned(mut s: State, arg: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    let k = arg.find("\n") ?? return []
+    let id = arg[0..k].clone()
+    let _ = s.known.insert(id.clone())
+    if arg.ends_with("1") {
+        let _ = s.busy.insert(id.clone())
+        s.wants.retain { w => w != id }
+        // What's being tried is about to change.
+        if s.trip is .Some(t) && t.id == id { s.trip = .None }
+    } else {
+        let _ = s.busy.remove(id)
+        s.list = all(s.home, s.root)
+        for p in s.list.clone() {
+            if p.id != id { continue }
+            let seen = Seen.new()
+            if !changes(s.home, p, mut seen).is_empty() { s.want(id.clone(), false) }
+        }
+    }
+    if s.see_gate() { s.both("refresh", "") } else { [] }
+}
+
+/// Start the run that's next in line, or take the one that's going on a step further.
+fn State.go_on(mut s: State, mut j: job.Job) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    if s.trip is .None {
+        if j.busy() { j.stop() }
+        if s.wants.is_empty() { return [] }
+        let id = s.wants[0].clone()
+        let _ = try s.wants.remove(0)
+        for p in s.list {
+            if p.id != id { continue }
+            let t = Trip { id: id.clone(), home: "${s.home}/$id", copy: p.copy.clone(), gate: Gate { print: print_of(p.copy) } }
+            if !j.start(t.command()) { return s.gated(t, "Marrow can't run blood. Is it installed?") }
+            s.trip = .Some(move t)
+        }
+        // Look more often while something goes on.
+        return [marrow_plugin.Act { verb: "tick", arg: "1" }]
+    }
+    let text = j.done() ?? return []
+    let t = s.trip.clone() ?? return []
+    if t.take(text) {
+        if !j.start(t.command()) { return s.gated(t, "Marrow can't run blood. Is it installed?") }
+        s.trip = .Some(move t)
+        return []
+    }
+    s.gated(t, "")
+}
+
+/// A run is over.
+fn State.gated(mut s: State, t: Trip, trouble: str) -> Vec<marrow_plugin.Act> needs { std.sys.Fs, std.sys.Process } {
+    s.trip = .None
+    let g = t.gate.clone()
+    if !trouble.is_empty() { g.trouble = trouble.clone() }
+    let out: Vec<marrow_plugin.Act> = [marrow_plugin.Act { verb: "tick" }]
+    // Someone changed the copy meanwhile, so this is about a version that's gone. Its turn comes again once things are calm.
+    if print_of(t.copy) != g.print {
+        if s.see_gate() { for a in s.both("refresh", "") { out.push(a.clone()) } }
+        return out
+    }
+    save_gate(s.home, t.id, g)
+    for i in 0..s.stands.len() { if s.stands[i].id == t.id { s.stands[i].bad = g.short() } }
+    if t.id == s.at {
+        s.screen.gate = move g
+        let _ = s.see_gate()
+        for a in s.both("refresh", "") { out.push(a.clone()) }
+    }
+    if s.survey() { out.push(s.work()) }
+    out
 }
 
 fn count(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" } }
@@ -684,6 +812,8 @@ struct Stand {
     new: u64 = 0
     /// Notes with an answer you haven't closed or replied to.
     answers: u64 = 0
+    /// What's wrong with this version, in a few words.
+    bad: str = ""
     /// How many looks ago a file last changed.
     calm: u64 = CALM
 }
@@ -694,7 +824,7 @@ const CALM: u64 = 5
 /// Look at every proposal. Returns whether what the list of agents says is out of date.
 fn State.survey(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
     s.stands.retain { t => s.list.any { p => p.id == t.id } }
-    for p in s.list {
+    for p in s.list.clone() {
         let k: Option<u64> = .None
         for i in 0..s.stands.len() { if s.stands[i].id == p.id { k = .Some(i) } }
         let first = k is .None
@@ -706,8 +836,20 @@ fn State.survey(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
         let looks = if p.id == s.at { s.looks.clone() } else { load_looks(s.home, p.id) }
         let news = s.stands[i].seen.moved || now.len() != s.stands[i].all
         if news {
-            if !first { s.stands[i].calm = 0 }
-        } else if s.stands[i].calm < CALM { s.stands[i].calm += 1 }
+            if !first {
+                s.stands[i].calm = 0
+                s.stands[i].bad = ""
+            }
+        } else if s.stands[i].calm < CALM {
+            s.stands[i].calm += 1
+            // Whoever worked on it has stopped, which an agent that Marrow runs says by itself.
+            if s.stands[i].calm == CALM && !now.is_empty() { s.want(p.id.clone(), false) }
+        }
+        if s.known.contains(p.id) { s.stands[i].calm = if s.busy.contains(p.id) { 0 } else { CALM } }
+        if first {
+            let g = load_gate(s.home, p.id)
+            if g.bad() && g.print == print_of(p.copy) { s.stands[i].bad = g.short() }
+        }
         s.stands[i].answers = (if p.id == s.at { s.screen.notes.clone() } else { load_notes(s.home, p.id) }).many(.Answered)
         let pieces = if p.id == s.at { s.pieces.clone() } else if news || first { bundle(read_pieces(s.home, p, now)) } else { continue }
         s.stands[i].all = now.len()
@@ -723,10 +865,13 @@ fn State.survey(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
 
 /// What to say about a proposal, and with which dot.
 fn state_of(t: Stand) -> (str, str) {
-    if t.answers > 0 { ("${count(t.answers, "answer")} to read${if t.new > 0 { ", ${count(t.new, "change")} to review" } else { "" }}", "warn") }
+    let bad: str = if t.bad.is_empty() || t.calm < CALM { "" } else { "${t.bad}, " }
+    let tone: str = if bad.is_empty() { "warn" } else { "bad" }
+    if t.answers > 0 { ("$bad${count(t.answers, "answer")} to read${if t.new > 0 { ", ${count(t.new, "change")} to review" } else { "" }}", tone) }
     else if t.calm < CALM { ("Working", "call") }
     else if t.all == 0 { ("Nothing changed yet", "faint") }
-    else if t.new > 0 { ("${count(t.new, "change")} to review", "warn") }
+    else if t.new > 0 { ("$bad${count(t.new, "change")} to review", tone) }
+    else if !bad.is_empty() { ("All seen, ${t.bad}", "bad") }
     else { ("All seen", "good") }
 }
 

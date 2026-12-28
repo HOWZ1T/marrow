@@ -95,6 +95,11 @@ test "two plugins on one piece of work make one row" {
         a.take(0, marrow_plugin.Act { verb: "work", id: "a", rows: [agent.clone()] }, mut asks)
         let (after, waits) = a.all_work()
         assert after.len() == 2 && after[1].detail == "2 changes to review" && waits == 1
+        // A failure is no less worth knowing.
+        a.take(1, marrow_plugin.Act { verb: "work", id: "r", rows: [marrow_plugin.Row { dot: "bad", detail: "1 test fails", ..review.clone() }] }, mut asks)
+        let (failing, _) = a.all_work()
+        assert failing[1].detail == "1 test fails" && failing[1].dot == "bad"
+        a.take(1, marrow_plugin.Act { verb: "work", id: "r", rows: [review.clone()] }, mut asks)
         a.desk.outbox = []
         a.act(after[1].run, after[1].arg, .None, mut asks, Extent {})
         a.act(after[1].buttons[0].run, after[1].buttons[0].arg, .None, mut asks, Extent {})

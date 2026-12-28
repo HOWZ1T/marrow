@@ -136,6 +136,14 @@ fn State.find(s: State, id: str) -> Option<u64> {
 /// Give the review plugin what an agent said to your notes.
 fn State.report(mut s: State, i: u64, mut out: Vec<marrow_plugin.Act>) {
     let id = s.list[i].rec.id.clone()
+    let busy = s.list[i].phase is .Working | .Starting
+    if busy != s.list[i].told_busy {
+        s.list[i].told_busy = busy
+        // Each project has a proposal of its own.
+        let ids: Vec<str> = [id.clone()]
+        for m in s.list[i].rec.more { ids.push(m.id.clone()) }
+        for k in ids { out.push(marrow_plugin.Act { verb: "run", run: "review.turn", arg: "$k\n${if busy { "1" } else { "0" }}" }) }
+    }
     for h in std.mem.take(mut s.list[i].heard) { out.push(marrow_plugin.Act { verb: "run", run: "review.heard", arg: "$id\n${h.0}\n${h.1}" }) }
 }
 

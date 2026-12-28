@@ -14,7 +14,6 @@ Nothing right now.
 
 How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
-- [ ] **Check gate.** Marrow runs the checks and tests itself after each round. Failures warn before you accept.
 - [ ] **Counterexample cards.** A failing input found by fuzzing, kept with a button that replays it.
 - [ ] **New access first.** Review starts with what the change can now reach: files, network, other programs.
 - [ ] **Fix it yourself.** Edit a proposal in the review, and the agent is told what you changed.
@@ -67,6 +66,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Check gate.** Marrow runs the checks and tests on an agent's version itself after each round, tells what's new from what
+  failed before, sends failures back to the agent, and asks before you accept one. `done/check-gate`
 - [x] **Safe runs.** Tests run in an agent's copy too, in Blood's interpreter. Those that could reach the real disk, network or
   another program are left out, and nothing the agent leaves behind can pass for a result. `done/safe-runs`
 - [x] **Blood tools for agents.** Every agent can look things up in Blood's guide, read definitions and who uses them, check, run

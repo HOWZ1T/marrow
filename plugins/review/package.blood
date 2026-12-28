@@ -3,8 +3,9 @@ Package {
     name: "marrow.review"
     version: "0.1.0"
     caps: [.Fs, .Process, .Stdio]
-    test_caps: [.Env]
+    test_caps: [.Clock, .Env]
     deps: [
+        Dep { name: "job", source: .Path { path: "../../libs/job" }, caps: [.Process] }
         Dep { name: "marrow_plugin", source: .Path { path: "../../libs/marrow_plugin" }, caps: [.Stdio] }
         Dep { name: "outline", source: .Path { path: "../../libs/outline" } }
         Dep { name: "mirror", source: .Path { path: "../../libs/mirror" }, caps: [.Fs] }

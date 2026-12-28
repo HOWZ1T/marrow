@@ -49,6 +49,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Accept or reject.** Decide on one block, a definition, a file or everything. Marrow first tries an accept on a copy of
   your project: if a change needs another one to compile, it offers both. Your own edits to the same file stay, and where you
   both changed the same lines it shows the two and you choose. **Undo the last one** takes back one step after another.
+- **Checks you can trust.** When an agent is done, Marrow runs the checks and tests on its version itself, shows what fails on what
+  input, and can send that back to the agent. Accepting a version that fails asks first.
 - **Notes.** Press a line of a change, or **Note** beside a name, to ask for a change or ask a question. Press a second line to
   cover what's between. Notes go to the agent together, or one at once with **Send now**, and each comes back as fixed, explained or
   disagreed, or shows that it wasn't answered. Reply or close it. **Make it a rule** adds it to the project's `AGENTS.md`. How review

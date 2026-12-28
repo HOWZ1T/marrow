@@ -4,8 +4,6 @@ namespace marrow.coverage
 
 pub enum Stage { Idle, Checking, Testing }
 
-linear struct Job { child: Option<std.sys.IoChild> }
-
 pub struct Measure {
     pub root: str
     /// Marrow's folder for this project.
@@ -15,7 +13,8 @@ pub struct Measure {
     pub stage: Stage = .Idle
     /// How often the copy has been checked, taking markers out of what didn't compile.
     pub rounds: u64 = 0
-    pub out: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// What `blood` said last.
+    pub out: str = ""
 }
 
 /// How a step went.
@@ -23,28 +22,8 @@ pub enum Went { On, Done, Wrong(str) }
 
 const ROUNDS: u64 = 8
 
-pub fn Job.new() -> Job { Job { child: .None } }
-
-fn Job.put(mut j: Job, move next: Option<std.sys.IoChild>) needs { std.sys.Process } {
-    let old = std.mem.replace(mut j.child, move next)
-    match move old {
-        .Some(k) => k.abort()
-        .None => {}
-    }
-}
-
-pub fn Job.stop(mut j: Job) needs { std.sys.Process } { j.put(.None) }
-
-pub fn Job.close(move j: Job) needs { std.sys.Process } {
-    let Job { child } = move j
-    match move child {
-        .Some(k) => k.abort()
-        .None => {}
-    }
-}
-
 /// Make the copy, and start checking it.
-pub fn Measure.start(mut m: Measure, mut j: Job) -> Went needs { std.sys.Fs, std.sys.Process } {
+pub fn Measure.start(mut m: Measure, mut j: job.Job) -> Went needs { std.sys.Fs, std.sys.Process } {
     let copy = "${m.home}/copy"
     m.rounds = 0
     match try follow(m.root, copy, m.leave) {
@@ -55,7 +34,7 @@ pub fn Measure.start(mut m: Measure, mut j: Job) -> Went needs { std.sys.Fs, std
     m.check(mut j)
 }
 
-fn Measure.check(mut m: Measure, mut j: Job) -> Went needs { std.sys.Fs, std.sys.Process } {
+fn Measure.check(mut m: Measure, mut j: job.Job) -> Went needs { std.sys.Fs, std.sys.Process } {
     let copy = "${m.home}/copy"
     if (try write_marks(m.root, copy, "${m.home}/hits", m.list)) is .Err(why) { return .Wrong("Can't write the copy: ${why.path} ${why.kind}") }
     m.stage = .Checking
@@ -71,53 +50,22 @@ fn Measure.check(mut m: Measure, mut j: Job) -> Went needs { std.sys.Fs, std.sys
     if m.run(mut j, ["--json", "--all-errors", "check"], []) { .On } else { .Wrong("Can't run blood") }
 }
 
-fn Measure.run(mut m: Measure, mut j: Job, args: [str], env: Vec<str>) -> bool needs { std.sys.Process } {
+fn Measure.run(mut m: Measure, mut j: job.Job, args: [str], env: Vec<str>) -> bool needs { std.sys.Process } {
     let cmd = std.sys.command("blood")
     for a in args { std.sys.arg(mut cmd, a) }
     if !env.is_empty() { cmd.env = .Some(env.clone()) }
     std.sys.in_dir(mut cmd, "${m.home}/copy")
-    m.out.clear()
-    let got = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false })
-    match move got {
-        .Ok(child) => {
-            j.put(.Some(move child))
-            true
-        }
-        .Err(_) => false
-    }
-}
-
-/// Read what has arrived. True once the program is done.
-fn Measure.finished(mut m: Measure, mut j: Job) -> bool needs { std.sys.Process } {
-    let held = std.mem.replace(mut j.child, .None)
-    match move held {
-        .None => true
-        .Some(k) => {
-            for _ in 0..64u64 {
-                let n = try { k.read_stdout_within(mut m.out, 0)? } catch {
-                    std.sys.IoError { kind, .. } => if kind is .TimedOut | .WouldBlock {
-                        j.put(.Some(move k))
-                        return false
-                    } else { 0 }
-                }
-                if n == 0 {
-                    let _ = try k.close_exit()
-                    return true
-                }
-            }
-            j.put(.Some(move k))
-            false
-        }
-    }
+    j.start(cmd)
 }
 
 @derive(std.Json)
 struct CheckReport { ok: bool = false, diagnostics: Vec<str> = [], message: str = "" }
 
 /// Take the next step, if the program at work has finished.
-pub fn Measure.step(mut m: Measure, mut j: Job) -> Went needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    if m.stage is .Idle || !m.finished(mut j) { return .On }
-    let text = std.text.from_utf8_lossy(m.out.view_of())
+pub fn Measure.step(mut m: Measure, mut j: job.Job) -> Went needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if m.stage is .Idle { return .On }
+    let text = j.done() ?? return .On
+    m.out = text.clone()
     if m.stage is .Testing {
         m.stage = .Idle
         return .Done
@@ -157,7 +105,7 @@ fn Measure.spare(mut m: Measure, diagnostics: Vec<str>) -> bool {
     any
 }
 
-fn Measure.test(mut m: Measure, mut j: Job) -> Went needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn Measure.test(mut m: Measure, mut j: job.Job) -> Went needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let real = real_cc() ?? return .Wrong("Can't find Clang, which measuring needs. Set BLOOD_CC to where it is.")
     let _ = try std.sys.Fs.remove("${m.home}/hits")
     let tool = stand_in(m.home) ?? return .Wrong("Can't set up the stand-in for the C compiler in ${m.home}")

@@ -1,0 +1,277 @@
+/// The gate: once an agent rests, Marrow runs the checks and tests on its version itself, and says so before you accept.
+/// What an agent says of its tests is never what counts.
+///
+/// Tests run in Blood's interpreter, where nothing can reach the real machine, and `blood` keeps its files beside the copy and
+/// not in it, so an agent can't leave a result there. Whatever fails is tried on how things were before too: a test that
+/// already failed isn't the agent's doing.
+namespace marrow.review
+
+/// What came of it. Kept in `gate.json` in the proposal's folder.
+@derive(std.Json)
+pub struct Gate {
+    /// The copy it's about, by `print_of`.
+    pub print: str = ""
+    /// What `blood check` says that it didn't say before the change.
+    pub problems: Vec<str> = []
+    pub failures: Vec<Failure> = []
+    pub passed: u64 = 0
+    /// Tests that could reach the real machine, which didn't run.
+    pub left: u64 = 0
+    /// Failures, and problems, that were there before the change.
+    pub old: u64 = 0
+    pub old_problems: u64 = 0
+    /// Why there's no answer.
+    pub trouble: str = ""
+    /// You accepted something over it, so it doesn't ask again.
+    pub waved: bool = false
+}
+
+@derive(std.Json)
+pub struct Failure {
+    pub name: str
+    pub why: str = ""
+    /// The input it failed on, for a test that takes one, and what `blood` needs to run just that again.
+    pub seed: Option<u64> = .None
+    pub replay: str = ""
+}
+
+pub fn Gate.bad(g: Gate) -> bool { !g.problems.is_empty() || !g.failures.is_empty() }
+
+// ---- what blood says ----
+
+/// The parts of a test report that matter here.
+@derive(std.Json)
+pub struct Tested { pub choices: Vec<Choice> = [], pub refusals: Vec<Refusal> = [], pub passed: u64 = 0, pub failed: u64 = 0, pub picked: u64 = 0 }
+@derive(std.Json)
+pub struct Choice { pub name: str = "", pub observation: Option<Ended> = .None }
+@derive(std.Json)
+pub struct Ended { pub stop: str = "", pub detail: str = "", pub seed: Option<u64> = .None, pub original: str = "", pub reduced: str = "", pub stdout: str = "", pub stderr: str = "", pub frames: Vec<Frame> = [] }
+@derive(std.Json)
+pub struct Frame { pub symbol: str = "", pub locals: Vec<Local> = [] }
+@derive(std.Json)
+pub struct Local { pub name: str = "", pub value: str = "" }
+@derive(std.Json)
+pub struct Refusal { pub name: str = "", pub why: str = "" }
+
+/// `blood` turned a test away because its code could reach the real machine.
+pub fn Refusal.is_real(r: Refusal) -> bool { r.why.contains("host effects") }
+
+/// Read what `blood --json test` printed. Other lines can come before the report.
+pub fn read_run(text: str) -> Option<Tested> {
+    let last: str = ""
+    for l in text.split("\n") { if l.starts_with("{") { last = l.clone() } }
+    if !last.contains("\"choices\"") { return .None }
+    (try std.json.decode<Tested>(last)).ok()
+}
+
+/// The failures in a run, and how many tests were left out.
+fn failures_in(t: Tested) -> (Vec<Failure>, u64) {
+    let out: Vec<Failure> = []
+    for c in t.choices {
+        let o = c.observation.clone() ?? continue
+        if o.stop == "Complete" { continue }
+        out.push(Failure { name: c.name.clone(), why: said_by(o), seed: o.seed, replay: if o.reduced.is_empty() { o.original.clone() } else { o.reduced.clone() } })
+    }
+    let left: u64 = 0
+    // `request` is no test: nothing could run, for a reason that the check has told already.
+    for r in t.refusals { if r.name == "request" { continue } else if r.is_real() { left += 1 } else { out.push(Failure { name: r.name.clone(), why: short_problem(r.why) }) } }
+    (move out, left)
+}
+
+/// Why a test stopped, in a line.
+priv fn said_by(o: Ended) -> str {
+    let line = o.detail.split("\n")[0].trim()
+    if line.is_empty() { return if o.stop == "Failed" { "It failed" } else { "It stopped: ${o.stop}" } }
+    line.replace("assertion_failed: ", "")
+}
+
+// ---- one run, a step at a time ----
+
+@derive(Copy, Eq)
+enum Doing { Check, OldCheck, Test, OldTest }
+
+struct Trip {
+    id: str
+    /// The proposal's folder, the copy, and how things were at the start.
+    home: str
+    copy: str
+    doing: Doing = .Check
+    gate: Gate
+}
+
+/// The command for this step.
+fn Trip.command(r: Trip) -> std.sys.Command {
+    let old = r.doing is .OldCheck | .OldTest
+    let cmd = std.sys.command("blood")
+    for a in ["--json", "--all-errors", "--db", "${r.home}/${if old { "store-start" } else { "store" }}"] { std.sys.arg(mut cmd, a) }
+    if r.doing is .Check | .OldCheck { std.sys.arg(mut cmd, "check") } else {
+        for a in ["test", "--engine", "vm"] { std.sys.arg(mut cmd, a) }
+        // Before the change only those that fail now matter.
+        if old { for f in r.gate.failures { std.sys.arg(mut cmd, f.name.clone()) } }
+    }
+    std.sys.in_dir(mut cmd, if old { "${r.home}/base" } else { r.copy.clone() })
+    cmd
+}
+
+/// Take in what a step said. Returns whether another follows.
+fn Trip.take(mut r: Trip, text: str) -> bool {
+    match r.doing {
+        .Check => {
+            let c = (try std.json.decode<CheckReport>(text.trim())).ok() ?? {
+                r.gate.trouble = "Marrow couldn't run blood on this version."
+                return false
+            }
+            if c.ok {
+                r.doing = .Test
+                return true
+            }
+            r.gate.problems = c.diagnostics.clone()
+            if r.gate.problems.is_empty() { r.gate.problems.push(if c.message.is_empty() { "The project doesn't check" } else { c.message.clone() }) }
+            r.doing = .OldCheck
+            true
+        }
+        .OldCheck => {
+            let c = (try std.json.decode<CheckReport>(text.trim())).ok() ?? return false
+            let all = r.gate.problems.len()
+            r.gate.problems = fresh_only(c.diagnostics, r.gate.problems)
+            r.gate.old_problems = all - r.gate.problems.len()
+            // Tests that the old problems don't touch can still run.
+            r.doing = .Test
+            r.gate.problems.is_empty()
+        }
+        .Test => {
+            let t = read_run(text) ?? {
+                r.gate.trouble = "The checks pass, but Marrow couldn't run the tests."
+                return false
+            }
+            let (list, left) = failures_in(t)
+            r.gate.passed = t.passed
+            r.gate.left = left
+            r.gate.failures = move list
+            r.doing = .OldTest
+            !r.gate.failures.is_empty()
+        }
+        .OldTest => {
+            let t = read_run(text) ?? return false
+            let (before, _) = failures_in(t)
+            // Only what's known to have failed counts. `blood` turns away a name it doesn't know as well, and that's a new test.
+            for x in t.refusals { if !x.why.contains("rejected ") { before.retain { b => b.name != x.name } } }
+            let all = r.gate.failures.len()
+            r.gate.failures.retain { f => !(before.any { b => b.name == f.name }) }
+            r.gate.old = all - r.gate.failures.len()
+            false
+        }
+    }
+}
+
+// ---- on disk ----
+
+pub fn load_gate(home: str, id: str) -> Gate needs { std.sys.Fs } { (try std.json.decode<Gate>(std.sys.Fs.read_text("$home/$id/gate.json") ?? "")).ok() ?? Gate {} }
+
+pub fn save_gate(home: str, id: str, g: Gate) needs { std.sys.Fs } { let _ = try std.sys.write_text("$home/$id/gate.json", std.json.encode(g)) }
+
+/// A mark for how a copy is right now. It changes with any file in it.
+pub fn print_of(copy: str) -> str needs { std.sys.Fs } {
+    let h: u64 = 14695981039346656037
+    for f in mirror.files(copy) {
+        let line = "${f.path}:${f.len}:${f.changed}\n"
+        for i in 0..line.len() { h = (h ^ line.byte(i).to_u64()).wrapping_mul(1099511628211) }
+    }
+    "$h"
+}
+
+/// Whether there's something for `blood` to run.
+pub fn is_blood(copy: str) -> bool needs { std.sys.Fs } { is_kind("$copy/package.blood", false) || is_kind("$copy/workspace.blood", false) }
+
+// ---- in words ----
+
+/// "2 tests fail", or nothing when there's nothing wrong.
+pub fn Gate.short(g: Gate) -> str {
+    if !g.problems.is_empty() { return "${count(g.problems.len(), "problem")}" }
+    if g.failures.is_empty() { "" } else if g.failures.len() == 1 { "1 test fails" } else { "${g.failures.len()} tests fail" }
+}
+
+/// What it comes to when nothing is wrong.
+fn Gate.good_news(g: Gate) -> str {
+    let out = if g.old_problems > 0 { "Nothing new is wrong. ${count(g.old_problems, "problem")} ${if g.old_problems == 1 { "was" } else { "were" }} there before the change too${if g.passed == 0 { "" } else { ", and ${passing(g.passed)}" }}" } else if g.passed == 0 { "The checks pass" } else { "The checks pass, and so ${if g.passed == 1 { "does 1 test" } else { "do ${g.passed} tests" }}" }
+    if g.passed == 0 && g.left == 0 && g.old_problems == 0 && g.old == 0 { out.push(", and there are no tests") }
+    if g.left > 0 { out.push(". ${count(g.left, "test")} could reach the real disk, network or another program, so ${if g.left == 1 { "it" } else { "they" }} didn't run") }
+    if g.old > 0 { out.push(". ${count(g.old, "test")} failed before the change too") }
+    out
+}
+
+/// What to tell the agent about what's wrong.
+pub fn Gate.for_agent(g: Gate) -> str {
+    let out: str = "Marrow ran the checks and tests on your version. "
+    if !g.problems.is_empty() {
+        out.push("It doesn't check:\n")
+        for p in g.problems { out.push("\n$p\n") }
+    } else {
+        out.push("${if g.failures.len() == 1 { "This test fails" } else { "These tests fail" }}, and didn't before your change:\n")
+        for f in g.failures { out.push("\n- ${f.name}: ${f.why}${if f.seed is .Some(n) { ", with seed $n" } else { "" }}${if f.replay.is_empty() { "" } else { ". Replay it with `blood test --replay \"${f.replay}\" --engine vm`" }}") }
+        out.push("\n")
+    }
+    out.push("\nPlease fix this.")
+    out
+}
+
+/// The gate on the page.
+fn show_gate(s: Screen, p: Proposal, mut out: Vec<page.Block>) {
+    let g: view Gate = s.gate
+    match s.gating {
+        .Off => return
+        .Going => {
+            out.push(page.Block { kind: "step", live: true, mark: "play", tone: "call", spans: [say("Running the checks and tests on this version")] })
+            return
+        }
+        .Waiting => {
+            out.push(page.Block { kind: "step", mark: "play", spans: [say("Marrow runs the checks and tests once the agent is done")] })
+            return
+        }
+        .Stale => {
+            out.push(page.Block { kind: "step", mark: "play", run: "review.gate", spans: [say("Run the checks and tests on this version")] })
+            return
+        }
+        .Done => {}
+    }
+    if !g.trouble.is_empty() {
+        out.push(page.Block { kind: "step", mark: "cross", tone: "warn", run: "review.gate", spans: [say("${g.trouble} Press to try again.")] })
+        return
+    }
+    if !g.bad() {
+        out.push(page.Block { kind: "step", mark: "check", tone: "good", run: "review.gate", spans: [say(g.good_news())] })
+        return
+    }
+    let more = if g.problems.is_empty() { if g.old == 0 { "" } else { " ${count(g.old, "test")} failed before the change too." } } else if g.old_problems == 0 { "" } else { " ${count(g.old_problems, "problem")} ${if g.old_problems == 1 { "was" } else { "were" }} there before the change too." }
+    out.push(page.Block { kind: "step", mark: "cross", tone: "bad", spans: [page.Span { text: if g.problems.is_empty() { "${g.short()} on this version." } else { "This version doesn't check: ${g.short()}." }, bold: true }, say(more)] })
+    let n: u64 = 0
+    for d in g.problems {
+        n += 1
+        if n > 5 { continue }
+        let d = d.clone()
+        let (at, arg) = place_of_problem(d, p)
+        out.push(page.Block { kind: "item", mark: "-", spans: [page.Span { text: short_problem(d).clone(), code: true }, page.Span { text: if at.is_empty() { "" } else { "  $at" }, run: if at.is_empty() { "" } else { "go.place" }, arg }] })
+    }
+    for f in g.failures {
+        n += 1
+        if n > 5 { continue }
+        out.push(page.Block { kind: "item", mark: "-", spans: [page.Span { text: f.name.clone(), bold: true }, say("  ${f.why}${if f.seed is .Some(k) { ", with seed $k" } else { "" }}")] })
+    }
+    if n > 5 { out.push(page.Block { kind: "text", spans: [say("And ${n - 5} more.")] }) }
+    out.push(page.Block { kind: "actions", buttons: [link(if s.agent { "Ask the agent to fix it" } else { "Copy this for the agent" }, "review.gate-tell", ""), link("Run again", "review.gate", "")] })
+}
+
+/// Where a diagnostic points, in words and for `go.place`, in the copy.
+priv fn place_of_problem(d: str, p: Proposal) -> (str, str) {
+    for l in d.split("\n") {
+        let t = l.trim()
+        if t.starts_with("--> ") {
+            let place = t[4..t.len()].clone()
+            let at = place.replace("\\", "/")
+            return (at.clone(), "${p.copy}/$at")
+        }
+    }
+    ("", "")
+}
+
+priv fn passing(n: u64) -> str { if n == 1 { "1 test passes" } else { "$n tests pass" } }

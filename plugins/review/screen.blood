@@ -21,6 +21,9 @@ pub struct Screen {
     pub asked: Option<Asked> = .None
     /// What's being tried on a copy right now, as picks.
     pub trying: str = ""
+    /// What Marrow found when it ran the checks and tests itself, and how far that is.
+    pub gate: Gate = Gate {}
+    pub gating: Gating = .Off
     pub notes: Notes = Notes {}
     pub writing: Option<Writing> = .None
     /// Marrow runs an agent here, so notes go straight to it.
@@ -28,6 +31,10 @@ pub struct Screen {
     /// Counts the boxes that were opened, so that each starts out fresh.
     pub boxes: u64 = 0
 }
+
+/// `Off` when there's nothing to run, and `Stale` when the version has changed since the last run.
+@derive(Copy, Eq)
+pub enum Gating { Off, Waiting, Going, Stale, Done }
 
 /// A definition that uses another.
 @derive(std.Json)
@@ -120,6 +127,7 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
     if !s.done.is_empty() { bar.push(link("Undo the last one", "review.undo", "")) }
     out.push(page.Block { kind: "actions", buttons: move bar })
     if s.trying.contains("\n") { out.push(trying("these changes")) }
+    show_gate(s, p, mut out)
     show_notes_bar(s, mut out)
     if s.asked is .Some(a) && shown_for(all, a.picks) is .None { show_asked(a, s, mut out) }
     for n in s.notes.list { if n.at.piece.is_empty() { show_note(n, s, false, mut out) } }
@@ -473,7 +481,7 @@ pub fn users_of(root: str, full: str) -> Option<Vec<User>> needs { std.sys.Proce
 
 /// Something you have to settle before a decision goes ahead.
 pub struct Asked {
-    /// `needs`, `fails` or `clash`.
+    /// `needs`, `fails`, `gate` or `clash`.
     pub kind: str
     /// What it's about: the picks, and what else they need.
     pub picks: Vec<Pick>
@@ -498,6 +506,10 @@ fn show_asked(a: Asked, s: Screen, mut out: Vec<page.Block>) {
             let both = a.picks.clone()
             for m in a.more { both.push(m.clone()) }
             out.push(page.Block { kind: "actions", buttons: [page.Span { text: if a.more.len() == 1 && a.picks.len() == 1 { "Accept both" } else { "Accept them all" }, bold: true, run: "review.accept", arg: write_picks(both) }, link("Accept only this", "review.accept-anyway", mine), cancel] })
+        }
+        "gate" => {
+            out.push(page.Block { kind: "text", spans: [page.Span { text: if s.gate.problems.is_empty() { "${s.gate.short()} on the agent's version." } else { "The agent's version doesn't check." }, bold: true }, say(" Nothing has changed yet.")] })
+            out.push(page.Block { kind: "actions", buttons: [link("Accept anyway", "review.accept-over", mine), cancel] })
         }
         "fails" => {
             out.push(page.Block { kind: "text", spans: [page.Span { text: "With this accepted, your project won't check.", bold: true }, say(" Nothing has changed yet.")] })

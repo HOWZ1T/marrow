@@ -71,19 +71,6 @@ fn code_of(d: str) -> str {
 
 pub fn count(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
 
-@derive(std.Json)
-struct Tested { choices: Vec<Choice> = [], refusals: Vec<Refusal> = [], passed: u64 = 0, failed: u64 = 0, picked: u64 = 0 }
-@derive(std.Json)
-struct Choice { name: str = "", observation: Option<Seen> = .None }
-@derive(std.Json)
-struct Seen { stop: str = "", detail: str = "", seed: Option<u64> = .None, original: str = "", reduced: str = "", stdout: str = "", stderr: str = "", frames: Vec<Frame> = [] }
-@derive(std.Json)
-struct Frame { symbol: str = "", locals: Vec<Local> = [] }
-@derive(std.Json)
-struct Local { name: str = "", value: str = "" }
-@derive(std.Json)
-struct Refusal { name: str = "", why: str = "" }
-
 /// Run tests in the interpreter. It has no way to reach the disk, the network or another program, and `blood` turns away
 /// every test that would, by what the test's code can do and not by what it says.
 fn run_tests(folder: str, names: Vec<str>) -> Said needs { std.sys.Process } {
@@ -93,15 +80,11 @@ fn run_tests(folder: str, names: Vec<str>) -> Said needs { std.sys.Process } {
 }
 
 fn read_test(r: Ran) -> Said {
-    // Other lines can come before the report.
-    let last: str = ""
-    for l in r.out.split("\n") { if l.starts_with("{") { last = l.clone() } }
-    let t = (try std.json.decode<Tested>(last)).ok() ?? return why(r)
-    if !last.contains("\"choices\"") { return why(r) }
+    let t = marrow.review.read_run(r.out) ?? return why(r)
     if t.picked == 0 { return no("There are no such tests") }
     let real: Vec<str> = []
-    let broken: Vec<Refusal> = []
-    for f in t.refusals { if f.why.contains("host effects") { real.push(f.name.clone()) } else { broken.push(f.clone()) } }
+    let broken: Vec<marrow.review.Refusal> = []
+    for f in t.refusals { if f.is_real() { real.push(f.name.clone()) } else { broken.push(f.clone()) } }
     let out = "${t.passed} passed, ${t.failed} failed"
     if !broken.is_empty() { out.push(", ${broken.len()} can't run because of a problem") }
     if !real.is_empty() { out.push(", ${real.len()} not run here") }

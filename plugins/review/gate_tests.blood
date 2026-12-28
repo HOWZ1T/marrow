@@ -1,0 +1,118 @@
+namespace marrow.review
+
+priv fn trip() -> Trip { Trip { id: "1-x", home: "/r/1-x", copy: "/r/1-x/copy/p", gate: Gate { print: "7" } } }
+
+const PASSES: str = "{\"ok\":true,\"diagnostics\":[]}"
+
+test "checks, then tests, and nothing more when all is well" {
+    let t = trip()
+    assert t.take(PASSES) && t.doing is .Test
+    assert !t.take("{\"choices\":[{\"name\":\"a.b\",\"observation\":{\"stop\":\"Complete\"}},{\"name\":\"a.disk\"}],\"refusals\":[{\"name\":\"a.disk\",\"why\":\"host effects require native execution\"}],\"picked\":2,\"passed\":1}")
+    assert !t.gate.bad() && t.gate.short().is_empty() && t.gate.good_news() == "The checks pass, and so does 1 test. 1 test could reach the real disk, network or another program, so it didn't run"
+    let none = trip()
+    assert none.take(PASSES) && !none.take("{\"choices\":[],\"picked\":0}") && none.gate.good_news() == "The checks pass, and there are no tests"
+}
+
+test "what already failed before the change isn't held against it" {
+    let t = trip()
+    let run = "{\"choices\":[{\"name\":\"a.new\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"assertion_failed: 5 >= 5\\nmore\",\"seed\":5,\"original\":\"bt1_o\",\"reduced\":\"bt1_r\"}},{\"name\":\"a.old\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"\"}}],\"picked\":2,\"failed\":2}"
+    assert t.take(PASSES) && t.take(run) && t.doing is .OldTest
+    assert !t.take("{\"choices\":[{\"name\":\"a.old\",\"observation\":{\"stop\":\"Failed\"}}],\"picked\":1}")
+    let n = trip()
+    assert n.take(PASSES) && n.take(run) && !n.take("{\"choices\":[],\"refusals\":[{\"name\":\"a.new\",\"why\":\"unknown test target\"},{\"name\":\"a.old\",\"why\":\"[check] rejected x\"}],\"picked\":0}")
+    assert n.gate.failures.len() == 1 && n.gate.failures[0].name == "a.new" && n.gate.old == 1
+    assert t.gate.old == 1 && t.gate.failures.len() == 1 && t.gate.failures[0].why == "5 >= 5" && t.gate.failures[0].replay == "bt1_r"
+    assert t.gate.short() == "1 test fails" && t.gate.for_agent().contains("- a.new: 5 >= 5, with seed 5. Replay it with `blood test --replay \"bt1_r\" --engine vm`")
+    let c = trip()
+    assert c.take("{\"ok\":false,\"diagnostics\":[\"[check] rejected type_mismatch: one at a.blood:1:2\",\"[check] rejected type_mismatch: two at a.blood:3:2\"]}") && c.doing is .OldCheck
+    assert !c.take("{\"ok\":false,\"diagnostics\":[\"[check] rejected type_mismatch: two at a.blood:9:2\"]}")
+    let o = trip()
+    assert o.take("{\"ok\":false,\"diagnostics\":[\"[check] rejected x: two at a.blood:3:2\"]}") && o.take("{\"ok\":false,\"diagnostics\":[\"[check] rejected x: two at a.blood:9:2\"]}") && o.doing is .Test
+    assert !o.take("{\"choices\":[{\"name\":\"a.b\",\"observation\":{\"stop\":\"Complete\"}}],\"picked\":1,\"passed\":1}") && o.gate.good_news() == "Nothing new is wrong. 1 problem was there before the change too, and 1 test passes"
+    assert c.gate.problems.len() == 1 && c.gate.old_problems == 1 && c.gate.short() == "1 problem"
+}
+
+test "without an answer it says so, and blames nobody" {
+    let t = trip()
+    assert !t.take("oops") && !t.gate.trouble.is_empty() && !t.gate.bad()
+}
+
+priv fn words_of(list: Vec<page.Block>) -> str {
+    let out: str = ""
+    for b in list {
+        out.push("${b.kind}${if b.live { "*" } else { "" }} ${page.plain(b.spans)}")
+        for x in b.buttons { out.push(" [${x.text}]") }
+        out.push("\n")
+    }
+    out
+}
+
+test "the page says how far it is and what's wrong" {
+    let p = Proposal { id: "1-x", copy: "/r/1-x/copy/p" }
+    let s = Screen { gating: .Going }
+    let out: Vec<page.Block> = []
+    show_gate(s, p, mut out)
+    assert words_of(out) == "step* Running the checks and tests on this version\n"
+    s.gating = .Done
+    s.agent = true
+    s.gate = Gate { failures: [Failure { name: "a.new", why: "5 >= 5", seed: .Some(5) }], old: 1 }
+    out = []
+    show_gate(s, p, mut out)
+    assert words_of(out) == "step 1 test fails on this version. 1 test failed before the change too.\nitem a.new  5 >= 5, with seed 5\nactions  [Ask the agent to fix it] [Run again]\n"
+    s.gate = Gate { problems: ["[check] rejected type_mismatch: no (a.b) at src/a.blood:3:1\n --> src/a.blood:3:1"] }
+    out = []
+    show_gate(s, p, mut out)
+    assert out[1].spans[1].run == "go.place" && out[1].spans[1].arg == "/r/1-x/copy/p/src/a.blood:3:1"
+}
+
+test "a copy that breaks a test is caught by a real run, asked about once, and any change makes it out of date" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let dir = std.r#test.TempDir.with_prefix("gate")?
+        let went: Option<()> = try real_run(dir.path().replace("\\", "/"))
+        dir.close()?
+        assert went is .Some(_)
+    }
+}
+
+priv fn real_run(at: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$at/shop")?
+    std.sys.write_text("$at/shop/package.blood", "Package { name: \"shop\", version: \"0.1.0\", caps: [.Fs] }\n")?
+    std.sys.write_text("$at/shop/shop.blood", "namespace shop\n\npub fn two() -> u64 { 2 }\n")?
+    std.sys.write_text("$at/shop/shop_tests.blood", "namespace shop\n\ntest \"adds up\" { assert two() == 2 }\ntest \"never\" { assert two() == 9 }\ntest \"disk\" { provide { std.sys.SystemFs } { std.sys.write_text(\"$at/escaped\", \"x\")? } }\n")?
+    let s = State { home: "$at/home", root: "$at/shop" }
+    let p = create(s.home, s.root, "Three")?
+    s.list = all(s.home, s.root)
+    std.sys.write_text("${p.copy}/shop.blood", read("$at/shop/shop.blood").replace("{ 2 }", "{ 3 }"))?
+    // One of its own, which can't have failed before.
+    std.sys.write_text("${p.copy}/more_tests.blood", "namespace shop\n\ntest \"four\" { assert two() == 4 }\n")?
+    let j = job.Job.new()
+    // While the agent works, nothing runs.
+    let _ = s.turned("${p.id}\n1")
+    s.choose(p.id.clone())
+    assert s.screen.gating is .Waiting && s.wants.is_empty()
+    let _ = s.turned("${p.id}\n0")
+    assert s.screen.gating is .Going
+    for _ in 0..3000u64 {
+        let _ = s.go_on(mut j)
+        if !(s.screen.gating is .Going) { break }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    job.Job.close(move j)
+    assert s.screen.gating is .Done && s.screen.gate.failures.map({ f => f.name.clone() }) == ["shop.adds up", "shop.four"] && s.screen.gate.old == 1 && s.screen.gate.left == 1
+    assert !(std.sys.Fs.exists("$at/escaped")?) && !(std.sys.Fs.exists("${p.copy}/.blood")?)
+    // It's kept, and the next look at it doesn't run anything.
+    s.choose("")
+    s.choose(p.id.clone())
+    assert s.screen.gating is .Done && s.wants.is_empty()
+    // Accepting asks once. After that it's your call.
+    let pick = write_picks([Pick { id: s.pieces[0].id.clone() }])
+    let ask = marrow_plugin.Event { on: "run", run: "review.accept", arg: pick.clone() }
+    let _ = s.hear(ask)
+    assert s.screen.asked is .Some(a) && a.kind == "gate" && read("$at/shop/shop.blood").contains("{ 2 }")
+    let _ = s.hear(marrow_plugin.Event { on: "run", run: "review.accept-over", arg: pick })
+    assert s.screen.asked is .None && read("$at/shop/shop.blood").contains("{ 3 }")
+    // Another change, and what's known is about a version that's gone.
+    std.sys.write_text("${p.copy}/shop.blood", "namespace shop\n\npub fn two() -> u64 { 4 }\n")?
+    let _ = s.hear(marrow_plugin.Event { on: "tick" })
+    assert s.screen.gating is .Stale
+}
