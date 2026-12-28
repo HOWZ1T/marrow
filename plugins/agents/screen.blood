@@ -137,7 +137,15 @@ fn page_of(a: Agent, k: u64, look: Look, now: i64) -> Vec<page.Block> {
             out.push(page.Block { kind: "step", spans: [say("${a.rec.talks[c].name} asks")], mark: "branch", run: "agents.open", arg: "$id/${w.session}" })
             wait_of(a, w, mut out)
         }
-        for q in a.queue { if !(a.phase is .Starting) || a.locked { out.push(page.Block { kind: "said", spans: [say(for_you(q)), page.Span { text: "\n${if a.phase is .Off { "Not sent yet" } else { "It gets this when it's done with this turn" }}", italic: true }] }) } }
+        for q in a.sending { out.push(page.Block { kind: "note", tone: "call", live: true, spans: [say(for_you(q)), page.Span { text: "\nOn its way", italic: true }] }) }
+        for i in 0..a.queue.len() {
+            if a.phase is .Starting && !a.locked { break }
+            let buttons: Vec<page.Span> = []
+            if a.phase is .Working && !a.cutting { buttons.push(page.Span { text: "Send now", bold: true, run: "agents.now", arg: "$id/$i" }) }
+            buttons.push(page.Span { text: "Take it back", run: "agents.unsay", arg: "$id/$i" })
+            let when = if a.cutting { "It's stopping to hear this" } else if a.phase is .Off { "Not sent yet" } else { "It gets this when it's done with this turn" }
+            out.push(page.Block { kind: "note", tone: "accent", spans: [say(for_you(a.queue[i])), page.Span { text: "\n$when", italic: true }], buttons: move buttons })
+        }
         if !a.trouble.is_empty() { trouble_of(a, mut out) }
     }
     if t.state == "running" && a.waits.is_empty() && (k > 0 || a.phase is .Working | .Starting) && t.busy_with() is .None {

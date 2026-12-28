@@ -28,9 +28,11 @@ test "the page lists changes by definition, and seeing one folds it away" {
     let looks: Vec<Look> = []
     toggle_look(mut looks, all[0])
     let after = of(p, all, looks, s)
-    assert after.contains("heading add\u{2002}m.blood [Accept] [Reject] [Note] [Edit] [Show] [Not seen]")
+    assert after.contains("heading add\u{2002}m.blood [Accept] [Reject] [Note] [Edit] [Show] [Mark as unseen]")
     assert !after.contains("a + b + 1")
-    assert after.contains("You've seen 1 of 3.")
+    assert after.contains("You've seen 1 of 3.") && after.contains("[Mark all as seen]")
+    for i in 1..all.len() { toggle_look(mut looks, all[i]) }
+    assert of(p, all, looks, s).contains("[Mark all as unseen]")
 }
 
 test "a note shows below its line, in between the code, and one whose code is gone says so" {

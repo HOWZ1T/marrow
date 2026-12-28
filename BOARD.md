@@ -65,6 +65,7 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Send now.** A message that waits for an agent can go into the turn it's working on, without stopping it. `done/send-now`
 - [x] **Fix it yourself.** Edit a change in the agent's copy. The agent hears what you changed with your next message, and Marrow
   points out when it undoes that, and can put yours back. `done/fix-it`
 - [x] **New access first.** A review opens with what the change can newly reach: files, the network, other programs, and packages

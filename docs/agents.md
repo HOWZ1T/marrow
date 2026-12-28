@@ -35,7 +35,9 @@ one you started it from, and each project's **Review** has its own part of the c
 - Each step shows as a line. One with an arrow folds out to show the change or the output.
 - Press the line under the title for the agent's own settings, such as its model and what it may do without asking. Marrow
   starts it with whatever the agent uses by itself.
-- What you send while it works waits until its turn is over.
+- What you send while it works waits until its turn is over. **Send now** beside a waiting message, or `Ctrl+Shift+Enter`, gives it
+  to the agent right away: it takes that in at its next step and works on. Claude Code and Codex can both do this. An agent that
+  can't is stopped, and goes on with what you said. **Take it back** removes one and copies it.
 - When it asks for leave to do something, or asks a question, the choices are in its tab. A question from a subagent
   shows in both tabs.
 - **Stop** ends the turn, and you can still reply. If it doesn't stop, **End it now** ends the program.

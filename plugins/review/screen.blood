@@ -131,7 +131,7 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
         link(if s.split { "Show inline" } else { "Show side by side" }, "review.split", "")
         link(if s.fresh { "Show everything" } else { "Show only what's new" }, "review.fresh", "")
     ]
-    if (all.any { q => !is_seen(looks, q) }) { bar.push(link("Mark all as seen", "review.seen-all", "")) }
+    bar.push(if (all.any { q => !is_seen(looks, q) }) { link("Mark all as seen", "review.seen-all", "") } else { link("Mark all as unseen", "review.unseen-all", "") })
     if !s.done.is_empty() { bar.push(link("Undo the last one", "review.undo", "")) }
     out.push(page.Block { kind: "actions", buttons: move bar })
     if s.trying.contains("\n") { out.push(trying("these changes")) }
@@ -185,7 +185,7 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, all: Vec<Piece>, mut
     }
     if !q.full.is_empty() && !shut { buttons.push(link(if q.members.is_empty() { "Who uses it" } else { "Who uses them" }, "review.users", q.full)) }
     if seen { buttons.push(link(if shut { "Show" } else { "Hide" }, "review.open-piece", q.id)) }
-    buttons.push(link(if q.what is .Undone { "OK" } else if seen { "Not seen" } else { "Mark as seen" }, "review.seen", q.id))
+    buttons.push(link(if q.what is .Undone { "OK" } else if seen { "Mark as unseen" } else { "Mark as seen" }, "review.seen", q.id))
     let spans: Vec<page.Span> = [say(q.name)]
     // A file's name is the piece's own, and says enough when it sits at the top of the project.
     if q.path != q.name || q.what is .Removed {

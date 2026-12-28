@@ -56,6 +56,18 @@ pub fn say(id: u64, session: str, parts: Vec<str>) -> str {
     request(id, "session/prompt", "{\"sessionId\":${q(session)},\"prompt\":[$all]}")
 }
 
+/// Say something while it's at work. It takes that in at its next step, without stopping. Only for an agent whose welcome
+/// says `steers`. The answer's `outcome` is `injected`, or `promptRequired` when its turn was over just then, and `say` has to
+/// do it.
+pub fn steer(id: u64, session: str, parts: Vec<str>) -> str {
+    let all: str = ""
+    for p in parts {
+        if !all.is_empty() { all.push(",") }
+        all.push("{\"type\":\"text\",\"text\":${q(p)}}")
+    }
+    request(id, "_session/steering", "{\"sessionId\":${q(session)},\"prompt\":[$all],\"_meta\":{\"steering\":{\"idleBehavior\":\"promptRequired\"}}}")
+}
+
 /// Stop what a session is doing. It stays open.
 pub fn stop(session: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":${q(session)}}}" }
 

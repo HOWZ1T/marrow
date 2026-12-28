@@ -197,6 +197,14 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
         }
         "review.seen" => s.mark(.Some(e.arg.clone()))
         "review.seen-all" => s.mark(.None)
+        "review.unseen-all" => {
+            let i = s.open() ?? return []
+            s.looks = []
+            // What was opened by hand while it was folded away has no need of that now.
+            for p in s.pieces { let _ = s.screen.open.remove(p.id) }
+            let _ = save_looks(s.home, s.list[i].id, s.looks)
+            s.both("refresh", "")
+        }
         "review.users" => {
             if s.screen.users.contains(e.arg) {
                 let _ = s.screen.users.remove(e.arg)

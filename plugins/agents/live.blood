@@ -13,7 +13,7 @@ pub enum Phase {
 }
 
 /// What a request of ours was for.
-enum Asked { Hello, Begin, Again, Say, Set, SignIn }
+enum Asked { Hello, Begin, Again, Say, Steer, Set, SignIn }
 
 /// Something the agent waits for you to decide.
 pub struct Wait {
@@ -63,6 +63,11 @@ pub struct Agent {
     /// What it should know along with your next words, and what that's about, for the conversation.
     aside: str = ""
     aside_names: str = ""
+    /// It takes in words while it works, and those on their way to it, in order.
+    steers: bool = false
+    sending: Vec<str> = []
+    /// It's being stopped so that it gets what you want to say now.
+    cutting: bool = false
 }
 
 pub const CLIENT: acp.Client = acp.Client { name: "marrow", title: "Marrow", version: "0.2.0" }
@@ -208,6 +213,7 @@ fn Agent.answered(mut a: Agent, what: Asked, v: std.json.Value, now: i64) {
             let w = acp.read_welcome(v)
             a.ways = w.ways.clone()
             a.resumes = w.resumes
+            a.steers = w.steers
             let old = a.rec.talks[0].id.clone()
             if !old.is_empty() && (w.resumes || w.loads) {
                 a.replays = !w.resumes
@@ -215,6 +221,7 @@ fn Agent.answered(mut a: Agent, what: Asked, v: std.json.Value, now: i64) {
                 a.out.push(acp.again(id, w.resumes, old, a.rec.copy, a.folders(), a.offered()))
             } else { a.begin() }
         }
+        .Steer => a.steered(acp.text_at(v, "outcome") != "promptRequired", now)
         .Begin => {
             a.rec.talks[0].id = acp.text_at(v, "sessionId")
             a.ready(v, now)
@@ -239,6 +246,46 @@ fn Agent.begin(mut a: Agent) {
     a.out.push(acp.begin(id, a.rec.copy, a.folders(), a.offered()))
 }
 
+/// Say one of the things that wait right now. An agent that can takes it in at its next step and works on. Any other is
+/// stopped first, and goes on with that.
+fn Agent.now(mut a: Agent, k: u64, at: i64) {
+    if k >= a.queue.len() { return }
+    if !(a.phase is .Working) { return a.speak(at) }
+    let text = a.queue[k].clone()
+    let _ = try a.queue.remove(k)
+    a.dirty = true
+    if a.steers {
+        let parts: Vec<str> = [text.clone()]
+        if !a.aside.is_empty() { parts.push(a.aside.clone()) }
+        a.sending.push(move text)
+        let id = a.number(.Steer)
+        a.out.push(acp.steer(id, a.rec.talks[0].id, parts))
+        return
+    }
+    let _ = try a.queue.insert(0, move text)
+    if a.stopping { return }
+    a.cutting = true
+    let _ = a.stop(a.rec.talks[0].id)
+}
+
+/// It has taken in what was sent while it works, or not, and then that waits as before.
+fn Agent.steered(mut a: Agent, went: bool, now: i64) {
+    if a.sending.is_empty() { return }
+    let text = a.sending[0].clone()
+    let _ = try a.sending.remove(0)
+    a.dirty = true
+    if !went {
+        let _ = try a.queue.insert(0, move text)
+        return a.speak(now)
+    }
+    if marrow.review.round_in(text) is .Some(r) { a.rounds.push(r) }
+    a.rec.talks[0].items.push(Item { kind: "you", text: move text, tool: "now" })
+    if !a.aside.is_empty() {
+        a.aside = ""
+        a.rec.talks[0].items.push(Item { kind: "note", text: "It was told that you changed ${std.mem.take(mut a.aside_names)}" })
+    }
+}
+
 /// The session is there.
 fn Agent.ready(mut a: Agent, v: std.json.Value, now: i64) {
     a.replays = false
@@ -257,10 +304,10 @@ fn Agent.wrap(mut a: Agent) {
     for r in std.mem.take(mut a.rounds) { a.heard.push((r, said.clone())) }
 }
 
-/// Everything it said since you last said something.
+/// Everything it said since its turn began. What you said in the middle of it doesn't begin another.
 fn Talk.since_you(t: Talk) -> str {
     let from: u64 = 0
-    for i in 0..t.items.len() { if t.items[i].kind == "you" { from = i + 1 } }
+    for i in 0..t.items.len() { if t.items[i].kind == "you" && t.items[i].tool != "now" { from = i + 1 } }
     let out: str = ""
     for i in from..t.items.len() { if t.items[i].kind == "says" { out.push("${t.items[i].text}\n\n") } }
     out
@@ -274,7 +321,7 @@ fn Agent.rest(mut a: Agent, why: str, now: i64) {
     a.waits = []
     a.rec.talks[0].close(if why == "cancelled" { "stopped" } else { "idle" }, now)
     if why == "cancelled" {
-        a.note("You stopped it")
+        if !a.cutting { a.note("You stopped it") }
         // Its subagents stop with it.
         for i in 1..a.rec.talks.len() { if a.rec.talks[i].state != "idle" { a.rec.talks[i].close("stopped", now) } }
     }
@@ -285,6 +332,7 @@ fn Agent.rest(mut a: Agent, why: str, now: i64) {
         _ => {}
     }
     a.stopping = false
+    a.cutting = false
     a.dirty = true
     a.speak(now)
 }
@@ -293,6 +341,12 @@ const NEEDS_SIGN_IN: i64 = -32000
 
 fn Agent.refused(mut a: Agent, what: Asked, code: i64, message: str, now: i64) {
     if what is .Set { return }
+    if what is .Steer {
+        // It said that it could, and can't. From now on it's stopped for it.
+        a.steers = false
+        a.steered(false, now)
+        return
+    }
     if what is .Again && code != NEEDS_SIGN_IN {
         // The agent has forgotten the conversation, so begin a new one.
         a.replays = false
@@ -391,6 +445,9 @@ fn Agent.gone(mut a: Agent, words: str, now: i64) {
     a.waits = []
     a.asked = Map.new()
     a.replays = false
+    a.cutting = false
+    // What was on its way may never have got there.
+    for t in std.mem.take(mut a.sending) { a.queue.push(t.clone()) }
     if was is .Off { return }
     a.wrap()
     for i in 0..a.rec.talks.len() { if a.rec.talks[i].state != "idle" { a.rec.talks[i].close("stopped", now) } }

@@ -121,6 +121,7 @@ fn commands() -> Vec<marrow_plugin.Act> {
         marrow_plugin.Act { verb: "command", id: "agents.new", title: "New agent", keys: "Ctrl+Shift+A", menu: "Agents" }
         marrow_plugin.Act { verb: "command", id: "agents.list", title: "Show the agents", menu: "Agents" }
         marrow_plugin.Act { verb: "command", id: "agents.next", title: "Go to an agent that needs you", keys: "Ctrl+Alt+A", menu: "Agents" }
+        marrow_plugin.Act { verb: "command", id: "agents.now", title: "Send what waits now", keys: "Ctrl+Shift+Enter", menu: "Agents" }
         // For the review plugin, before it deletes a copy.
         marrow_plugin.Act { verb: "command", id: "agents.release" }
         // For notes on its changes.
@@ -131,6 +132,12 @@ fn commands() -> Vec<marrow_plugin.Act> {
 fn State.find(s: State, id: str) -> Option<u64> {
     for i in 0..s.list.len() { if s.list[i].rec.id == id { return .Some(i) } }
     .None
+}
+
+/// The agent whose own tab this is.
+fn State.in_front(s: State, path: str) -> str {
+    for t in s.tabs { if t.1.is_empty() && path.ends_with(":${tab_of(t.0, "")}") { return t.0.clone() } }
+    ""
 }
 
 /// Give the review plugin what an agent said to your notes.
@@ -155,7 +162,8 @@ fn State.post(mut s: State, i: u64) -> Vec<marrow_plugin.Act> {
 
 fn State.keep(mut s: State, i: u64) needs { std.sys.Fs } {
     s.list[i].dirty = false
-    s.list[i].rec.unsent = s.list[i].queue.clone()
+    s.list[i].rec.unsent = s.list[i].sending.clone()
+    for q in s.list[i].queue { s.list[i].rec.unsent.push(q.clone()) }
     s.list[i].rec.trouble = s.list[i].trouble.clone()
     s.list[i].rec.locked = s.list[i].locked
     s.list[i].rec.save(s.store)
@@ -323,6 +331,28 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
         "agents.review" => out.push(marrow_plugin.Act { verb: "run", run: "review.go", arg: e.arg.clone() })
         "agents.fold" => return s.fold(e.path, e.arg)
         "agents.more" => return s.fold(e.path, "")
+        "agents.now" => {
+            // From the list of commands it's the agent in front, and the first that waits.
+            let (whose, which) = halves(if e.arg.is_empty() { s.in_front(e.path) } else { e.arg.clone() })
+            let i = s.find(whose) ?? return [note("Open an agent's tab first")]
+            if s.list[i].queue.is_empty() { return [note("Nothing waits to be sent to ${s.list[i].name()}")] }
+            let now = s.now
+            s.list[i].now((try std.num.parse_u64(which)).ok() ?? 0, now)
+            s.keep(i)
+            s.after(i, mut out)
+        }
+        "agents.unsay" => {
+            let (whose, which) = halves(e.arg)
+            let i = s.find(whose) ?? return []
+            let k = (try std.num.parse_u64(which)).ok() ?? return []
+            if k >= s.list[i].queue.len() { return [] }
+            let text = s.list[i].queue[k].clone()
+            let _ = try s.list[i].queue.remove(k)
+            s.keep(i)
+            s.after(i, mut out)
+            out.push(marrow_plugin.Act { verb: "run", run: "clip.copy", arg: for_you(text) })
+            out.push(note("Taken back, and copied in case you want to change it."))
+        }
         "agents.stop" => {
             let (whose, talk) = halves(e.arg)
             let i = s.find(whose) ?? return []

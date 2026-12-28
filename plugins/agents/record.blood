@@ -136,7 +136,7 @@ fn Talk.busy_with(t: Talk) -> Option<u64> {
     while k > 0 {
         k -= 1
         if t.items[k].kind == "step" && (t.items[k].status == "in_progress" || t.items[k].status == "pending") { return .Some(k) }
-        if t.items[k].kind == "you" { break }
+        if t.items[k].kind == "you" && t.items[k].tool != "now" { break }
     }
     .None
 }

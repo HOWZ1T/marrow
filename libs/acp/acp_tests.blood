@@ -48,8 +48,14 @@ test "settings of a session, and modes where there are none" {
 }
 
 test "what this client sends is JSON whatever is in it" {
-    for l in [hello(1, Client { name: "m", title: "M", version: "1" }), begin(2, "C:/a \"b\"", ["/x"], [Tools { name: "t", run: "C:/m \"x\".exe", args: ["--tools", "a"] }]), again(3, true, "s", "/p", [], []), say(4, "s", ["a\nb", "\"q\""]), stop("s"), cannot("\"x\"", "a/b"), decline("5"), dismiss("5")] {
+    for l in [hello(1, Client { name: "m", title: "M", version: "1" }), begin(2, "C:/a \"b\"", ["/x"], [Tools { name: "t", run: "C:/m \"x\".exe", args: ["--tools", "a"] }]), again(3, true, "s", "/p", [], []), say(4, "s", ["a\nb", "\"q\""]), steer(9, "s", ["a\n\"b\""]), stop("s"), cannot("\"x\"", "a/b"), decline("5"), dismiss("5")] {
         assert !l.contains("\n")
         assert (try std.json.Value.parse(l)).is_ok()
     }
+}
+
+test "an agent says whether it can be spoken to while it works" {
+    assert read_welcome(std.json.Value.parse("{\"_meta\":{\"steering\":{\"supported\":true}},\"agentCapabilities\":{}}")?).steers
+    assert read_welcome(std.json.Value.parse("{\"agentCapabilities\":{\"_meta\":{\"steering\":{\"supported\":true}}}}")?).steers
+    assert !read_welcome(std.json.Value.parse("{\"agentCapabilities\":{}}")?).steers
 }

@@ -169,6 +169,8 @@ pub struct Welcome {
     /// It can take up a session without playing it back, or only by playing it back.
     pub resumes: bool
     pub loads: bool
+    /// It takes in words while it works. See `steer`.
+    pub steers: bool = false
     /// Ways to sign in that it can carry out itself.
     pub ways: Vec<Choice> = []
 }
@@ -180,7 +182,7 @@ pub fn read_welcome(v: std.json.Value) -> Welcome {
         if text_at(m, "type") == "terminal" || text_at(m, "id").contains("api-key") { continue }
         ways.push(Choice { id: text_at(m, "id"), name: text_at(m, "name"), about: text_at(m, "description") })
     }
-    Welcome { name: text_at(v, "agentInfo.title"), resumes: at(v, "agentCapabilities.sessionCapabilities.resume").is_object(), loads: at(v, "agentCapabilities.loadSession").as_bool() ?? false, ways: move ways }
+    Welcome { name: text_at(v, "agentInfo.title"), resumes: at(v, "agentCapabilities.sessionCapabilities.resume").is_object(), loads: at(v, "agentCapabilities.loadSession").as_bool() ?? false, steers: at(v, "_meta.steering.supported").as_bool() ?? at(v, "agentCapabilities._meta.steering.supported").as_bool() ?? false, ways: move ways }
 }
 
 /// What went wrong, with the detail agents tend to put in `data`.

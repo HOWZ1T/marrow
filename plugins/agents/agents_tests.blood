@@ -206,3 +206,53 @@ test "what you changed yourself goes along with your next words, and the convers
     let n = a.rec.talks[0].items.len()
     assert a.rec.talks[0].items[n - 1].text == "It was told that you changed split" && a.rec.talks[0].items[n - 2].text == "Go on"
 }
+
+priv fn at_work(steers: bool) -> Agent {
+    let a = started()
+    let _ = sent(mut a)
+    a.steers = steers
+    a.phase = .Working
+    a.queue = ["First", "Second"]
+    a
+}
+
+test "send now goes into the turn that's going on, and only that one" {
+    let a = at_work(true)
+    let n = a.rec.talks[0].items.len()
+    a.now(1, 20)
+    assert a.queue == ["First"] && a.sending == ["Second"] && a.out.len() == 1 && a.out[0].contains("_session/steering") && a.out[0].contains("Second") && !a.out[0].contains("First")
+    assert a.phase is .Working && a.rec.talks[0].items.len() == n
+    a.steered(true, 21)
+    // The turn is still the same one, for the notes in it and for what it's doing.
+    assert a.sending.is_empty() && a.rec.talks[0].items[n].text == "Second" && a.rec.talks[0].items[n].tool == "now" && a.phase is .Working
+}
+
+test "when the turn was over just then, it's an ordinary message" {
+    let a = at_work(true)
+    a.now(0, 20)
+    a.rest("end_turn", 21)
+    // The other one went out by itself, and this waits again.
+    assert a.phase is .Working && a.sending == ["First"]
+    a.steered(false, 22)
+    assert a.queue == ["First"] && a.sending.is_empty()
+}
+
+test "an agent that can't take it is stopped, and goes on with it" {
+    let a = at_work(false)
+    a.now(1, 20)
+    assert sent(mut a) == ["session/cancel"] && a.cutting && a.queue == ["Second", "First"]
+    // A second press doesn't end it.
+    a.now(0, 20)
+    assert a.out.is_empty() && a.phase is .Working
+    a.rest("cancelled", 21)
+    assert sent(mut a) == ["session/prompt"] && a.phase is .Working && !a.cutting && !(a.rec.talks[0].items.any { i => i.text == "You stopped it" })
+    // One that says it can and then refuses keeps your words.
+    let b = at_work(true)
+    b.now(0, 20)
+    b.refused(.Steer, -32601, "Method not found", 21)
+    assert !b.steers && b.queue == ["First", "Second"] && b.phase is .Working
+    let c = at_work(true)
+    c.now(0, 20)
+    c.gone("", 21)
+    assert c.queue.contains("First") && c.sending.is_empty()
+}
