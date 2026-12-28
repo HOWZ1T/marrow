@@ -91,6 +91,7 @@ pub struct Child {
 }
 
 /// One of several things to choose.
+@derive(std.Json)
 pub struct Choice {
     pub id: str
     pub name: str
@@ -113,6 +114,7 @@ pub struct Ask {
 pub enum AskKind { Text, Number, Yes, One, Many }
 
 /// Something about a session that can be set, such as its model or how much it may do without asking.
+@derive(std.Json)
 pub struct Setting {
     pub id: str
     pub name: str

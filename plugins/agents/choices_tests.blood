@@ -1,0 +1,119 @@
+namespace hemogen.agents
+
+priv fn one(id: str, kind: str, now: str, all: Vec<str>) -> acp.Setting {
+    acp.Setting { id: id.clone(), name: id.clone(), kind: kind.clone(), now: now.clone(), choices: all.map { c => acp.Choice { id: c.clone(), name: "The $c" } } }
+}
+
+priv fn usual() -> Vec<acp.Setting> {
+    [one("mode", "mode", "ask", ["ask", "edits", "bypassPermissions"]), one("model", "model", "big", ["big", "small"]), one("reasoning", "thought_level", "mid", ["low", "mid", "high"]), acp.Setting { id: "fast", name: "Fast", kind: "model_config", now: "false", flag: true }]
+}
+
+priv fn as_answer(list: Vec<acp.Setting>) -> str {
+    let all: str = ""
+    for s in list {
+        if !all.is_empty() { all.push(",") }
+        let c: str = ""
+        for k in s.choices { c.push("${if c.is_empty() { "" } else { "," }}{\"value\":\"${k.id}\",\"name\":\"${k.name}\"}") }
+        all.push("{\"id\":\"${s.id}\",\"name\":\"${s.name}\",\"category\":\"${s.kind}\",\"type\":\"select\",\"currentValue\":\"${s.now}\",\"options\":[$c]}")
+    }
+    "\"configOptions\":[$all]"
+}
+
+test "the box offers the model, the effort and the mode, in that order and by name" {
+    let all = tools_of(usual(), "agents.set", "7")
+    assert all.map { b => b.label.clone() } == ["The big", "The mid effort", "The ask"]
+    assert all[0].choices.len() == 2 && all[0].choices[0].on && all[0].choices[1].arg == "7\nmodel\nsmall" && all[0].choices[1].run == "agents.set"
+    let list = usual()
+    list[0].now = "bypassPermissions"
+    assert tools_of(list, "x", "")[2].tone == "warn" && all[2].tone.is_empty()
+    assert tool_label("mode", "Default") == "Default permissions"
+}
+
+test "a new task starts with what's fixed, or else with what you used last" {
+    let k = Known { offers: usual() }
+    let _ = k.last.insert("model", "small")
+    let _ = k.last.insert("mode", "edits")
+    let _ = k.fixed.insert("mode", "ask")
+    let w = k.wishes(Map.new())
+    assert w.get("model")? == "small" && w.get("mode")? == "ask" && !w.contains("effort")
+    let picks: Map<str, str> = Map.new()
+    let _ = picks.insert("mode", "edits")
+    assert k.wishes(picks).get("mode")? == "edits"
+    let shown = k.with(w)
+    assert shown[1].now == "small" && shown[0].now == "ask" && shown[2].now == "mid"
+    // One that went away since isn't shown as picked.
+    let _ = w.insert("model", "older")
+    assert k.with(w)[1].now == "big"
+}
+
+test "how hard a model can think goes with the model" {
+    let k = Known {}
+    k.learn(usual(), true, 5)
+    let small = usual()
+    small[1].now = "small"
+    let _ = try small.remove(2)
+    k.learn(small, false, 9)
+    // What it uses by itself stays what it said first.
+    assert k.seen == 5 && k.offers[1].now == "big"
+    let w: Map<str, str> = Map.new()
+    let _ = w.insert("model", "small")
+    assert tools_of(k.with(w), "x", "").len() == 2
+    let _ = w.insert("model", "big")
+    let _ = w.insert("effort", "high")
+    assert tools_of(k.with(w), "x", "")[1].label == "The high effort"
+}
+
+test "an agent is set up before it hears its task" {
+    let a = fresh()
+    let _ = a.rec.picks.insert("model", "small")
+    let _ = a.rec.picks.insert("mode", "gone")
+    let _ = a.rec.picks.insert("effort", "high")
+    let _ = a.hear("{\"id\":1,\"result\":{}}", 10)
+    let _ = sent(mut a)
+    let _ = a.hear("{\"id\":2,\"result\":{\"sessionId\":\"s\",${as_answer(usual()[0..3].to_vec())}}}", 11)
+    assert a.phase is .Starting && a.out.len() == 1 && a.out[0].contains("\"small\"")
+    // With that model it can't be told how hard to think, and there's no such mode any more.
+    let less = usual()[0..2].to_vec()
+    less[1].now = "small"
+    let _ = sent(mut a)
+    let _ = a.hear("{\"id\":3,\"result\":{${as_answer(less)}}}", 12)
+    assert sent(mut a) == ["session/prompt"] && a.phase is .Working && !a.rec.picks.contains("mode")
+    assert a.rec.talks[0].items.any { i => i.kind == "note" && i.text.contains("no longer offers") }
+}
+
+test "a pick goes to an agent that runs, waits for one that doesn't, and comes back when it's turned down" {
+    let a = started()
+    a.settings = usual()
+    let _ = sent(mut a)
+    a.pick_setting("mode", "edits")
+    assert sent(mut a) == ["session/set_config_option"] && a.rec.picks.get("mode")? == "edits" && a.settings[0].now == "edits"
+    let _ = a.hear("{\"id\":4,\"error\":{\"code\":-32602,\"message\":\"Not now\"}}", 12)
+    assert a.settings[0].now == "ask" && a.phase is .Working
+    a.phase = .Off
+    a.pick_setting("model", "small")
+    assert a.out.is_empty() && a.settings[1].now == "small" && a.rec.picks.get("model")? == "small"
+    // A plan that's done changes the mode, and that's how the task goes on.
+    let b = started()
+    b.settings = usual()
+    let _ = b.rec.picks.insert("mode", "edits")
+    let _ = b.hear(news("s", "\"sessionUpdate\":\"current_mode_update\",\"currentModeId\":\"ask\""), 13)
+    assert b.rec.picks.get("mode")? == "ask"
+}
+
+test "an agent is asked what it offers, once, and the form shows it" {
+    provide { std.sys.MemFs } {
+        let s = State { home: "/h", now: 100_000 }
+        s.form.kind = "Pretend"
+        s.asking = true
+        let p = Agent { rec: Record { id: PROBE, kind: "Pretend", copy: "/h", talks: [Talk { name: "Pretend" }] } }
+        p.wake(1)
+        let _ = sent(mut p)
+        let _ = p.hear("{\"id\":1,\"result\":{}}", 1)
+        let _ = p.hear("{\"id\":2,\"result\":{\"sessionId\":\"s\",${as_answer(usual()[0..3].to_vec())}}}", 1)
+        assert p.phase is .Idle
+        if p.news is .Some((list, fresh)) { s.note_down("Pretend", list, fresh) }
+        assert form_field(s.form).tools.len() == 3 && recall("/h").of("Pretend").seen == 100_000
+        // It never hears a task.
+        assert !(sent(mut p).any { m => m == "session/prompt" })
+    }
+}

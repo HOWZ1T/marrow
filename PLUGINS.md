@@ -178,7 +178,9 @@ Paths are full, with `/` between folders. Lines and columns count from 1, and co
 - **A button** can have an `icon` in place of its label, and `on` when it's the choice in use.
 - **A field** has `hint` and `run`. Enter sends what's typed as `arg`. In a tab it's a box that grows with its text:
   Shift+Enter starts a new line, `label` names its button, `buttons` adds others, `text` is what it starts out with, and
-  `cancel` is what Escape runs. With `busy: true` a light runs along its edge. While `run` stays the same, what's typed stays too.
+  `cancel` is what Escape runs. `tools` are quieter buttons at its bottom left, and one with `choices` opens them as a menu: each has a
+  `label`, a `tip` beside it, `run` and `arg`, and `on` for the one in use. `meters` have a `label`, a `share` from 0 to 1, a `tone` and
+  a `tip`. With `busy: true` a light runs along its edge. While `run` stays the same, what's typed stays too.
 - **Work** is a list of rows. One without an `indent` is a piece of work: a `call` dot says it's going on, and a `warn` or
   `bad` dot that it waits for the user, which the number on the project counts. Rows with an `indent` belong to the one above.
   When two plugins list a piece with the same `id`, it's one row: the first plugin's, with what waits in the other added once

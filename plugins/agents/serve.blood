@@ -29,7 +29,17 @@ pub struct State {
     unfolded: Set<str> = Set.new()
     /// It hears the time every second, because a clock on the page goes on.
     quick: bool = false
+    /// An agent that's only asked what it has to choose from, and since when it hasn't been needed.
+    probe: Option<Agent> = .None
+    /// The page with the defaults is open, as far as anyone knows.
+    fixing: bool = false
 }
+
+/// The name of the program that's only asked.
+const PROBE: str = "probe"
+
+/// What an agent offers is asked again after this long, in seconds, since new models come out.
+const STALE: i64 = 86_400
 
 pub fn serve() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
     let port = hemogen_plugin.Port.new()
@@ -77,16 +87,19 @@ pub fn State.hear(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.A
             for i in 0..s.list.len() {
                 s.list[i].left_off()
                 s.list[i].tools = s.me.clone()
+                s.dress(i)
             }
             let out = commands()
             out.push(hemogen_plugin.Act { verb: "tick" })
             s.show_work(mut out)
             out
         }
+        "said" | "ended" if e.id == PROBE => s.hear_probe(e)
         "said" => {
             let i = s.find(e.id) ?? return []
             let soon = false
             for line in e.text.split("\n") { if !line.is_empty() && s.list[i].hear(line, s.now) { soon = true } }
+            s.learn(i)
             let out = s.post(i)
             s.report(i, mut out)
             s.stale = true
@@ -121,6 +134,7 @@ fn commands() -> Vec<hemogen_plugin.Act> {
         hemogen_plugin.Act { verb: "command", id: "agents.new", title: "New agent", keys: "Ctrl+Shift+A", menu: "Agents" }
         hemogen_plugin.Act { verb: "command", id: "agents.list", title: "Show the agents", menu: "Agents" }
         hemogen_plugin.Act { verb: "command", id: "agents.next", title: "Go to an agent that needs you", keys: "Ctrl+Alt+A", menu: "Agents" }
+        hemogen_plugin.Act { verb: "command", id: "agents.defaults", title: "Choose defaults for new tasks", menu: "Agents" }
         hemogen_plugin.Act { verb: "command", id: "agents.now", title: "Send what waits now", keys: "Ctrl+Shift+Enter", menu: "Agents" }
         // For the review plugin, before it deletes a copy.
         hemogen_plugin.Act { verb: "command", id: "agents.release" }
@@ -200,12 +214,14 @@ fn State.tick(mut s: State) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs, std.s
     }
     s.stale = false
     s.pace(mut out)
+    if s.probe is .Some(p) && (p.phase is .Idle | .Off) && s.now - p.rested > 90 { s.end_probe(mut out) }
     // Installing an agent takes a while, and the form should notice by itself.
     if s.asking && s.form.chosen() is .Some(k) && s.form.kinds[k].found.is_empty() {
         s.form.kinds = kinds(s.config)
         if !s.form.kinds[k].found.is_empty() {
             s.form.why = ""
             s.form.busy = ""
+            s.look_up(mut out)
             out.push(s.show_form("refresh"))
             out.push(note("${s.form.kinds[k].name} is ready. Write the task to start it."))
         }
@@ -281,12 +297,16 @@ fn State.obey(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.Act> 
         "agents.new" => {
             s.fill_form(e.projects)
             s.asking = true
+            s.form.picks = Map.new()
+            s.look_up(mut out)
             out.push(s.show_form("show"))
         }
         "agents.kind" => {
             s.form.kind = e.arg.clone()
             s.form.busy = ""
             s.form.why = ""
+            s.form.picks = Map.new()
+            s.look_up(mut out)
             out.push(s.show_form("refresh"))
         }
         "agents.project" => {
@@ -387,15 +407,43 @@ fn State.obey(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.Act> 
         "agents.set" => {
             let i = s.find(id) ?? return []
             if parts.len() < 3 { return [] }
-            for k in 0..s.list[i].settings.len() {
-                if s.list[i].settings[k].id != what { continue }
-                let one = s.list[i].settings[k].clone()
-                let n = s.list[i].number(.Set)
-                let line = acp.set(n, s.list[i].rec.talks[0].id, one, parts[2])
-                s.list[i].out.push(line)
-                s.list[i].settings[k].now = parts[2].clone()
-            }
+            let m = recall(s.home)
+            let known = m.of(s.list[i].rec.kind)
+            for q in s.list[i].settings { if q.id == what && !role_of(q).is_empty() { let _ = known.last.insert(role_of(q), parts[2].clone()) } }
+            let _ = m.agents.insert(s.list[i].rec.kind.clone(), move known)
+            m.keep(s.home)
+            s.list[i].pick_setting(what, parts[2])
+            s.keep(i)
             s.after(i, mut out)
+        }
+        // For the task that's being written: a setting, and a choice.
+        "agents.wish" => {
+            if parts.len() < 3 { return [] }
+            for q in s.form.known.with(s.form.known.wishes(s.form.picks)) { if q.id == what && !role_of(q).is_empty() { let _ = s.form.picks.insert(role_of(q), parts[2].clone()) } }
+            // How hard a model can think is only known once it was in use.
+            if s.form.picks.contains("model") && !s.form.known.efforts.contains(s.form.picks.get("model") ?? "") {
+                if s.probe is .None { s.start_probe(s.form.kind.clone(), mut out) } else { s.ask_effort(mut out) }
+            }
+            out.push(s.show_form("refresh"))
+        }
+        "agents.defaults" => {
+            s.fixing = true
+            out.push(s.show_defaults("show"))
+        }
+        "agents.ask-around" => {
+            s.start_probe(e.arg.clone(), mut out)
+            out.push(s.show_defaults("refresh"))
+        }
+        "agents.fix" => {
+            if parts.len() < 3 { return [] }
+            let m = recall(s.home)
+            let known = m.of(id)
+            if parts[2].is_empty() { let _ = known.fixed.remove(what) } else { let _ = known.fixed.insert(what.clone(), parts[2].clone()) }
+            let _ = m.agents.insert(id.clone(), move known)
+            m.keep(s.home)
+            if s.form.kind == id { s.form.known = m.of(id) }
+            out.push(s.show_defaults("refresh"))
+            if s.asking { out.push(s.show_form("refresh")) }
         }
         "agents.sign-in" => {
             let i = s.find(id) ?? return []
@@ -527,6 +575,14 @@ fn State.start(mut s: State, task: str, mut out: Vec<hemogen_plugin.Act>) needs 
     for q in p.places() { if q.root != p.root { rec.more.push(Place { root: q.root.clone(), id: p.id.clone(), copy: p.copy_of(q) }) } }
     let id = rec.id.clone()
     if s.form.contract { let _ = hemogen.review.save_contract(s.store, p.id, hemogen.review.Contract { stage: "asked" }) }
+    // What you picked for this task is what you picked last.
+    let m = recall(s.home)
+    let known = m.of(rec.kind)
+    for r in ROLES { if s.form.picks.get_view(r.0) is .Some(want) { let _ = known.last.insert(r.0.clone(), want.to_owned()) } }
+    rec.picks = known.wishes(s.form.picks)
+    let _ = m.agents.insert(rec.kind.clone(), move known)
+    m.keep(s.home)
+    s.end_probe(mut out)
     s.list.insert(0, Agent { rec: move rec, queue: [if s.form.contract { "$task\n\n${hemogen.review.contract_ask()}" } else { task.clone() }], tools: s.me.clone() }) catch { _ => return }
     if (try std.sys.Fs.make_dir_all(s.home)).is_ok() { let _ = try std.sys.write_text("${s.home}/last", "${s.form.kind}${if s.form.contract { "\ncontract" } else { "" }}") }
     s.launch(0, mut out)
@@ -540,6 +596,95 @@ fn State.start(mut s: State, task: str, mut out: Vec<hemogen_plugin.Act>) needs 
     s.show_work(mut out)
     out.push(hemogen_plugin.Act { verb: "run", run: "panel.reveal", arg: "agents" })
     out.push(note(""))
+}
+
+// ---- what there is to choose ----
+
+/// Give an agent that isn't running what it had to choose from, so that you can before it runs.
+fn State.dress(mut s: State, i: u64) needs { std.sys.Fs } {
+    if s.list[i].settings.is_empty() { s.list[i].settings = recall(s.home).of(s.list[i].rec.kind).with(s.list[i].rec.picks) }
+}
+
+/// Keep what an agent said it has to choose from.
+fn State.learn(mut s: State, i: u64) needs { std.sys.Fs } {
+    if std.mem.take(mut s.list[i].news) is .Some((list, fresh)) { s.note_down(s.list[i].rec.kind.clone(), list, fresh) }
+}
+
+fn State.note_down(mut s: State, kind: str, list: Vec<acp.Setting>, fresh: bool) needs { std.sys.Fs } {
+    if list.is_empty() { return }
+    let m = recall(s.home)
+    let known = m.of(kind)
+    known.learn(list, fresh, s.now)
+    if s.form.kind == kind { s.form.known = known.clone() }
+    let _ = m.agents.insert(kind.clone(), move known)
+    m.keep(s.home)
+}
+
+fn State.show_defaults(s: State, verb: str) -> hemogen_plugin.Act needs { std.sys.Fs, std.sys.Env } {
+    let asked = if s.probe is .Some(p) && p.phase is .Starting { p.rec.kind.clone() } else { "" }
+    hemogen_plugin.Act { verb: verb.clone(), id: "agent-defaults", title: "Defaults for new tasks", blocks: defaults_page(kinds(s.config), recall(s.home), asked) }
+}
+
+/// Get what the agent in the form has to choose from: what's known, and what it says now when that's old.
+fn State.look_up(mut s: State, mut out: Vec<hemogen_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
+    s.form.known = recall(s.home).of(s.form.kind)
+    s.form.looking = false
+    if s.now - s.form.known.seen < STALE && !s.form.known.offers.is_empty() { return }
+    s.start_probe(s.form.kind.clone(), mut out)
+}
+
+/// Start an agent only to ask. It gets no task, no project and no tools, and it works in this plugin's own folder.
+fn State.start_probe(mut s: State, kind: str, mut out: Vec<hemogen_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
+    s.end_probe(mut out)
+    if (try std.sys.Fs.make_dir_all(s.home)).is_err() { return }
+    for k in kinds(s.config) {
+        if k.name != kind || k.found.is_empty() { continue }
+        let run = k.run.clone()
+        run[0] = k.found.clone()
+        out.push(hemogen_plugin.Act { verb: "program", id: PROBE, args: move run, path: s.home.clone() })
+        let p = Agent { rec: Record { id: PROBE, kind: kind.clone(), copy: s.home.clone(), talks: [Talk { name: kind.clone() }] } }
+        p.wake(s.now)
+        for l in std.mem.take(mut p.out) { out.push(hemogen_plugin.Act { verb: "send", id: PROBE, text: l.clone() }) }
+        s.probe = .Some(move p)
+        s.form.looking = s.form.kind == kind
+        return
+    }
+}
+
+fn State.end_probe(mut s: State, mut out: Vec<hemogen_plugin.Act>) {
+    if std.mem.take(mut s.probe) is .Some(_) { out.push(hemogen_plugin.Act { verb: "stop", id: PROBE }) }
+    s.form.looking = false
+}
+
+/// Have the one that's asked use the model you picked, to see how hard that can think.
+fn State.ask_effort(mut s: State, mut out: Vec<hemogen_plugin.Act>) {
+    let model = s.form.picks.get("model") ?? return
+    let .Some(p) = std.mem.take(mut s.probe) else { return }
+    if p.rec.kind == s.form.kind && p.phase is .Idle {
+        for i in 0..p.settings.len() { if role_of(p.settings[i]) == "model" && offers_it(p.settings[i], model) && p.settings[i].now != model { p.change(i, model) } }
+        p.rested = s.now
+        for l in std.mem.take(mut p.out) { out.push(hemogen_plugin.Act { verb: "send", id: PROBE, text: l.clone() }) }
+    }
+    s.probe = .Some(move p)
+}
+
+/// Something from the one that's only asked. It may have been ended while this was on its way.
+fn State.hear_probe(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs, std.sys.Env } {
+    let .Some(p) = std.mem.take(mut s.probe) else { return [] }
+    let out: Vec<hemogen_plugin.Act> = []
+    if e.on == "ended" { p.gone(e.text, s.now) } else { for line in e.text.split("\n") { if !line.is_empty() { let _ = p.hear(line, s.now) } } }
+    let kind = p.rec.kind.clone()
+    let done = p.phase is .Off
+    if std.mem.take(mut p.news) is .Some((list, fresh)) { s.note_down(kind, list, fresh) }
+    for l in std.mem.take(mut p.out) { out.push(hemogen_plugin.Act { verb: "send", id: PROBE, text: l.clone() }) }
+    if !(p.phase is .Starting) { s.form.looking = false }
+    let idle = p.phase is .Idle
+    s.probe = .Some(move p)
+    // It wants a sign-in, or it couldn't start. The task's own tab says so when it gets there.
+    if done { s.end_probe(mut out) } else if idle && s.form.kind == kind && s.form.picks.contains("model") && !s.form.known.efforts.contains(s.form.picks.get("model") ?? "") { s.ask_effort(mut out) }
+    if s.asking { out.push(s.show_form("refresh")) }
+    if s.fixing { out.push(s.show_defaults("refresh")) }
+    out
 }
 
 // ---- the list of agents ----

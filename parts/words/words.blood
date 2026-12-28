@@ -52,3 +52,11 @@ pub fn short_path(user: str, path: str) -> str {
 
 /// Text that takes up at most so many letters.
 pub fn shorten(s: str, most: u64) -> str { if s.len() <= most { s.clone() } else { "${s[0..s.floor_char_boundary(most - 1)]}\u{2026}" } }
+
+/// Text on one line, cut after a whole word when it's longer than `most`.
+pub fn short_of(text: str, most: u64) -> str {
+    let one = text.split("\n")[0].trim()
+    if one.len() <= most { return one }
+    let cut = one[0..one.floor_char_boundary(most)].clone()
+    "${cut[0..(cut.rfind(" ") ?? cut.len())]}\u{2026}"
+}

@@ -82,6 +82,8 @@ pub enum Msg {
     /// A right press on a tab, on the code at a line and a cell, or on something a page can run. Places are in the window.
     TabMenu { tab: u64, x: f32, y: f32 }
     CodeMenu { line: u64, cell: u64, x: f32, y: f32 }
+    /// A press on one of the box's tools that has choices, whose lower edge is `tall` below `y`.
+    ToolMenu { tool: u64, x: f32, y: f32, tall: f32 }
     PageMenu { run: str, arg: str, x: f32, y: f32 }
     /// Run a command by name. `owner` is the plugin whose page or button it came from.
     /// One with a `confirm` text needs a second press.

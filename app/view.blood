@@ -310,6 +310,7 @@ fn from_editor(move m: editor.Msg, defs: u64) -> Msg {
         .Send => .Send
         .TabMenu { tab, x, y } => .Right { on: .Tab(tab), x, y }
         .CodeMenu { line, cell, x, y } => .Right { on: .Code { line, cell }, x, y }
+        .ToolMenu { tool, x, y, tall } => .Right { on: .Tool { tool, tall }, x, y }
         .PageMenu { run, arg, x, y } => .Right { on: .Link { run, arg }, x, y }
         other => .Edit(move other)
     }

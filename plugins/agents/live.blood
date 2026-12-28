@@ -44,6 +44,12 @@ pub struct Agent {
     /// What you said that it hasn't been told yet.
     queue: Vec<str> = []
     settings: Vec<acp.Setting> = []
+    /// What's still to be set before it hears its task, by role.
+    wants: Vec<(str, str)> = []
+    /// Settings that nobody has kept yet, and whether they're from before anything was picked. And how they were before the
+    /// last change, in case it turns that down.
+    news: Option<(Vec<acp.Setting>, bool)> = .None
+    before: Vec<acp.Setting> = []
     out: Vec<str> = []
     /// Requests without an answer yet, and the number for the next one.
     asked: Map<u64, Asked> = Map.new()
@@ -277,7 +283,11 @@ fn Agent.answered(mut a: Agent, what: Asked, v: std.json.Value, now: i64) {
         }
         .Set => {
             let next = acp.read_settings(v)
-            if !next.is_empty() { a.settings = move next }
+            if !next.is_empty() {
+                a.settings = next.clone()
+                a.news = .Some((move next, false))
+            }
+            if a.phase is .Starting && !a.next_want() { a.set_off(now) }
         }
         .SignIn => {
             a.locked = false
@@ -364,6 +374,61 @@ fn Agent.steered(mut a: Agent, went: bool, now: i64) {
 fn Agent.ready(mut a: Agent, v: std.json.Value, now: i64) {
     a.replays = false
     a.settings = acp.read_settings(v)
+    a.news = .Some((a.settings.clone(), true))
+    a.wants = []
+    for r in ROLES { if a.rec.picks.get_view(r.0) is .Some(want) { a.wants.push((r.0.clone(), want.to_owned())) } }
+    if !a.next_want() { a.set_off(now) }
+}
+
+/// Ask for the next of what you want it to use. Returns false when there's nothing left to ask for.
+fn Agent.next_want(mut a: Agent) -> bool {
+    while !a.wants.is_empty() {
+        let (role, want) = a.wants[0].clone()
+        let _ = try a.wants.remove(0)
+        for i in 0..a.settings.len() {
+            if role_of(a.settings[i]) != role || a.settings[i].now == want { continue }
+            if !offers_it(a.settings[i], want) {
+                // A mode or a model can go away with a new version. How hard to think is up to the model.
+                if role != "effort" { a.note("${a.name()} no longer offers what this task used, so it goes on with ${name_of(a.settings[i])}.") }
+                let _ = a.rec.picks.remove(role)
+                continue
+            }
+            a.change(i, want)
+            return true
+        }
+    }
+    false
+}
+
+/// Set one of its settings.
+fn Agent.change(mut a: Agent, i: u64, to: str) {
+    a.before = a.settings.clone()
+    let one = a.settings[i].clone()
+    let id = a.number(.Set)
+    a.out.push(acp.set(id, a.rec.talks[0].id, one, to))
+    a.settings[i].now = to.clone()
+}
+
+/// You picked something. It counts for this task from here on, also when it isn't running.
+fn Agent.pick_setting(mut a: Agent, id: str, to: str) {
+    for i in 0..a.settings.len() {
+        if a.settings[i].id != id || a.settings[i].now == to { continue }
+        let role = role_of(a.settings[i])
+        if !role.is_empty() { let _ = a.rec.picks.insert(role.clone(), to.clone()) }
+        a.dirty = true
+        match a.phase {
+            .Idle | .Working => a.change(i, to)
+            _ => {
+                a.settings[i].now = to.clone()
+                if a.phase is .Starting && !role.is_empty() { a.wants.push((role.clone(), to.clone())) }
+            }
+        }
+        return
+    }
+}
+
+/// Everything is as it should be, so it can hear what you have to say.
+fn Agent.set_off(mut a: Agent, now: i64) {
     a.phase = .Idle
     a.rested = now
     a.rec.talks[0].state = "idle"
@@ -416,7 +481,12 @@ fn Agent.rest(mut a: Agent, why: str, now: i64) {
 const NEEDS_SIGN_IN: i64 = -32000
 
 fn Agent.refused(mut a: Agent, what: Asked, code: i64, message: str, now: i64) {
-    if what is .Set { return }
+    if what is .Set {
+        a.settings = a.before.clone()
+        a.note("${a.name()} turned that setting down${if message.is_empty() { "" } else { ": $message" }}")
+        if a.phase is .Starting && !a.next_want() { a.set_off(now) }
+        return
+    }
     if what is .Steer {
         // It said that it could, and can't. From now on it's stopped for it.
         a.steers = false
@@ -491,12 +561,25 @@ fn Agent.updated(mut a: Agent, session: str, what: acp.Update, now: i64) -> bool
                 a.rec.talks[k].items.push(Item { kind: "told", id: id.clone(), text: cut(text) })
             }
         }
-        .Settings(list) => if k == 0 { a.settings = list.clone() }
-        .Mode(m) => if k == 0 { for i in 0..a.settings.len() { if a.settings[i].id.is_empty() { a.settings[i].now = m.clone() } } }
+        .Settings(list) => if k == 0 {
+            a.settings = list.clone()
+            a.news = .Some((list.clone(), false))
+            a.went_over()
+        }
+        .Mode(m) => if k == 0 {
+            for i in 0..a.settings.len() { if role_of(a.settings[i]) == "mode" && offers_it(a.settings[i], m) { a.settings[i].now = m.clone() } }
+            a.went_over()
+        }
         .Used { used: _, size: _, cost } => if k == 0 && !cost.is_empty() { a.rec.cost = cost.clone() }
         .Heard { .. } | .Title(_) | .Other => return false
     }
     true
+}
+
+/// It changed a setting itself, as when a plan is done. Then that's how this task goes on.
+fn Agent.went_over(mut a: Agent) {
+    if a.phase is .Starting { return }
+    for s in a.settings { if !role_of(s).is_empty() && a.rec.picks.contains(role_of(s)) { let _ = a.rec.picks.insert(role_of(s), s.now.clone()) } }
 }
 
 fn Talk.grow(mut t: Talk, id: str, text: str) { for i in 0..t.items.len() { if t.items[i].kind == "told" && t.items[i].id == id { t.items[i].text.push(text) } } }

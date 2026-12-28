@@ -243,3 +243,30 @@ test "the strip above the box makes it taller, that's kept, and two presses fit 
         assert r.held.app.desk.editor.box_tall == 0.0
     }
 }
+
+test "a tool of the box opens its choices above it, and a pick goes to the plugin" {
+    provide { std.sys.MemFs } {
+        let r = box_rig(1)
+        let asks: Vec<Ask> = []
+        let t = tab("refresh")
+        if t.field.clone() is .Some(old) {
+            let f = old.clone()
+            f.tools = [hemogen_plugin.Button { label: "Big", run: "", tip: "Model: Big", choices: [hemogen_plugin.Button { label: "Big", run: "x.set", arg: "big", on: true }, hemogen_plugin.Button { label: "Small", run: "x.set", arg: "small", tip: "Quick" }] }]
+            f.meters = [hemogen_plugin.Meter { label: "5h 40%", share: .Some(0.4), tip: "Resets soon" }]
+            t.field = .Some(move f)
+        }
+        r.held.app.take(0, t, mut asks)
+        r.scene.invalidate()
+        r.frame()
+        let at = r.scene.rect_of(code_id()) ?? ui.Rect.zero()
+        let y = at.y + at.h - 20.0
+        r.send(.Down { x: at.x + 20.0, y })
+        r.send(.Up { x: at.x + 20.0, y })
+        assert r.held.app.context is .Some(c) && c.items.len() == 2 && c.items[0].on == .Some(true) && c.items[1].about == "Quick" && c.tall > 0.0
+        r.held.app.desk.outbox = []
+        update(mut r.held.app, .Context(.Pick { menu: 0, item: 1 }), mut asks)
+        assert r.held.app.desk.outbox.len() == 1 && r.held.app.desk.outbox[0].1.contains("\"arg\":\"small\"")
+        // What's typed is still there.
+        assert box_of(r).buf.to_text() == "row 0"
+    }
+}

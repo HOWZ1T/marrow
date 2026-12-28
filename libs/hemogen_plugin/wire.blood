@@ -55,6 +55,10 @@ pub struct Button {
     @std.Json(omit_empty: true) pub icon: str = ""
     /// It's the choice in use, among several.
     pub on: bool = false
+    /// For the `tools` of a box: a press opens these as a menu, with a mark at the one that's `on` and its `tip` beside it.
+    @std.Json(omit_empty: true) pub choices: Vec<Button> = []
+    /// The color of its label, for `tools`. See `Act.tone`.
+    @std.Json(omit_empty: true) pub tone: str = ""
     /// What to say about it when the pointer rests on it. Without this, it's what the command is called, and its key.
     @std.Json(omit_empty: true) pub tip: str = ""
 }
@@ -108,6 +112,22 @@ pub struct Field {
     @std.Json(omit_empty: true) pub cancel: str = ""
     /// More buttons beside it.
     @std.Json(omit_empty: true) pub buttons: Vec<Button> = []
+    /// For a tab's box: quieter buttons at the other end, for settings that go with what's typed.
+    @std.Json(omit_empty: true) pub tools: Vec<Button> = []
+    /// For a tab's box: how much of something is used up.
+    @std.Json(omit_empty: true) pub meters: Vec<Meter> = []
+}
+
+/// How much of something is used up, in a few letters and a small bar.
+@derive(std.Json)
+pub struct Meter {
+    pub label: str
+    /// From 0 to 1. Without it there's no bar.
+    pub share: Option<f64> = .None
+    /// See `Act.tone`.
+    @std.Json(omit_empty: true) pub tone: str = ""
+    /// What the pointer resting on it says. A line break starts a new line.
+    @std.Json(omit_empty: true) pub tip: str = ""
 }
 
 /// A mark beside lines of a file, or on a file's name in the tree when `line` is 0.

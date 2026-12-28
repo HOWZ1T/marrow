@@ -46,8 +46,11 @@ review: see [Several projects](agent-review.md#several-projects).
 - The box at the foot of the tab takes as much text as you like: `Shift+Enter` starts a new line, and longer text scrolls. Drag the
   line above it to make it taller, for every such box and the next time too. Two presses on that line fit it to its text again.
 - Each step shows as a line. One with an arrow folds out to show the change or the output.
-- Press the line under the title for the agent's own settings, such as its model and what it may do without asking. Hemogen
-  starts it with whatever the agent uses by itself.
+- **The model, the effort and the permission mode** are at the bottom left of the box. A change counts from there on, also while the
+  agent works. A new task starts with what you used last, and you can change it in **New agent** before it starts. To
+  always start with the same, use **Choose defaults** in **Settings**. A mode that lets the agent do anything without asking shows
+  in the warning color. Hemogen starts an agent once a day, without a task or a project, to ask what it has to offer.
+- If an agent has other settings, pressing the line under the title shows them.
 - What you send while it works waits until its turn is over. **Send now** beside a waiting message, or `Ctrl+Shift+Enter`, gives it
   to the agent right away: it takes that in at its next step and works on. Claude Code, Codex and Gemini can all do this. While
   Gemini waits for your answer to something, it gets the message right after that. An agent that can't is stopped, and goes on

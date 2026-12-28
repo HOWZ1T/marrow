@@ -168,7 +168,6 @@ fn status_line(a: Agent, k: u64, look: Look, now: i64) -> page.Block {
         let all = hemogen.review.leaf(a.rec.root)
         for m in a.rec.more { all.push(", ${hemogen.review.leaf(m.root)}") }
         words.push("In a copy of $all")
-        for s in a.settings { if s.kind == "mode" { words.push(name_of(s)) } }
         if !a.rec.cost.is_empty() { words.push(a.rec.cost.clone()) }
     } else {
         words.push(if t.state == "running" { "Working for ${span(now - t.from)}" } else if t.state == "asks" { "Needs you" } else if t.state == "stopped" { "Stopped" } else { done_in(t) })
@@ -176,7 +175,7 @@ fn status_line(a: Agent, k: u64, look: Look, now: i64) -> page.Block {
     }
     let text: str = ""
     for w in words { text.push(if text.is_empty() { w } else { "  \u{b7}  $w" }) }
-    let more = k == 0 && !a.settings.is_empty()
+    let more = k == 0 && (a.settings.any { s => role_of(s).is_empty() })
     // It turns while the agent is at it, and calls when it needs you.
     let asks = t.state == "asks" || (k == 0 && !a.waits.is_empty())
     let live = asks || (t.state == "running" && a.phase is .Working | .Starting)
@@ -191,6 +190,8 @@ fn name_of(s: acp.Setting) -> str {
 /// The agent's own settings, such as its model and what it may do without asking.
 fn settings_of(a: Agent, mut out: Vec<page.Block>) {
     for s in a.settings {
+        // Those three are in the box.
+        if !role_of(s).is_empty() { continue }
         let about: str = ""
         for c in s.choices { if c.id == s.now { about = c.about.clone() } }
         out.push(page.Block { kind: "text", spans: [page.Span { text: s.name.clone(), bold: true }, say(if about.is_empty() { "" } else { "  $about" })] })
@@ -322,7 +323,7 @@ fn field_of(a: Agent) -> hemogen_plugin.Field {
     let hint = if a.wants_words() is .Some(_) { "Your answer" } else if busy { "Add something for when it's done with this" } else { "Reply to ${a.name()}" }
     let more: Vec<hemogen_plugin.Button> = []
     if busy { more.push(hemogen_plugin.Button { label: if a.stopping { "End it now" } else { "Stop" }, run: "agents.stop", arg: a.rec.id.clone() }) }
-    hemogen_plugin.Field { hint, run: "agents.say/${a.rec.id}", label: "Send", busy: busy && a.waits.is_empty(), buttons: move more }
+    hemogen_plugin.Field { hint, run: "agents.say/${a.rec.id}", label: "Send", busy: busy && a.waits.is_empty(), buttons: move more, tools: tools_of(a.settings, "agents.set", a.rec.id) }
 }
 
 // ---- starting one ----
@@ -339,6 +340,10 @@ pub struct Form {
     why: str = ""
     /// What it's busy with: copying, or waiting for something to be installed.
     busy: str = ""
+    /// What it has to choose from, what you picked for this task, and whether it's being asked.
+    known: Known = Known {}
+    picks: Map<str, str> = Map.new()
+    looking: bool = false
 }
 
 fn Form.chosen(f: Form) -> Option<u64> {
@@ -374,4 +379,4 @@ fn form_page(f: Form) -> Vec<page.Block> {
     out
 }
 
-fn form_field(f: Form) -> hemogen_plugin.Field { hemogen_plugin.Field { hint: "What should it do?", run: "agents.start", label: "Start", busy: !f.busy.is_empty() } }
+fn form_field(f: Form) -> hemogen_plugin.Field { hemogen_plugin.Field { hint: "What should it do?", run: "agents.start", label: "Start", busy: !f.busy.is_empty(), tools: tools_of(f.known.with(f.known.wishes(f.picks)), "agents.wish", "new"), meters: if f.looking && f.known.offers.is_empty() { [hemogen_plugin.Meter { label: "Asking which models it has" }] } else { [] } } }

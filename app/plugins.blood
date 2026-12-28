@@ -135,7 +135,11 @@ pub fn App.take(mut a: App, i: u64, act: hemogen_plugin.Act, mut asks: Vec<Ask>)
     if a.desk.editor.take(i, act) {
         if act.verb == "edit" { a.desk.armed = "" }
         // A tab that comes to the front is there to be read and typed in.
-        if act.verb == "show" { a.take_keys() }
+        if act.verb == "show" {
+            a.take_keys()
+            // Settings can lead to a page of a plugin's.
+            if !a.desk.project.root.is_empty() { a.home = .None }
+        }
         a.rebuild()
         return
     }

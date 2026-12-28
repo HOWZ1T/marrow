@@ -1,0 +1,174 @@
+/// What there is to choose for an agent: its model, how hard it thinks, and what it may do without asking. Agents only say
+/// so once they run, so this keeps what each offered last, what you picked last, and what you want every new task to start with.
+namespace hemogen.agents
+
+/// The three that have a place in the box, in the order they're set: what a model can do comes after which one it is.
+const ROLES: [(str, str); 3] = [("model", "Model"), ("effort", "Effort"), ("mode", "Permissions")]
+
+/// Which of the three a setting is, or nothing for any other.
+fn role_of(s: acp.Setting) -> str {
+    if s.flag { return "" }
+    match s.kind {
+        "model" => "model"
+        "thought_level" => "effort"
+        "mode" => "mode"
+        "" => if s.id == "model" { "model" } else if s.id == "mode" { "mode" } else if s.id.contains("effort") || s.id.contains("reasoning") || s.id.contains("thought") { "effort" } else { "" }
+        _ => ""
+    }
+}
+
+fn offers_it(s: acp.Setting, value: str) -> bool { s.choices.any { c => c.id == value } }
+
+@derive(std.Json)
+pub struct Known {
+    /// What it had to choose from, with what it uses by itself.
+    pub offers: Vec<acp.Setting> = []
+    /// How hard each model can think, for the models that were in use once. One that can't has no choices.
+    pub efforts: Map<str, acp.Setting> = Map.new()
+    /// By role: what you picked last, and what every new task starts with instead.
+    pub last: Map<str, str> = Map.new()
+    pub fixed: Map<str, str> = Map.new()
+    /// When it was last asked, in seconds since 1970.
+    pub seen: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Memory { pub agents: Map<str, Known> = Map.new() }
+
+fn Memory.of(m: Memory, kind: str) -> Known { m.agents.get(kind) ?? Known {} }
+
+fn memory_file(home: str) -> str { "$home/choices.json" }
+
+/// It's read anew each time, since every open project has this plugin to itself.
+fn recall(home: str) -> Memory needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(memory_file(home)) ?? return Memory {}
+    (try std.json.decode<Memory>(text)).ok() ?? Memory {}
+}
+
+fn Memory.keep(m: Memory, home: str) needs { std.sys.Fs } {
+    if home.is_empty() || (try std.sys.Fs.make_dir_all(home)).is_err() { return }
+    let path = memory_file(home)
+    if (try std.sys.write_text("$path.new", std.json.encode(m))).is_ok() { let _ = try std.sys.Fs.rename("$path.new", path) }
+}
+
+/// What a new task starts with, as far as you have a say in it.
+fn Known.wishes(k: Known, picks: Map<str, str>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for r in ROLES {
+        let want = picks.get(r.0) ?? k.fixed.get(r.0) ?? k.last.get(r.0) ?? continue
+        let _ = out.insert(r.0.clone(), move want)
+    }
+    out
+}
+
+/// What it has to choose from once `picks` are in use.
+fn Known.with(k: Known, picks: Map<str, str>) -> Vec<acp.Setting> {
+    let out = k.offers.clone()
+    let model: str = ""
+    for i in 0..out.len() {
+        let want = picks.get(role_of(out[i])) ?? ""
+        if offers_it(out[i], want) { out[i].now = move want }
+        if role_of(out[i]) == "model" { model = out[i].now.clone() }
+    }
+    if k.efforts.get_view(model) is .Some(e) {
+        out.retain { s => role_of(s) != "effort" }
+        if !e.choices.is_empty() {
+            let mine = e.to_owned()
+            let want = picks.get("effort") ?? ""
+            if offers_it(mine, want) { mine.now = move want }
+            out.push(move mine)
+        }
+    }
+    out
+}
+
+/// Take in what an agent has to choose from. `fresh` is before anything was picked, so that shows what it uses by itself.
+fn Known.learn(mut k: Known, list: Vec<acp.Setting>, fresh: bool, now: i64) {
+    if list.is_empty() { return }
+    if fresh || k.offers.is_empty() {
+        k.offers = list.clone()
+        k.seen = now
+    }
+    let model: str = ""
+    let effort = acp.Setting { id: "", name: "", now: "" }
+    for s in list {
+        if role_of(s) == "model" { model = s.now.clone() }
+        if role_of(s) == "effort" { effort = s.clone() }
+    }
+    if !model.is_empty() { let _ = k.efforts.insert(model, move effort) }
+}
+
+/// The agent may do anything in this mode, without asking.
+fn is_bold(id: str) -> bool { let t = id.replace("-", "").replace("_", ""); t.contains("bypass") || t.contains("fullaccess") || t.contains("yolo") || t.contains("danger") || t.contains("dontAsk") }
+
+/// What a tool says, where one word out of its list wouldn't be enough.
+fn tool_label(role: str, name: str) -> str {
+    let bare = name.starts_with("Default")
+    match role {
+        "effort" => "$name effort"
+        "model" if bare => "Default model"
+        "mode" if bare => "Default permissions"
+        _ => if name.len() > 30 { "${name[0..name.floor_char_boundary(28)]}\u{2026}" } else { name.clone() }
+    }
+}
+
+/// The three as tools for the box. A press on a choice runs `run` with `before`, the setting and the choice.
+fn tools_of(settings: Vec<acp.Setting>, run: str, before: str) -> Vec<hemogen_plugin.Button> {
+    let out: Vec<hemogen_plugin.Button> = []
+    for r in ROLES {
+        for s in settings {
+            if role_of(s) != r.0 || s.choices.is_empty() { continue }
+            let about: str = ""
+            for c in s.choices { if c.id == s.now { about = c.about.clone() } }
+            let name = name_of(s)
+            out.push(hemogen_plugin.Button {
+                label: tool_label(r.0, name), run: "", tip: if about.is_empty() || about == name { "${r.1}: $name" } else { "${r.1}: $name\n$about" }
+                tone: if r.0 == "mode" && is_bold(s.now) { "warn" } else { "" }
+                choices: s.choices.map { c => hemogen_plugin.Button { label: c.name.clone(), run: run.clone(), arg: "$before\n${s.id}\n${c.id}", on: c.id == s.now, tip: if c.about == c.name { "" } else { c.about.clone() } } }
+            })
+            break
+        }
+    }
+    out
+}
+
+/// The page with what new tasks start with.
+fn defaults_page(list: Vec<Kind>, m: Memory, asking: str) -> Vec<page.Block> {
+    let out: Vec<page.Block> = [
+        page.Block { kind: "heading", level: 2, spans: [say("Defaults for new tasks")] }
+        page.Block { kind: "text", spans: [say("A new task starts with what you used last, unless you fix something here. You can still change it for one task, in the box you write in.")] }
+    ]
+    for k in list {
+        if k.found.is_empty() { continue }
+        let known = m.of(k.name)
+        out.push(page.Block { kind: "heading", level: 3, spans: [say(k.name)] })
+        let have = known.with(known.wishes(Map.new()))
+        if have.is_empty() {
+            if asking == k.name { out.push(page.Block { kind: "step", live: true, mark: "play", tone: "call", spans: [say("Asking it what it has to offer")] }) } else {
+                out.push(page.Block { kind: "text", spans: [say("What it has to choose from isn't known yet.")] })
+                out.push(page.Block { kind: "actions", buttons: [button("Ask it", "agents.ask-around", k.name, false)] })
+            }
+            continue
+        }
+        for r in ROLES {
+            for s in have {
+                if role_of(s) != r.0 || s.choices.is_empty() { continue }
+                let fixed = known.fixed.get(r.0) ?? ""
+                let last = known.last.get(r.0) ?? ""
+                let used: str = ""
+                for c in s.choices { if c.id == last { used = ": ${c.name}" } }
+                out.push(page.Block { kind: "text", spans: [page.Span { text: r.1.clone(), bold: true }] })
+                let row = [button("Last used$used", "agents.fix", "${k.name}\n${r.0}\n", fixed.is_empty())].to_vec()
+                for c in s.choices {
+                    let b = button(c.name, "agents.fix", "${k.name}\n${r.0}\n${c.id}", c.id == fixed)
+                    b.tip = c.about.clone()
+                    row.push(move b)
+                }
+                out.push(page.Block { kind: "actions", buttons: move row })
+                break
+            }
+        }
+    }
+    if out.len() == 2 { out.push(page.Block { kind: "text", spans: [say("No agent is installed yet. New agent says how to get one.")] }) }
+    out
+}

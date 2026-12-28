@@ -42,7 +42,25 @@ pub struct Box {
     pub end: f32
     hits: Vec<Hit>
     buttons: page.Block
+    tools: Vec<Tool>
+    tool_at: Vec<ui.Rect>
+    gauges: Vec<Gauge>
+    gauge_at: Vec<ui.Rect>
 }
+
+/// A quiet button at the left end below the text. One that `opens` has a menu.
+pub struct Tool { pub label: str, pub tone: str = "", pub tip: str = "", pub run: str = "", pub arg: str = "", pub opens: bool = false }
+
+/// How much of something is used, as a few letters and a small bar.
+pub struct Gauge { pub label: str, pub share: Option<f32> = .None, pub tone: str = "", pub tip: str = "" }
+
+const TOOL_SIZE: f32 = 12.5
+const GAUGE_SIZE: f32 = 11.5
+const GAUGE_BAR: f32 = 26.0
+
+fn Gauge.wide(g: Gauge, w: Widths) -> f32 { w.of(g.label, Face { size: GAUGE_SIZE, bold: false, code: false }) + (if g.share is .Some(_) { GAUGE_BAR + 6.0 } else { 0.0 }) }
+
+fn Tool.wide(t: Tool, w: Widths) -> f32 { w.of(t.label, Face { size: TOOL_SIZE, bold: false, code: false }) + (if t.opens { 34.0 } else { 18.0 }) }
 
 fn box_face() -> Face { Face { size: BOX_SIZE, bold: false, code: false } }
 
@@ -89,12 +107,21 @@ fn row_of(rows: Vec<BoxRow>, p: textbuf.Pos) -> u64 {
 
 /// Lay the box out at the foot of a tab `width` by `height`. The `buttons` go below its text at the right, and `@send` is the
 /// run of the one that sends it.
-pub fn lay_box<M>(buf: textbuf.Buffer, stance: Stance, buttons: Vec<page.Span>, width: f32, height: f32, mut v: ui.View<M>) -> Box {
+pub fn lay_box<M>(buf: textbuf.Buffer, stance: Stance, buttons: Vec<page.Span>, tools: Vec<Tool>, gauges: Vec<Gauge>, width: f32, height: f32, mut v: ui.View<M>) -> Box {
     let w = Widths.read(mut v)
     let inner = std.num.max(width - BOX_PAD * 2.0 - 4.0, 60.0)
     let rows = box_rows(buf.lines, inner, w)
     let full = rows.len().to_f32() * BOX_LINE
-    let extra = BOX_GRIP + 4.0 + BOX_FOOT + 6.0
+    let row = page.Block { kind: "actions", buttons: buttons.clone() }
+    let wide = buttons_wide(row, w) - 12.0
+    let left: f32 = 0.0
+    for t in tools { left += t.wide(w) + 2.0 }
+    let used: f32 = 0.0
+    for g in gauges { used += g.wide(w) + 16.0 }
+    // The tools get a row of their own where they don't fit beside the buttons, and the gauges go where there's room.
+    let two = left > 0.0 && left + wide + 12.0 > inner
+    let show = if two { used + wide < inner } else { left + used + wide + 12.0 < inner }
+    let extra = BOX_GRIP + 4.0 + BOX_FOOT * (if two { 2.0 } else { 1.0 }) + 6.0
     let most = std.num.max(height - BOX_ABOVE - extra, BOX_LINE)
     let room = look.clamp_f(if stance.tall > 0.0 { stance.tall - extra } else { look.clamp_f(full, BOX_LEAST.to_f32() * BOX_LINE, BOX_ROWS.to_f32() * BOX_LINE) }, BOX_LINE, most)
     let end = std.num.max(full - room, 0.0)
@@ -109,10 +136,18 @@ pub fn lay_box<M>(buf: textbuf.Buffer, stance: Stance, buttons: Vec<page.Span>, 
     for i in first..last { rows[i].wide = v.measure_text(buf.lines[rows[i].line][rows[i].from..rows[i].to], font) }
     let tall = room + extra
     let y = height - tall
-    let row = page.Block { kind: "actions", buttons: buttons.clone() }
-    let wide = buttons_wide(row, w) - 12.0
-    let out = Box { w: move w, rows: move rows, y, width, height: tall, text_y: y + BOX_GRIP + 4.0, room, top, end, hits: [], buttons: move row }
+    let out = Box { w: move w, rows: move rows, y, width, height: tall, text_y: y + BOX_GRIP + 4.0, room, top, end, hits: [], buttons: move row, tools: tools.clone(), tool_at: [], gauges: if show { gauges.clone() } else { [] }, gauge_at: [] }
     let (places, _) = button_places(out.buttons, inner, out.w)
+    let x = BOX_PAD - 9.0
+    for t in tools {
+        out.tool_at.push(ui.Rect.new(x, height - BOX_FOOT * (if two { 2.0 } else { 1.0 }), t.wide(out.w), BTN_H))
+        x += t.wide(out.w) + 2.0
+    }
+    x = width - BOX_PAD - wide - used
+    for g in out.gauges {
+        out.gauge_at.push(ui.Rect.new(x, height - BOX_FOOT, g.wide(out.w), BTN_H))
+        x += g.wide(out.w) + 16.0
+    }
     for i in 0..places.len() { out.hits.push(Hit { x: width - BOX_PAD - wide + places[i].0, y: height - BOX_FOOT, w: places[i].2, h: BTN_H, run: buttons[i].run.clone(), arg: buttons[i].arg.clone(), tip: buttons[i].tip.clone() }) }
     out
 }
@@ -179,7 +214,24 @@ pub fn paint_box<M>(b: Box, buf: textbuf.Buffer, hint: str, busy: bool, keys: bo
         let pen = Pen { p: p.clone(), back: ui.Color.over_srgb(p.code_bg, p.raised, 0.5), quiet: false, height: b.height }
         paint_buttons(b.buttons, b.hits[0].x, b.hits[0].y - b.y, b.width, b.w, mut pen, mut v)
     }
+    for i in 0..b.tools.len() {
+        let t: view Tool = b.tools[i]
+        let r = b.tool_at[i]
+        look.put(mut v, t.label, r.x + 9.0, r.y - b.y, r.w, BTN_H, if t.tone.is_empty() { p.muted } else { p.named(t.tone) }, ui.Font { line_height: BTN_H, trim_line_height: false, ..look.face(TOOL_SIZE) })
+    }
+    for i in 0..b.gauges.len() {
+        let g: view Gauge = b.gauges[i]
+        let r = b.gauge_at[i]
+        let tone = if g.tone.is_empty() { p.muted } else { p.named(g.tone) }
+        look.put(mut v, g.label, r.x, r.y - b.y, r.w, BTN_H, tone, ui.Font { line_height: BTN_H, trim_line_height: false, ..look.face(GAUGE_SIZE) })
+        if g.share is .Some(s) {
+            let at = r.x + r.w - GAUGE_BAR
+            look.round(mut v, at, r.y - b.y + 11.0, GAUGE_BAR, 4.0, p.text.with_alpha(0.16), 2.0)
+            if s > 0.0 { look.round(mut v, at, r.y - b.y + 11.0, std.num.max(GAUGE_BAR * look.clamp_f(s, 0.0, 1.0), 4.0), 4.0, tone, 2.0) }
+        }
+    }
     let clip = v.style(ui.Style { clip_children: true })
+    for i in 0..b.tools.len() { if b.tools[i].opens { paint_symbol(Symbol { name: "down", x: b.tool_at[i].x + b.tool_at[i].w - 20.0, y: b.tool_at[i].y - b.y + (BTN_H - look.ICON) / 2.0, tone: .Some(p.faint) }, i, p, mut v) } }
     v.col("inside", ui.Box { pad: ui.Insets { left: 0.0, top: b.text_y - b.y, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(b.width, b.text_y - b.y + b.room) }) { mut v =>
         v.stack("words", ui.Box { style: clip, ..ui.Box.fixed(b.width - look.BAR_W, b.room) }) { mut v => b.paint_words(buf, hint, keys, p, mut v) }
     }
@@ -224,4 +276,22 @@ pub const BOX_NAME: str = "@box"
 pub fn Box.top_edge(b: Box) -> f32 { b.y }
 
 /// The button under a point, if there is one.
-pub fn Box.button_at(b: Box, x: f32, y: f32) -> Option<Press> { hit_at(b.hits, x, y) }
+pub fn Box.button_at(b: Box, x: f32, y: f32) -> Option<Press> {
+    for i in 0..b.tools.len() { if !b.tools[i].opens && inside_of(b.tool_at[i], x, y) { return .Some(.Run { run: b.tools[i].run.clone(), arg: b.tools[i].arg.clone(), stays: false }) } }
+    hit_at(b.hits, x, y)
+}
+
+/// The tool with a menu under a point, and where it is.
+pub fn Box.tool_at(b: Box, x: f32, y: f32) -> Option<(u64, ui.Rect)> {
+    for i in 0..b.tools.len() { if b.tools[i].opens && inside_of(b.tool_at[i], x, y) { return .Some((i, b.tool_at[i])) } }
+    .None
+}
+
+priv fn inside_of(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h }
+
+/// What there is to say about what's under a point.
+pub fn Box.tip_at(b: Box, x: f32, y: f32) -> Option<look.Hint> {
+    for i in 0..b.tools.len() { if inside_of(b.tool_at[i], x, y) { return .Some(look.Hint { at: b.tool_at[i], tip: look.Tip { text: b.tools[i].tip.clone() } }) } }
+    for i in 0..b.gauges.len() { if inside_of(b.gauge_at[i], x, y) { return .Some(look.Hint { at: b.gauge_at[i], tip: look.Tip { text: b.gauges[i].tip.clone() } }) } }
+    tip_at(b.hits, x, y)
+}

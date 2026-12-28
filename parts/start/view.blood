@@ -280,6 +280,14 @@ fn page_settings(a: Around, h: Home, p: look.Palette, w: f32, tall: f32, mut v: 
             look.push_button(p, "b", "Change shortcuts", false, press("settings.keys", ""), mut v)
             tell("settings.keys", "", mut v)
         }
+        look.section(p, "s-agents", "Agents", mut v)
+        v.row("agents", line) { mut v =>
+            let here = a.commands.any { c => c.id == "agents.defaults" }
+            v.text("l", "New tasks", name)
+            v.text("d", if here { "The model, effort and permission mode they start with" } else { "Open a project to choose the model, effort and permission mode" }, soft)
+            v.space()
+            if here { look.push_button(p, "b", "Choose defaults", false, press("agents.defaults", ""), mut v) }
+        }
         look.section(p, "s-panels", "Panels", mut v)
         for q in a.places {
             v.row("p-${q.0}", line) { mut v =>

@@ -11,6 +11,8 @@ pub enum About {
     Panel { panel: u64, on: panels.Pressed }
     Terminal
     Project(u64)
+    /// One of the tools of the box in front, which is `tall`.
+    Tool { tool: u64, tall: f32 }
 }
 
 /// A menu that's being put together. `gap` draws a line above the next item.
@@ -52,7 +54,7 @@ fn App.open_context(mut a: App, on: About, x: f32, y: f32) needs { std.sys.Fs } 
     }
     let items = a.offers_for(on)
     if items.is_empty() { return }
-    a.context = .Some(commands.ContextAt { x, y, items: move items })
+    a.context = .Some(commands.ContextAt { x, y, items: move items, tall: if on is .Tool { tool: _, tall } { tall } else { 0.0 } })
 }
 
 pub fn App.offers_for(a: App, on: About) -> Vec<commands.MenuItem> needs { std.sys.Fs } {
@@ -69,10 +71,20 @@ pub fn App.offers_for(a: App, on: About) -> Vec<commands.MenuItem> needs { std.s
             o.add(a, "terminal.close", "", "Close terminal")
         }
         .Project(id) => a.offer_project(id, mut o)
+        .Tool { tool, tall: _ } => a.offer_choices(tool, mut o)
         .Panel { panel, on: .Title } => a.offer_title(panel, mut o)
         .Panel { panel, on } => a.offer_row(panel, if on is .Row(i) { .Some(i) } else { .None }, mut o)
     }
     o.items
+}
+
+/// What a tool of the box has to choose from.
+fn App.offer_choices(a: App, tool: u64, mut o: Offers) {
+    if !a.desk.editor.has_doc() { return }
+    let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
+    let f = d.field.clone() ?? return
+    if tool >= f.tools.len() { return }
+    for c in f.tools[tool].choices { o.put(commands.MenuItem { run: c.run.clone(), arg: c.arg.clone(), label: c.label.clone(), owner: d.owner, on: .Some(c.on), about: words.short_of(c.tip, 72) }) }
 }
 
 fn App.offer_code(a: App, mut o: Offers) {
