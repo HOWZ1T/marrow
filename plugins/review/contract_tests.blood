@@ -1,0 +1,108 @@
+namespace marrow.review
+
+const LIB_WAS: str = "namespace shop\n\npub fn total(n: u64) -> u64 { n }\n\nfn odd(n: u64) -> bool { n % 2 == 1 }\n"
+const LIB_ASK: str = "namespace shop\n\n/// What's left to pay.\npub fn total(n: u64, off: u64) -> u64 { assert false }\n\nfn odd(n: u64) -> bool { n % 2 == 1 }\n\npub enum Trouble { Missing { path: str }, Broken }\n\n/// Read them.\npub fn load(\n    path: str,\n) -> Vec<u64> needs { std.sys.Fs } fails { Trouble } {\n    // Not yet.\n    assert false\n}\n\ntest \"a {missing} file is told apart\" { assert false }\n"
+
+test "a definition from outside is its signature, however it's laid out" {
+    assert head_of("fn", "/// Docs {\n@inline\npub fn f<T: Ord>(\n    a: Vec<T>,\n    g: |T| -> bool from { a },\n) -> T needs { std.sys.Fs, std.sys.Net }\n    fails { Bad } {\n    x\n}") == "@inline pub fn f<T: Ord>(a: Vec<T>, g: |T| -> bool from { a }) -> T needs { std.sys.Fs, std.sys.Net } fails { Bad }"
+    assert head_of("fn", "fn a() { b() }") == head_of("fn", "fn a() {\n    c()\n}")
+    assert head_of("fn", "fn a(s: str) {}") != head_of("fn", "fn a(mut s: str) {}")
+    assert head_of("test", "test \"with } and { in it\" (seed: u64) { assert true }") == "test \"with } and { in it\" (seed: u64)"
+    assert head_of("const", "pub const A: u64 = 5") == "pub const A: u64" && head_of("enum", "pub enum A {\n    /// One.\n    B\n    C\n}") == "pub enum A { B C }"
+    assert unwritten("fn", "fn a() -> u64 {\n    // Soon.\n    assert false\n}") && unwritten("test", "test \"x\" { }") && !unwritten("fn", "fn a() {}") && !unwritten("fn", "fn a() { assert false == b }") && !unwritten("struct", "struct A { b: u64 }")
+}
+
+priv fn now_of(text: str) -> (Vec<Piece>, Map<str, str>) {
+    let all = pieces("shop.blood", .Some(LIB_WAS), .Some(text.clone()))
+    let out: Map<str, str> = Map.new()
+    for p in parts(cut(text)) { let _ = out.insert("shop.blood#${p.key}", p.text.clone()) }
+    (move all, move out)
+}
+
+priv fn says(h: Holding) -> str {
+    let out: str = ""
+    for b in h.list { out.push("${b.name} ${"${b.why}".replace("Strays.", "")};") }
+    out
+}
+
+test "what's agreed is held against the code, and only what others see counts" {
+    let (asked, _) = now_of(LIB_ASK)
+    let none: Set<str> = Set.new()
+    let c = agree(asked, find_access(asked, none, none))
+    assert c.agreed() && c.terms.len() == 4 && c.reach == [FILES]
+    let (all, now) = now_of(LIB_ASK)
+    let h = hold_to(c, all, find_access(all, none, none), now)
+    assert h.list.is_empty() && h.of == 3 && h.left == ["total", "load", "a {missing} file is told apart"]
+    // Written as agreed, with a helper of its own.
+    let done = LIB_ASK.replace("-> u64 { assert false }", "-> u64 { less(n, off) }\n\nfn less(a: u64, b: u64) -> u64 { a - b }").replace("    // Not yet.\n    assert false", "    [path.len()]").replace("apart\" { assert false }", "apart\" { assert true }")
+    let (all, now) = now_of(done)
+    let h = hold_to(c, all, find_access(all, none, none), now)
+    assert h.list.is_empty() && h.left.is_empty()
+    // It strays in every way there is.
+    let off = done.replace("off: u64) -> u64 {", "off: u64) -> i64 {").replace("n % 2 == 1", "n % 2 != 0").replace("fn less(a: u64, b: u64) -> u64 {", "pub fn less(a: u64, b: u64) -> u64 needs { std.sys.Net } {").replace("test \"a {missing} file is told apart\" { assert true }", "")
+    let (all, now) = now_of(off)
+    let reach = find_access(all, none, none)
+    let h = hold_to(c, all, reach, now)
+    assert says(h) == "total Differs;a {missing} file is told apart Gone;less Extra;odd Changed;less Reaches;"
+    assert h.list[0].was == "pub fn total(n: u64, off: u64) -> u64" && h.list[0].now == "pub fn total(n: u64, off: u64) -> i64" && h.list[4].now == NET
+    // What you say is fine is agreed from then on.
+    for b in h.list { c.allow(b.id, all, reach, now) }
+    assert hold_to(c, all, reach, now).list.is_empty()
+}
+
+test "something that was to go and is still there is pointed out" {
+    let (asked, _) = now_of(LIB_WAS.replace("fn odd(n: u64) -> bool { n % 2 == 1 }\n", ""))
+    let none: Set<str> = Set.new()
+    let c = agree(asked, Reaches {})
+    let (all, now) = now_of(LIB_WAS)
+    assert says(hold_to(c, all, Reaches {}, now)) == "odd Back;"
+}
+
+test "the agent hears that you agree, with your notes and what the contract asks of it" {
+    let plain = contract_yes("")
+    assert plain.starts_with("I agree with the contract. Write the code now.\n\n$FOR_AGENT\n") && plain.contains("No `assert false` may be left")
+    let n = Notes {}
+    let id = n.add(false, Spot {}, "Call it `sum`.")
+    let both = contract_yes(n.send([id], []))
+    // The answers are matched to the round it starts with.
+    assert round_in(both) == .Some(1) && both.contains("I agree with the contract") && both.contains("Call it `sum`.")
+    assert contract_ask().starts_with(FOR_AGENT)
+}
+
+priv fn presses(blocks: Vec<page.Block>) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in blocks { for x in b.buttons { out.push(x.run.clone()) } }
+    out
+}
+
+test "a contract's page has nothing to accept yet, and agreeing is one press" {
+    let p = Proposal { id: "1-x", title: "Do it", root: "/p", copy: "/h/1-x/copy/p" }
+    let all = pieces("shop.blood", .Some(LIB_WAS), .Some(LIB_ASK))
+    let s = Screen { contract: Contract { stage: "asked" } }
+    let got = presses(page_of(p, all, [], s))
+    assert got.contains("review.contract-agree") && got.contains("review.note") && !got.contains("review.accept") && !got.contains("review.reject")
+    s.busy = true
+    assert !presses(page_of(p, all, [], s)).contains("review.contract-agree")
+    let none: Set<str> = Set.new()
+    s = Screen { contract: agree(all, find_access(all, none, none)) }
+    let (_, now) = now_of(LIB_ASK)
+    s.holding = hold_to(s.contract, all, Reaches {}, now)
+    let blocks = page_of(p, all, [], s)
+    assert presses(blocks).contains("review.accept") && (blocks.any { b => b.kind == "share" && b.share == 0.0 }) && (blocks.any { b => b.spans.any { x => x.text.starts_with("0 of 3 agreed definitions written") } })
+}
+
+test "a contract only has to check, since its tests can't pass yet" {
+    let t = Trip { id: "1-x", home: "/r/1-x", copy: "/r/1-x/copy/p", gate: Gate { bare: true } }
+    assert !t.take("{\"ok\":true,\"diagnostics\":[]}") && !t.gate.bad() && t.gate.good_news().contains("fit together")
+}
+
+test "a contract is kept with its proposal until it's dropped" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h/1-x")?
+        assert load_contract("/h", "1-x").stage.is_empty()
+        assert save_contract("/h", "1-x", Contract { stage: "agreed", terms: [Term { id: "a#fn", name: "a", path: "a", head: "fn a()" }], reach: [FILES] })
+        let c = load_contract("/h", "1-x")
+        assert c.agreed() && c.terms.len() == 1 && c.reach == [FILES]
+        assert save_contract("/h", "1-x", Contract {}) && load_contract("/h", "1-x").stage.is_empty()
+    }
+}

@@ -1,0 +1,348 @@
+/// Contract first: before it writes any code, the agent proposes what the code will look like from outside. It does so in
+/// Blood, in the copy: signatures and types with nothing in the bodies, and tests with only a name. So the compiler checks
+/// that they fit together, and the review shows them like any change.
+///
+/// Once you agree, Marrow remembers the contract, and points out where the code comes to differ from it.
+///
+/// Blood has no word for a body that isn't written yet. `assert false` fits any result, and it fails when it runs, which
+/// makes the tests fail until they're written.
+namespace marrow.review
+
+/// Kept in `contract.json` in the proposal's folder. Without that file there's no contract.
+@derive(std.Json)
+pub struct Contract {
+    /// `asked` until you agree, and then `agreed`.
+    pub stage: str = ""
+    pub terms: Vec<Term> = []
+    /// Everything the agreed code may reach, in words.
+    pub reach: Vec<str> = []
+}
+
+/// One thing you agreed on.
+@derive(std.Json)
+pub struct Term {
+    /// The piece's id, name and file, and the symbol for its type.
+    pub id: str
+    pub name: str
+    pub path: str
+    pub icon: str = ""
+    /// What it looks like from outside, or nothing when it goes.
+    pub head: str = ""
+    /// It was already written when you agreed, or it's a type, which is all there is to it.
+    pub whole: bool = false
+}
+
+pub fn Contract.asked(c: Contract) -> bool { c.stage == "asked" }
+pub fn Contract.agreed(c: Contract) -> bool { c.stage == "agreed" }
+
+// ---- from outside ----
+
+/// Where a definition's body opens: the first `{` that isn't part of its signature, such as the one after `needs`.
+priv fn body_at(code: str) -> Option<u64> {
+    let deep: u64 = 0
+    let i: u64 = 0
+    let word: str = ""
+    while i < code.len() {
+        let c = code.byte(i)
+        if c == '(' || c == '[' { deep += 1 } else if (c == ')' || c == ']') && deep > 0 { deep -= 1 } else if c == '{' && deep == 0 {
+            if word != "needs" && word != "fails" && word != "from" { return .Some(i) }
+            i += inside(code, i).len() + 1
+            word = ""
+        } else if is_word(c) {
+            let from = i
+            while i < code.len() && is_word(code.byte(i)) { i += 1 }
+            word = code[from..i].clone()
+            continue
+        } else if c != ' ' && c != '\n' && c != '\r' && c != '\t' { word = "" }
+        i += 1
+    }
+    .None
+}
+
+/// Code in one line, with single spaces, so that how it's laid out doesn't count.
+priv fn in_line(code: str) -> str {
+    let out: str = ""
+    for l in code.split("\n") {
+        let t = l.trim()
+        if t.is_empty() { continue }
+        if !out.is_empty() && !out.ends_with("(") && !t.starts_with(")") { out.push(" ") }
+        out.push(t)
+    }
+    out.replace(",)", ")").replace(", )", ")")
+}
+
+/// The code without the comments and with its strings as they are.
+priv fn said_only(text: str) -> str {
+    let out: str = ""
+    for l in text.split("\n") {
+        if l.trim().starts_with("//") { continue }
+        out.push(l)
+        out.push("\n")
+    }
+    out
+}
+
+/// What a definition looks like from outside: a function without its body, a constant without its value, a test's name, and
+/// a type as a whole.
+pub fn head_of(icon: str, text: str) -> str {
+    let code = said_only(text)
+    match icon {
+        "fn" | "test" | "impl" | "layer" => {
+            // Braces in a test's name aren't its body, so look where no strings are. That text is as long only without them.
+            let plain = quiet(code)
+            in_line(if body_at(plain) is .Some(i) { code[0..i].clone() } else { code })
+        }
+        "const" => in_line(if (try code.find(" = ")).ok() is .Some(i) { code[0..i].clone() } else { code })
+        _ => in_line(code)
+    }
+}
+
+/// The same text with what's in its strings and comments blotted out, so that places in it stay where they are.
+priv fn quiet(text: str) -> str {
+    let out: Vec<u8> = []
+    let within = false
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if within {
+            if c == '\\' && i + 1 < text.len() {
+                out.push(' ')
+                out.push(' ')
+                i += 2
+                continue
+            }
+            if c == '"' || c == '\n' { within = false }
+            out.push(if c == '\n' { c } else { ' ' })
+        } else if c == '"' {
+            within = true
+            out.push(' ')
+        } else if c == '/' && i + 1 < text.len() && text.byte(i + 1) == '/' {
+            while i < text.len() && text.byte(i) != '\n' {
+                out.push(' ')
+                i += 1
+            }
+            continue
+        } else { out.push(if c < 128 { c } else { ' ' }) }
+        i += 1
+    }
+    (try std.bytes.to_str(out)).ok() ?? ""
+}
+
+/// Whether a function or test has nothing in its body yet.
+pub fn unwritten(icon: str, text: str) -> bool {
+    if icon != "fn" && icon != "test" { return false }
+    let plain = quiet(text)
+    let i = body_at(plain) ?? return false
+    let body = in_line(inside(plain, i))
+    body == "assert false" || (icon == "test" && body.is_empty())
+}
+
+/// Other code can use it.
+priv fn is_open(icon: str, head: str) -> bool { icon != "test" && icon != "impl" && word_at(head, "pub", 0) is .Some(_) }
+
+// ---- agreeing ----
+
+/// The contract as the pieces have it now.
+pub fn agree(all: Vec<Piece>, reach: Reaches) -> Contract {
+    let c = Contract { stage: "agreed" }
+    for q in all {
+        if q.what is .Undone | .Moved { continue }
+        let gone = q.what is .Removed
+        c.terms.push(Term { id: q.id.clone(), name: q.name.clone(), path: q.path.clone(), icon: q.icon.clone(), head: if gone { "" } else { head_of(q.icon, q.now) }, whole: !unwritten(q.icon, q.now) })
+    }
+    for r in reach.list { for w in r.what { if !c.reach.contains(w) { c.reach.push(w.clone()) } } }
+    c
+}
+
+/// Something about the code that isn't as agreed.
+pub struct Breach {
+    /// The piece or term it's about.
+    pub id: str
+    pub name: str
+    pub why: Strays
+    /// How it was agreed, and how it is, where that says more.
+    pub was: str = ""
+    pub now: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum Strays { Differs, Extra, Changed, Gone, Back, Reaches }
+
+/// What a note about it starts out saying.
+fn Strays.ask(s: Strays) -> str {
+    match s {
+        .Differs => "This isn't the signature we agreed on. Go back to it, or tell me why it has to change."
+        .Extra => "This isn't in the contract. Keep it private, or tell me why other code needs it."
+        .Changed => "We didn't agree on changing this. Put it back, or tell me why it has to change."
+        .Gone => "This is in the contract, and isn't there any more. Bring it back, or tell me why it went."
+        .Back => "We agreed that this goes."
+        .Reaches => "Nothing in the contract needs this access. Do without it, or tell me why it's needed."
+    }
+}
+
+/// How far the code is, and where it strays from the contract. `now` says how a definition stands in the copy, by its id.
+pub struct Holding { pub left: Vec<str>, pub of: u64, pub list: Vec<Breach> }
+
+pub fn hold_to(c: Contract, all: Vec<Piece>, reach: Reaches, now: Map<str, str>) -> Holding {
+    let out = Holding { left: [], of: 0, list: [] }
+    for t in c.terms {
+        if t.icon.is_empty() { continue }
+        let text = if now.get_view(t.id) is .Some(x) { x.to_owned() } else { "" }
+        let there = !text.is_empty()
+        if t.head.is_empty() {
+            if there { out.list.push(Breach { id: t.id.clone(), name: t.name.clone(), why: .Back }) }
+            continue
+        }
+        if !t.whole { out.of += 1 }
+        if !there {
+            out.list.push(Breach { id: t.id.clone(), name: t.name.clone(), why: .Gone, was: t.head.clone() })
+            continue
+        }
+        let head = head_of(t.icon, text)
+        if head != t.head { out.list.push(Breach { id: t.id.clone(), name: t.name.clone(), why: .Differs, was: t.head.clone(), now: move head }) }
+        if unwritten(t.icon, text) { out.left.push(t.name.clone()) }
+    }
+    for q in all {
+        if q.icon.is_empty() || q.what is .Undone | .Moved || (c.terms.any { t => t.id == q.id }) { continue }
+        // What the agent needs for itself is its own business, as long as nothing else sees it. A change to what was there isn't.
+        if q.what is .New {
+            let head = head_of(q.icon, q.now)
+            if is_open(q.icon, head) { out.list.push(Breach { id: q.id.clone(), name: q.name.clone(), why: .Extra, now: move head }) }
+        } else if q.icon != "test" { out.list.push(Breach { id: q.id.clone(), name: q.name.clone(), why: .Changed }) }
+    }
+    for r in reach.list {
+        if r.trial { continue }
+        let more = r.what.filter { w => !c.reach.contains(w) }
+        if !more.is_empty() { out.list.push(Breach { id: r.id.clone(), name: r.name.clone(), why: .Reaches, now: in_a_row(more) }) }
+    }
+    out
+}
+
+/// It's fine that something isn't as agreed, so it's agreed now.
+pub fn Contract.allow(mut c: Contract, id: str, all: Vec<Piece>, reach: Reaches, now: Map<str, str>) {
+    for r in reach.list { if r.id == id { for w in r.what { if !c.reach.contains(w) { c.reach.push(w.clone()) } } } }
+    let text = if now.get_view(id) is .Some(x) { x.to_owned() } else { "" }
+    for i in 0..c.terms.len() {
+        if c.terms[i].id != id { continue }
+        if text.is_empty() && !c.terms[i].head.is_empty() { let _ = try c.terms.remove(i) } else { c.terms[i].head = if text.is_empty() { "" } else { head_of(c.terms[i].icon, text) } }
+        return
+    }
+    for q in all { if q.id == id { c.terms.push(Term { id: q.id.clone(), name: q.name.clone(), path: q.path.clone(), icon: q.icon.clone(), head: if q.what is .Removed { "" } else { head_of(q.icon, q.now) }, whole: true }) } }
+}
+
+// ---- what the agent hears ----
+
+const ASK: str = "Propose the contract first, before you write any code. Work on it in this folder, in Blood, as real definitions:
+- Every function you'll add or whose signature you'll change, with its doc comment and its full signature: what it takes and gives, `needs` and `fails`. In place of a body that isn't written yet put `assert false`, which fits any result.
+- Every type and constant that other code will see, whole.
+- Every test you'll write, with a name that says what has to hold and `{ assert false }` as its body.
+- In package.blood, any new package or `caps` it takes.
+Don't write bodies, and don't change what existing functions do yet. Run `blood check`: the contract has to check without problems. Tests that fail are expected.
+Then stop, and say in a few sentences how it fits together, what you left open, and which existing functions will change inside. I review the contract in Marrow, and may send notes on it. Write the code only when I say that I agree."
+
+/// Ask for a contract, for the end of the task.
+pub fn contract_ask() -> str { "$FOR_AGENT\n$ASK" }
+
+const AGREED: str = "Now write the bodies and the tests. Keep the signatures, the types, what each function needs, and the names of the tests as they are. Functions that nothing else uses are yours to add. If something has to differ from the contract after all, make the change and say what and why. No `assert false` may be left when you're done, and the checks and tests have to pass."
+
+/// Say that you agree. Notes that weren't sent yet go along.
+pub fn contract_yes(notes: str) -> str {
+    let first = "I agree with the contract. Write the code now."
+    if notes.is_empty() { return "$first\n\n$FOR_AGENT\n$AGREED" }
+    // A message of notes starts with its round, or the answers wouldn't be found again.
+    "$notes\n\n$first With these notes taken in, that is. $AGREED"
+}
+
+// ---- on disk ----
+
+pub fn load_contract(home: str, id: str) -> Contract needs { std.sys.Fs } { (try std.json.decode<Contract>(std.sys.Fs.read_text("$home/$id/contract.json") ?? "")).ok() ?? Contract {} }
+
+pub fn save_contract(home: str, id: str, c: Contract) -> bool needs { std.sys.Fs } {
+    let path = "$home/$id/contract.json"
+    if c.stage.is_empty() {
+        let _ = try std.sys.Fs.remove(path)
+        return true
+    }
+    (try {
+        std.sys.write_text("$path.new", std.json.encode(c))?
+        std.sys.Fs.rename("$path.new", path)?
+    }).is_ok()
+}
+
+/// How the contract's definitions stand in the copy: their code by id. One that moved to another file counts as there.
+fn terms_now(c: Contract, copy: str, all: Vec<Piece>) -> Map<str, str> needs { std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    let read: Map<str, bool> = Map.new()
+    let paths: Vec<str> = []
+    for t in c.terms { if !paths.contains(t.path) { paths.push(t.path.clone()) } }
+    for q in all { if !paths.contains(q.path) { paths.push(q.path.clone()) } }
+    for path in paths {
+        if !path.ends_with(".blood") || read.contains(path) { continue }
+        let _ = read.insert(path.clone(), true)
+        for p in parts(cut(std.sys.Fs.read_text("$copy/$path") ?? "")) {
+            for t in c.terms { if after_hash(t.id) == p.key && p.key != "top" && (t.path == path || !out.contains(t.id)) { let _ = out.insert(t.id.clone(), p.text.clone()) } }
+        }
+    }
+    out
+}
+
+// ---- on the page ----
+
+/// The first thing on the page while there's a contract.
+fn show_contract(s: Screen, all: Vec<Piece>, mut out: Vec<page.Block>) {
+    let c: view Contract = s.contract
+    if c.asked() {
+        let (fns, tests, types, done): (u64, u64, u64, Vec<str>) = (0, 0, 0, [])
+        for q in all {
+            if q.what is .Removed | .Undone | .Moved { continue }
+            if q.icon == "test" { tests += 1 } else if q.icon == "fn" { fns += 1 } else if !q.icon.is_empty() { types += 1 }
+            if q.icon == "fn" && q.what is .New && !unwritten(q.icon, q.now) { done.push(q.name.clone()) }
+        }
+        let has: Vec<str> = []
+        if fns > 0 { has.push(count(fns, "signature")) }
+        if types > 0 { has.push("${count(types, "type")}${if types == 1 { " or constant" } else { " and constants" }}") }
+        if tests > 0 { has.push(count(tests, "test")) }
+        let spans: Vec<page.Span> = [page.Span { text: "This is the contract", bold: true }, say(if has.is_empty() { ", for you to agree on before any code is written." } else { ": ${in_a_row(has)}, for you to agree on before any code is written." })]
+        spans.push(say(" Press a line or Note to ask for something else."))
+        if !done.is_empty() { spans.push(say("\n${in_a_row(done.map { d => "$d()" })} ${if done.len() == 1 { "has" } else { "have" }} code already.")) }
+        let new = s.notes.many(.Draft)
+        let row: Vec<page.Span> = []
+        if !s.busy { row.push(page.Span { text: if new == 0 { "Agree, write the code" } else { "Agree, and send ${count(new, "note")} along" }, bold: true, run: "review.contract-agree" }) }
+        row.push(link("Do without a contract", "review.contract-drop", ""))
+        out.push(page.Block { kind: "note", id: "contract", tone: "accent", live: s.busy, spans: move spans, buttons: move row })
+        return
+    }
+    if !c.agreed() { return }
+    let k: view Holding = s.holding
+    if k.of > 0 && !k.left.is_empty() {
+        let done = k.of - k.left.len()
+        out.push(page.Block { kind: "step", mark: "pencil", tone: if s.busy { "call" } else { "warn" }, live: s.busy, spans: [say("$done of ${count(k.of, "agreed definition")} written. Still to write: ${in_a_row(if k.left.len() > 6 { k.left[0..5].to_vec() } else { k.left.clone() })}${if k.left.len() > 6 { " and more" } else { "" }}")] })
+        out.push(page.Block { kind: "share", id: "contract", share: done.to_f32() / k.of.to_f32() })
+    }
+    if k.list.is_empty() {
+        if k.left.is_empty() { out.push(page.Block { kind: "step", mark: "check", tone: "good", spans: [say("It keeps to the contract")] }) }
+        return
+    }
+    out.push(page.Block { kind: "step", mark: "ask", tone: "warn", spans: [page.Span { text: "${count(k.list.len(), "thing")} ${if k.list.len() == 1 { "isn't" } else { "aren't" }} as agreed.", bold: true }] })
+    for b in k.list {
+        let spans: Vec<page.Span> = [page.Span { text: b.name.clone(), code: true, run: if b.why is .Gone { "" } else { "review.show" }, arg: b.id.clone() }]
+        match b.why {
+            .Differs => {
+                spans.push(say(" looks different from outside.\nAgreed: "))
+                spans.push(page.Span { text: b.was.clone(), code: true })
+                spans.push(say("\nNow: "))
+                spans.push(page.Span { text: b.now.clone(), code: true })
+            }
+            .Extra => {
+                spans.push(say(" is new, and other code can use it: "))
+                spans.push(page.Span { text: b.now.clone(), code: true })
+            }
+            .Changed => spans.push(say(" was there before, and nothing was agreed about changing it."))
+            .Gone => spans.push(say(" isn't there any more."))
+            .Back => spans.push(say(" was to go, and is still there."))
+            .Reaches => spans.push(say(" can reach ${b.now}, which nothing in the contract does."))
+        }
+        let row = [link("That's fine", "review.contract-fine", b.id), link("Note", "review.contract-note", b.id)].to_vec()
+        out.push(page.Block { kind: "note", tone: "warn", spans: move spans, buttons: move row })
+    }
+}

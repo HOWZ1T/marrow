@@ -14,7 +14,6 @@ Nothing right now.
 
 How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
-- [ ] **Contract first.** The agent proposes signatures, access and test names. You approve those before it writes code.
 - [ ] **Finish.** A summary, a commit of the accepted pieces, and going back to before any round.
 
 ### After that
@@ -65,6 +64,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Contract first.** The agent proposes signatures, access and test names, as Blood code that checks. You agree before it writes
+  the rest, and Marrow points out where the code strays from it. `done/contract`
 - [x] **One glass.** Code, pages and terminals lie on the same glass as the panels, only denser. Rims, colors and shadows are drawn at
   the screen's full sharpness, and the blood is only soft light, so it looks the same on any screen. `done/one-glass`
 - [x] **Drag to pick lines.** In a review, press on a line and drag over others to say what a note is about. `done/drag-lines`

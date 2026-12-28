@@ -332,6 +332,8 @@ pub struct Form {
     kind: str = ""
     /// Every open project, and whether it takes part. The first is the one it starts in.
     projects: Vec<(str, bool)> = []
+    /// It proposes a contract before it writes code.
+    contract: bool = false
     /// Something's missing or went wrong.
     why: str = ""
     /// What it's busy with: copying, or waiting for something to be installed.
@@ -361,6 +363,9 @@ fn form_page(f: Form) -> Vec<page.Block> {
     out.push(page.Block { kind: "heading", level: 4, spans: [say("Where it works")] })
     out.push(page.Block { kind: "actions", buttons: f.projects.map { p => button(marrow.review.leaf(p.0), "agents.project", p.0, p.1) } })
     if f.projects.len() == 1 { out.push(page.Block { kind: "text", spans: [page.Span { text: "Open another project to let an agent work in both.", italic: true }] }) }
+    out.push(page.Block { kind: "heading", level: 4, spans: [say("How it starts")] })
+    out.push(page.Block { kind: "actions", buttons: [button("Write the code", "agents.first", "code", !f.contract), button("Contract first", "agents.first", "contract", f.contract)] })
+    if f.contract { out.push(page.Block { kind: "text", spans: [page.Span { text: "It proposes the signatures, what they may reach and the names of the tests. Once you agree, it writes the code.", italic: true }] }) }
     if !f.busy.is_empty() { out.push(page.Block { kind: "step", live: true, mark: "play", tone: "call", spans: [say(f.busy)] }) }
     if !f.why.is_empty() { out.push(page.Block { kind: "step", mark: "cross", tone: "bad", spans: [say(f.why)] }) }
     out

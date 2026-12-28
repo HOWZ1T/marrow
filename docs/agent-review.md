@@ -43,6 +43,19 @@ accept it, and your notes are how you talk back.
   They're decided on together or by block.
 - A definition that only moved is shown as moved.
 
+## Contract first
+
+- For a new agent, pick **Contract first**, or press **Ask for a contract first** on a review that's still empty. The agent then
+  proposes how the code will look from outside before it writes any.
+- A contract is Blood code in the copy: signatures and types, and tests that have only a name. A body that isn't written yet is
+  `assert false`, which fits any result. So the compiler checks that it all fits together, and that's the only check that runs yet.
+- You review it like any change: new access shows first, and notes go to the agent. There's nothing to accept.
+- **Agree, write the code** tells the agent to go on. Notes you haven't sent go along with it.
+- From then on the review says how much of the contract is written, and what isn't as agreed: another signature, something gone,
+  something new that other code can use, a change to code nobody spoke about, or access that nothing in the contract has. The
+  agent's own private functions don't count.
+- For each of those, **That's fine** takes it into the contract, and **Note** asks the agent about it.
+
 ## Notes
 
 - A note goes on a line, several lines, a definition or the whole proposal. Drag over the lines, or press one and then another to cover what's between.

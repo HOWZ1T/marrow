@@ -289,6 +289,10 @@ fn State.obey(mut s: State, e: marrow_plugin.Event) -> Vec<marrow_plugin.Act> ne
             s.form.why = ""
             out.push(s.show_form("refresh"))
         }
+        "agents.first" => {
+            s.form.contract = e.arg == "contract"
+            out.push(s.show_form("refresh"))
+        }
         "agents.look" => {
             s.form.kinds = kinds(s.config)
             out.push(s.show_form("refresh"))
@@ -470,7 +474,9 @@ fn State.fill_form(mut s: State, projects: Vec<str>) needs { std.sys.Fs, std.sys
     s.form.kinds = kinds(s.config)
     s.form.why = ""
     if s.form.chosen() is .None {
-        let last = std.sys.Fs.read_text("${s.home}/last") ?? ""
+        let kept = (std.sys.Fs.read_text("${s.home}/last") ?? "").split("\n")
+        let last = kept[0].clone()
+        s.form.contract = kept.len() > 1 && kept[1].trim() == "contract"
         s.form.kind = s.form.kinds[0].name.clone()
         // The last one used, or else the first that's installed.
         for k in 0..s.form.kinds.len() { if !s.form.kinds[s.form.kinds.len() - 1 - k].found.is_empty() { s.form.kind = s.form.kinds[s.form.kinds.len() - 1 - k].name.clone() } }
@@ -517,8 +523,9 @@ fn State.start(mut s: State, task: str, mut out: Vec<marrow_plugin.Act>) needs {
         rec.more.push(Place { root: made[i].root.clone(), id: made[i].id.clone(), copy: made[i].copy.clone() })
     } }
     let id = rec.id.clone()
-    s.list.insert(0, Agent { rec: move rec, queue: [task.clone()], tools: s.me.clone() }) catch { _ => return }
-    if (try std.sys.Fs.make_dir_all(s.home)).is_ok() { let _ = try std.sys.write_text("${s.home}/last", s.form.kind) }
+    if s.form.contract { for q in made { let _ = marrow.review.save_contract(s.store, q.id, marrow.review.Contract { stage: "asked" }) } }
+    s.list.insert(0, Agent { rec: move rec, queue: [if s.form.contract { "$task\n\n${marrow.review.contract_ask()}" } else { task.clone() }], tools: s.me.clone() }) catch { _ => return }
+    if (try std.sys.Fs.make_dir_all(s.home)).is_ok() { let _ = try std.sys.write_text("${s.home}/last", "${s.form.kind}${if s.form.contract { "\ncontract" } else { "" }}") }
     s.launch(0, mut out)
     s.keep(0)
     out.push(marrow_plugin.Act { verb: "clear", id: "agent-new" })

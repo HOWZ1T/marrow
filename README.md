@@ -53,6 +53,9 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 - **Accept or reject.** Decide on one block, a definition, a file or everything. Marrow first tries an accept on a copy of
   your project: if a change needs another one to compile, it offers both. Your own edits to the same file stay, and where you
   both changed the same lines it shows the two and you choose. **Undo the last one** takes back one step after another.
+- **Contract first.** Pick it for a new agent, and it proposes signatures, types, access and test names before any code. They're real
+  Blood with empty bodies, so they have to check. Once you agree, the review shows what's still to be written and points out whatever
+  isn't as agreed.
 - **New access first.** A review opens with what the change can newly reach: files, the network, other programs, or a package that
   may. Press one to see its code.
 - **Checks you can trust.** When an agent is done, Marrow runs the checks and tests on its version itself, shows what fails on what

@@ -32,6 +32,11 @@ pub struct Screen {
     /// What you changed yourself, and the ids of those that the agent has changed since.
     pub fixes: Vec<Fix> = []
     pub undone: Set<str> = Set.new()
+    /// What was agreed before the code, and how the code keeps to it.
+    pub contract: Contract = Contract {}
+    pub holding: Holding = Holding { left: [], of: 0, list: [] }
+    /// An agent that Marrow runs is at work here.
+    pub busy: bool = false
     pub notes: Notes = Notes {}
     pub writing: Option<Writing> = .None
     /// Marrow runs an agent here, so notes go straight to it.
@@ -118,24 +123,29 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
             out.push(page.Block { kind: "actions", buttons: [link("Undo the last one", "review.undo", ""), link("Open a terminal there", "terminal.open", p.copy), link("Delete the proposal", "review.finish", p.id)] })
             return out
         }
-        out.push(page.Block { kind: "text", spans: [say("Nothing has changed in the copy yet. Start an agent there, and its changes show up here by themselves.")] })
-        out.push(page.Block { kind: "actions", buttons: [link("Open a terminal there", "terminal.open", p.copy), link("Copy the path", "clip.copy", p.copy)] })
+        if s.contract.asked() { out.push(page.Block { kind: "step", mark: "pencil", tone: if s.busy { "call" } else { "" }, live: s.busy, spans: [say(if s.busy { "The agent is working on the contract. It shows up here, for you to agree on before any code is written." } else { "The agent was asked for a contract first. It shows up here, for you to agree on before any code is written." })] }) } else {
+            out.push(page.Block { kind: "text", spans: [say("Nothing has changed in the copy yet. Start an agent there, and its changes show up here by themselves.")] })
+        }
+        out.push(page.Block { kind: "actions", buttons: [link("Open a terminal there", "terminal.open", p.copy), link("Copy the path", "clip.copy", p.copy), if s.contract.asked() { link("Do without a contract", "review.contract-drop", "") } else { link("Ask for a contract first", "review.contract-ask", "") }] })
         return out
     }
     out.push(page.Block { kind: "text", spans: [say("${summary(all, looks)}${if s.done.is_empty() { "" } else { " ${tally(s.done)}" }}")] })
     let every: Vec<Pick> = []
     for q in all { if !(q.what is .Undone) { every.push(Pick { id: q.id.clone() }) } }
-    let bar: Vec<page.Span> = [
-        page.Span { text: "Accept everything", bold: true, run: "review.accept", arg: write_picks(every) }
-        link("Reject everything", "review.reject", write_picks(every))
-        link(if s.split { "Show inline" } else { "Show side by side" }, "review.split", "")
-        link(if s.fresh { "Show everything" } else { "Show only what's new" }, "review.fresh", "")
-    ]
+    let bar: Vec<page.Span> = []
+    // There's nothing to take over before the code is written.
+    if s.contract.asked() { show_contract(s, all, mut out) } else {
+        bar.push(page.Span { text: "Accept everything", bold: true, run: "review.accept", arg: write_picks(every) })
+        bar.push(link("Reject everything", "review.reject", write_picks(every)))
+    }
+    bar.push(link(if s.split { "Show inline" } else { "Show side by side" }, "review.split", ""))
+    bar.push(link(if s.fresh { "Show everything" } else { "Show only what's new" }, "review.fresh", ""))
     bar.push(if (all.any { q => !is_seen(looks, q) }) { link("Mark all as seen", "review.seen-all", "") } else { link("Mark all as unseen", "review.unseen-all", "") })
     if !s.done.is_empty() { bar.push(link("Undo the last one", "review.undo", "")) }
     out.push(page.Block { kind: "actions", buttons: move bar })
     if s.trying.contains("\n") { out.push(trying("these changes")) }
     show_access(s.reach, mut out)
+    if !s.contract.asked() { show_contract(s, all, mut out) }
     show_gate(s, p, mut out)
     show_undone(s, mut out)
     show_notes_bar(s, mut out)
@@ -154,7 +164,7 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
         show_piece(q, p, is_seen(looks, q), s, all, mut out)
     }
     show_homeless(all, s, mut out)
-    if !s.fresh { show_files(all, mut out) }
+    if !s.fresh && !s.contract.asked() { show_files(all, mut out) }
     out
 }
 
@@ -178,8 +188,10 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, all: Vec<Piece>, mut
     let shut = seen && !s.open.contains(q.id)
     let buttons: Vec<page.Span> = []
     if !(q.what is .Undone) {
-        buttons.push(link("Accept", "review.accept", q.id))
-        buttons.push(link("Reject", "review.reject", q.id))
+        if !s.contract.asked() {
+            buttons.push(link("Accept", "review.accept", q.id))
+            buttons.push(link("Reject", "review.reject", q.id))
+        }
         buttons.push(link("Note", "review.note", q.id))
         if !(q.what is .Removed) { buttons.push(link("Edit", "go.place", "${p.copy}/${q.path}:${q.line}:1")) }
     }
@@ -229,7 +241,7 @@ fn show_piece(q: Piece, p: Proposal, seen: bool, s: Screen, all: Vec<Piece>, mut
     // Notes on lines go right below them, and the rest above the code.
     let below: Vec<(u64, Note)> = []
     for n in mine { if n.closed || place_of(n, q, lines, split) is .None { show_note(n, s, n.at.from > 0 && line_of(n.at, q.lines) is .None, mut out) } else if place_of(n, q, lines, split) is .Some(k) { below.push((k, n.clone())) } }
-    if !(s.fresh || q.blocks() < 2) { lines = with_bars(q, lines) }
+    if !(s.fresh || q.blocks() < 2 || s.contract.asked()) { lines = with_bars(q, lines) }
     below.sort_by { x, y => x.0.cmp(y.0).then(x.1.id.cmp(y.1.id)) }
     let from: u64 = 0
     for k in 0..below.len() {

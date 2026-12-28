@@ -30,6 +30,9 @@ A name Marrow knows, such as `Claude Code`, replaces the command it would use.
 Enter. Marrow makes a copy of each project and starts the agent there. With several projects, the agent is listed with the
 one you started it from, and each project's **Review** has its own part of the change.
 
+**Contract first** has it propose signatures, access and test names before it writes any code. See
+[agent-review.md](agent-review.md#contract-first).
+
 ## Talking with it
 
 - Each step shows as a line. One with an arrow folds out to show the change or the output.

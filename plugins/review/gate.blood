@@ -22,6 +22,8 @@ pub struct Gate {
     pub old_problems: u64 = 0
     /// How many more inputs the tests that take any were tried on.
     pub tried: u64 = 0
+    /// Only the checks ran, because it's a contract, and there's nothing in it to test yet.
+    pub bare: bool = false
     /// Why there's no answer.
     pub trouble: str = ""
     /// You accepted something over it, so it doesn't ask again.
@@ -140,7 +142,7 @@ fn Trip.take(mut r: Trip, text: str) -> bool {
             }
             if c.ok {
                 r.doing = .Test
-                return true
+                return !r.gate.bare
             }
             r.gate.problems = c.diagnostics.clone()
             if r.gate.problems.is_empty() { r.gate.problems.push(if c.message.is_empty() { "The project doesn't check" } else { c.message.clone() }) }
@@ -154,7 +156,7 @@ fn Trip.take(mut r: Trip, text: str) -> bool {
             r.gate.old_problems = all - r.gate.problems.len()
             // Tests that the old problems don't touch can still run.
             r.doing = .Test
-            r.gate.problems.is_empty()
+            r.gate.problems.is_empty() && !r.gate.bare
         }
         .Test => {
             let t = read_run(text) ?? {
@@ -273,8 +275,9 @@ pub fn Gate.short(g: Gate) -> str {
 
 /// What it comes to when nothing is wrong.
 fn Gate.good_news(g: Gate) -> str {
+    if g.bare && g.old_problems == 0 { return "The checks pass, so the signatures and types fit together" }
     let out = if g.old_problems > 0 { "Nothing new is wrong. ${count(g.old_problems, "problem")} ${if g.old_problems == 1 { "was" } else { "were" }} there before the change too${if g.passed == 0 { "" } else { ", and ${passing(g.passed)}" }}" } else if g.passed == 0 { "The checks pass" } else { "The checks pass, and so ${if g.passed == 1 { "does 1 test" } else { "do ${g.passed} tests" }}" }
-    if g.passed == 0 && g.left == 0 && g.old_problems == 0 && g.old == 0 { out.push(", and there are no tests") }
+    if !g.bare && g.passed == 0 && g.left == 0 && g.old_problems == 0 && g.old == 0 { out.push(", and there are no tests") }
     if g.tried > 0 && g.passed > 0 { out.push(". They hold on ${spaced(g.tried)} more inputs") }
     if g.left > 0 { out.push(". ${count(g.left, "test")} could reach the real disk, network or another program, so ${if g.left == 1 { "it" } else { "they" }} didn't run") }
     if g.old > 0 { out.push(". ${count(g.old, "test")} failed before the change too") }
@@ -306,11 +309,11 @@ fn show_gate(s: Screen, p: Proposal, mut out: Vec<page.Block>) {
     match s.gating {
         .Off => return
         .Going => {
-            out.push(page.Block { kind: "step", live: true, mark: "play", tone: "call", spans: [say("Running the checks and tests on this version")] })
+            out.push(page.Block { kind: "step", live: true, mark: "play", tone: "call", spans: [say(if s.contract.asked() { "Checking that the contract fits together" } else { "Running the checks and tests on this version" })] })
             return
         }
         .Waiting => {
-            out.push(page.Block { kind: "step", mark: "play", spans: [say("Marrow runs the checks and tests once the agent is done")] })
+            out.push(page.Block { kind: "step", mark: "play", spans: [say(if s.contract.asked() { "Marrow checks that it fits together once the agent is done" } else { "Marrow runs the checks and tests once the agent is done" })] })
             return
         }
         .Stale => {
