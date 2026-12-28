@@ -36,7 +36,7 @@ It starts on your projects. To skip that, give it a folder: `hemogen path/to/pro
 - **Files** on the left, with the open file's **definitions** below them, grouped by type. Each type has
   its own symbol, and a test's symbol shows how it last went. Right-click a file or a folder to make, rename, cut, copy, paste or
   delete. Open tabs follow a file that moves, and what you delete goes to the Recycle Bin.
-- **Code** in the middle: highlighting, several cursors, undo, find, comment, move lines.
+- **Code** in the middle: highlighting, folding, several cursors, undo, find, comment, move lines.
 - **Follow names.** `F12`, or `Ctrl` and a press, goes from a name to its definition, in any file, and `Alt+Left` goes back.
   `Shift+F12` lists every place that uses it. A definition of Blood's own opens to read. `F2` gives a name another name in every
   file that uses it, checks the project, and can take it all back. Fields and variants can't be renamed yet.
@@ -136,6 +136,7 @@ It starts on your projects. To skip that, give it a folder: `hemogen path/to/pro
 | Ctrl+` and Ctrl+Shift+` | Show or hide the terminal, open another |
 | Ctrl+Shift+C, Ctrl+Shift+V | Copy and paste in a terminal. Ctrl+C copies too while something is selected |
 | Ctrl+F, then Enter, F3 or Shift+F3 | Find, next, previous |
+| Ctrl+Shift+[, Ctrl+Shift+], Ctrl+Shift+\ | Fold or unfold here, here and inside, or all |
 | Ctrl+/, Alt+Up or Down | Comment lines, move lines |
 | Ctrl+B, Ctrl+J | Show or hide the sidebar, the bottom panel |
 | Ctrl+R, Ctrl+O, Ctrl+Shift+N | Open a recent project, open a folder, make a project |

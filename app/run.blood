@@ -10,6 +10,8 @@ pub enum Cmd {
     FindFile, FindCommand, FindSymbol, FindTheme, Search, NextHit, PrevHit
     /// A change to the text or the carets in the front tab.
     Edit(editor.Edit)
+    /// Fold or unfold scopes in the front tab.
+    Fold(editor.FoldCmd)
     Paste
     ToggleSide, TogglePanel, NextProblem
     RunChecks, ToggleTheme, FollowTheme, ToggleGlass, ToggleFlow, Reload, OpenSettings, ReloadPlugins, Quit
@@ -49,6 +51,9 @@ fn built() -> Vec<Built> {
         Built { cmd: .Edit(.Cut), id: "edit.cut", label: "Cut", keys: "Ctrl+X" }
         Built { cmd: .Edit(.Copy), id: "edit.copy", label: "Copy", keys: "Ctrl+C" }
         Built { cmd: .Paste, id: "edit.paste", label: "Paste", keys: "Ctrl+V" }
+        Built { cmd: .Fold(.Here), id: "fold.here", label: "Fold or unfold", keys: "Ctrl+Shift+[ Ctrl+Shift+{" }
+        Built { cmd: .Fold(.Inside), id: "fold.inside", label: "Fold or unfold here and inside", keys: "Ctrl+Shift+] Ctrl+Shift+}" }
+        Built { cmd: .Fold(.All), id: "fold.all", label: "Fold or unfold all", keys: "Ctrl+Shift+\\ Ctrl+Shift+|" }
         Built { cmd: .CloseTab, id: "file.close", label: "Close tab", keys: "Ctrl+W" }
         Built { cmd: .ToggleGlass, id: "view.glass", label: "Turn the glass on or off", keys: "" }
         Built { cmd: .ToggleFlow, id: "view.flow", label: "Let the blood behind the glass move or rest", keys: "" }
@@ -288,6 +293,7 @@ fn do_cmd(mut a: App, cmd: Cmd, mut asks: Vec<Ask>, ext: Extent) needs { std.sys
         .PrevHit => a.desk.editor.step_hit(false)
         .Paste => asks.push(.ReadClip)
         .Edit(what) => if a.desk.editor.run(what, ext.edit) is .Some(text) { asks.push(.WriteClip(text)) }
+        .Fold(what) => a.desk.editor.fold(what)
     }
 }
 

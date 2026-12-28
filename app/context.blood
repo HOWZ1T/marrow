@@ -116,6 +116,10 @@ fn App.offer_code(a: App, mut o: Offers) {
     if !d.read_only { o.add(a, "edit.comment", "", "Comment or uncomment") }
     o.add(a, "edit.select-all", "", "Select all")
     o.line()
+    o.add(a, "fold.here", "", "Fold or unfold")
+    o.add(a, "fold.inside", "", "Fold here and inside")
+    o.add(a, "fold.all", "", "Fold all")
+    o.line()
     for q in a.desk.project.problems { if q.is_in(d.path) && q.line == at.line { o.add(a, "clip.copy", q.message, "Copy the problem") } }
     if !d.read_only { o.plugins(a, "code", d.path) }
 }

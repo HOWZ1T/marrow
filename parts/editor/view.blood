@@ -117,13 +117,35 @@ pub fn Editor.draw_tabs(e: Editor, p: look.Palette, width: f32, mut v: ui.View<M
 
 fn digits(n: u64) -> u64 { if n < 10 { 1 } else { 1 + digits(n / 10) } }
 
+/// Total width of the gutter (run buttons, line numbers, fold arrow column, and two bar columns).
+pub fn gutter_width(lines: u64, cw: f32) -> f32 {
+    let wide = digits(lines)
+    (if wide < 3 { 3 } else { wide }).to_f32() * cw + 42.0 + FOLD_W
+}
+
+/// Left x coordinate of the fold arrow column inside the gutter.
+pub fn fold_column_x(gutter: f32) -> f32 { gutter - 18.0 - FOLD_W }
+
+/// Horizontal `[x, x + w]` span of the inline fold mark (for example `"... 12 lines"`) on a folded line.
+/// Returns `.None` when `line` is not folded.
+pub fn fold_mark_span(d: Doc, line: u64, gutter: f32, cw: f32) -> Option<(f32, f32)> {
+    if line >= d.buf.lines.len() { return .None }
+    let count = hidden_lines_of(d.folds, d.folded, line)
+    if count == 0 { return .None }
+    let label = fold_mark_text(count)
+    let text: view str = d.buf.lines[line]
+    let end_cell = look.cell_of(text, text.len()).to_f32()
+    let x = gutter + (end_cell - d.left + 1.5) * cw
+    let w = (label.len().to_f32() + 1.2) * cw
+    .Some((x, w))
+}
+
 pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: look.Palette, width: f32, height: f32, mut v: ui.View<Msg>) {
     let p = p.on_code()
     let cw = v.measure_text("MMMMMMMMMM", look.mono(t.size)) / 10.0
     if !(cw > 1.0) { cw = t.size * 0.6 }
     let lines = if e.has_doc() { e.docs[e.active].buf.lines.len() } else { 1 }
-    let wide = digits(lines)
-    let gutter = (if wide < 3 { 3 } else { wide }).to_f32() * cw + 42.0
+    let gutter = gutter_width(lines, cw)
     let room = (width - gutter - 12.0) / cw
     let ext = Extent { rows: (height / t.line).to_u64(), cols: if room > 10.0 { room.to_u64() } else { 10 } }
     let top = if e.has_doc() { e.docs[e.active].top } else { 0.0 }
@@ -132,9 +154,10 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
         draw_page_tab(e, near, s, p, width, height, ext, mut v)
         return
     }
+    let visible = if e.has_doc() { total_rows(lines, e.docs[e.active].hidden) } else { 1 }
     let base = v.style(ui.Style { bg: .Some(p.paper()), pressed_bg: .Some(p.paper()), hover_bg: .Some(p.paper()), clip_children: true, radii: p.corners(false) })
-    // The last line can come up to the top, but a file that fits stays put.
-    let end = if lines.to_f32() * t.line > height { (lines - 1).to_f32() * t.line } else { 0.0 }
+    // The last visible row can come up to the top, but a file that fits stays put.
+    let end = if visible.to_f32() * t.line > height { (visible - 1).to_f32() * t.line } else { 0.0 }
     let bar = look.Bar.of(width, height, end)
     v.stack("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
         if e.has_doc() {
@@ -142,22 +165,30 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
             bar.paint(top * t.line, s.holds(""), p, mut v)
             s.paint("", p, mut v)
             if e.search is .Some(q) { paint_search(q, p, width, mut v) }
-            paint_runs(near.runs, top, t.line, height, p, mut v)
+            paint_runs(near.runs, e.docs[e.active].hidden, top, t.line, height, p, mut v)
+            paint_folds(e.docs[e.active], gutter, top, t.line, height, p, mut v)
         } else { paint_welcome(near.hints, p, width, height, mut v) }
     }
     let caret = if e.has_doc() {
-        let c = e.docs[e.active].buf.main().head
-        (gutter + (look.cell_of(e.docs[e.active].buf.lines[c.line], c.col).to_f32() - left) * cw, (c.line.to_f32() + 1.0 - top) * t.line)
+        let d: view Doc = e.docs[e.active]
+        let c = d.buf.main().head
+        (gutter + (look.cell_of(d.buf.lines[c.line], c.col).to_f32() - left) * cw, (line_to_row(c.line, d.hidden).to_f32() + 1.0 - top) * t.line)
     } else { (0.0f32, 0.0f32) }
+    let fx = fold_column_x(gutter)
     v.on_input({ move i =>
         let x = i.x
         let y = i.y
-        let line = if y / t.line + top > 0.0 { (y / t.line + top).to_u64() } else { 0 }
+        let raw_row = if y / t.line + top > 0.0 { (y / t.line + top).to_u64() } else { 0 }
+        let line = if e.has_doc() {
+            let mapped = row_to_line(raw_row, e.docs[e.active].hidden)
+            if mapped < lines { mapped } else { lines - 1 }
+        } else { raw_row }
+        let row_y = if e.has_doc() { (line_to_row(line, e.docs[e.active].hidden).to_f32() - top) * t.line } else { (raw_row.to_f32() - top) * t.line }
         let across = (x - gutter) / cw + left + 0.5
         let cell = if across > 0.0 { across.to_u64() } else { 0 }
         if !e.selecting && s.grab is .None && s.pan is .None {
-            let on = if e.has_doc() && i.kind is .Move && line < lines { spot(e, near, line, x, gutter, cw, width) } else { Option<Spot>.None }
-            let hint = if on is .Some(q) { Option<look.Hint>.Some(look.Hint { at: ui.Rect.new(i.rect.x + q.x, i.rect.y + (line.to_f32() - top) * t.line, q.w, t.line), tip: q.tip.clone() }) } else { Option<look.Hint>.None }
+            let on = if e.has_doc() && i.kind is .Move && raw_row < visible { spot(e, near, line, x, gutter, cw, width) } else { Option<Spot>.None }
+            let hint = if on is .Some(q) { Option<look.Hint>.Some(look.Hint { at: ui.Rect.new(i.rect.x + q.x, i.rect.y + row_y, q.w, t.line), tip: q.tip.clone() }) } else { Option<look.Hint>.None }
             if s.tips.hear(i, hint) is .Some(m) { return .Send(Msg.Hint(move m)) }
         }
         let wide = if e.has_doc() && (i.kind is .Wheel { .. } | .Down { .. }) { std.num.max(longest(e.docs[e.active].buf.lines) + 4.0 - room, 0.0) } else { 0.0 }
@@ -165,7 +196,19 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
             match i.kind {
                 .Key { key, repeat: _ } => .Send(Msg.Key { key, mods: i.mods, ext: Extent { x: i.rect.x + caret.0, y: i.rect.y + look.clamp_f(caret.1, 0.0, height), ..ext } })
                 .Text { text } => .Send(Msg.Text { text: text.clone(), ext })
-                .Down { button, clicks } => if button is .Left && x < RUN_W && run_at(near.runs, line) is .Some(k) { .Send(Msg.Act { run: near.runs[k].run.clone(), arg: near.runs[k].arg.clone(), confirm: "", owner: .None }) } else if button is .Left { .Send(Msg.Press { line, cell, clicks, mods: i.mods, gutter: x < gutter - 10.0 }) } else if button is .Right { .Send(Msg.CodeMenu { line, cell, x: i.rect.x + x, y: i.rect.y + y }) } else { .Pass }
+                .Down { button, clicks } => {
+                    if button is .Left && x < RUN_W && run_at(near.runs, line) is .Some(k) {
+                        .Send(Msg.Act { run: near.runs[k].run.clone(), arg: near.runs[k].arg.clone(), confirm: "", owner: .None })
+                    } else if button is .Left && e.has_doc() && x >= fx && x < fx + FOLD_W && raw_row < visible && fold_at(e.docs[e.active].folds, line) is .Some(_) {
+                        .Send(Msg.ToggleFold { line })
+                    } else if button is .Left && e.has_doc() && raw_row < visible && fold_mark_span(e.docs[e.active], line, gutter, cw) is .Some((mx, mw)) && x >= mx && x <= mx + mw {
+                        .Send(Msg.ToggleFold { line })
+                    } else if button is .Left {
+                        .Send(Msg.Press { line, cell, clicks, mods: i.mods, gutter: x < gutter - 10.0 })
+                    } else if button is .Right {
+                        .Send(Msg.CodeMenu { line, cell, x: i.rect.x + x, y: i.rect.y + y })
+                    } else { .Pass }
+                }
                 .Move => if e.selecting { .Send(Msg.DragTo { line, cell, ext }) } else { .Pass }
                 .Up { button: _ } | .Cancel => .Send(Msg.Release)
                 .Wheel { dx, dy, precise: _ } => {
@@ -181,12 +224,25 @@ pub fn Editor.draw_code(e: Editor, s: look.Scroller, near: Near, t: Type, p: loo
 /// Something on a line of code with something to say, and how far it goes across.
 struct Spot { x: f32, w: f32, tip: look.Tip }
 
-/// What's at a place on a line: a button or a bar in the margin, a name, the note after the code, or what's shaded there.
+/// What's at a place on a line: a button, fold arrow, or bar in the margin, a name, the fold mark, the note after the code, or what's shaded there.
 fn spot(e: Editor, near: Near, line: u64, x: f32, gutter: f32, cw: f32, width: f32) -> Option<Spot> {
     let d: view Doc = e.docs[e.active]
+    let fold_opt = fold_at(d.folds, line)
+    let hidden_n = hidden_lines_of(d.folds, d.folded, line)
     if x < RUN_W {
         if run_at(near.runs, line) is .Some(k) { return .Some(Spot { x: 0.0, w: RUN_W, tip: look.Tip { text: near.runs[k].tip.clone() } }) }
         for q in near.problems { if q.line == line + 1 { return .Some(Spot { x: 0.0, w: RUN_W, tip: look.Tip { text: q.text.clone() } }) } }
+        if hidden_n > 0 {
+            if fold_opt is .Some(f) {
+                for q in near.problems { if q.line > f.start + 1 && q.line <= f.hide_end + 1 { return .Some(Spot { x: 0.0, w: RUN_W, tip: look.Tip { text: q.text.clone() } }) } }
+            }
+        }
+        return .None
+    }
+    let fx = fold_column_x(gutter)
+    if x >= fx && x < fx + FOLD_W {
+        if hidden_n > 0 { return .Some(Spot { x: fx, w: FOLD_W, tip: look.Tip { text: "Unfold ${if hidden_n == 1 { "1 line" } else { "$hidden_n lines" }}", run: "fold.here" } }) }
+        if fold_opt is .Some(_) { return .Some(Spot { x: fx, w: FOLD_W, tip: look.Tip { text: "Fold", run: "fold.here" } }) }
         return .None
     }
     if x < gutter {
@@ -197,15 +253,28 @@ fn spot(e: Editor, near: Near, line: u64, x: f32, gutter: f32, cw: f32, width: f
             let to = if m.mark.end > m.mark.line { m.mark.end } else { m.mark.line }
             if m.mark.path == d.path && !m.mark.shade && m.mark.text.is_empty() && m.mark.outer == outer && line + 1 >= m.mark.line && line + 1 <= to && !m.mark.tip.is_empty() { return .Some(Spot { x: from, w: if outer { 7.0 } else { 9.0 }, tip: look.Tip { text: m.mark.tip.clone() } }) }
         }
-        if outer { for k in near.verdicts { if line >= k.0 && line <= k.1 { return .Some(Spot { x: from, w: 7.0, tip: look.Tip { text: if k.2 { "This test passed" } else { "This test failed" } } }) } } }
+        if outer {
+            for k in near.verdicts { if line >= k.0 && line <= k.1 { return .Some(Spot { x: from, w: 7.0, tip: look.Tip { text: if k.2 { "This test passed" } else { "This test failed" } } }) } }
+            if hidden_n > 0 {
+                if fold_opt is .Some(f) {
+                    if hidden_test_verdict(near.verdicts, f.start, f.hide_end) is .Some(passed) {
+                        return .Some(Spot { x: from, w: 7.0, tip: look.Tip { text: if passed { "Tests inside passed" } else { "A test inside failed" } } })
+                    }
+                }
+            }
+        }
         return .None
+    }
+    if fold_mark_span(d, line, gutter, cw) is .Some((mx, mw)) && x >= mx && x <= mx + mw {
+        return .Some(Spot { x: mx, w: mw, tip: look.Tip { text: "Unfold ${if hidden_n == 1 { "1 line" } else { "$hidden_n lines" }}", run: "fold.here" } })
     }
     let text: view str = d.buf.lines[line]
     let cell = ((x - gutter) / cw + d.left).to_u64()
     let long = look.cell_of(text, text.len())
     if cell >= long {
         // The note after the code, when the window cuts it off.
-        let from = gutter + (long.to_f32() - d.left + 3.0) * cw
+        let extra = if fold_mark_span(d, line, gutter, cw) is .Some((_, mw)) { mw + cw * 1.5 } else { 0.0 }
+        let from = gutter + (long.to_f32() - d.left + 3.0) * cw + extra
         if x < from { return .None }
         for q in near.problems { if q.line == line + 1 { return if from + q.text.len().to_f32() * cw > width { .Some(Spot { x: from, w: width - from, tip: look.Tip { text: q.text.clone() } }) } else { .None } } }
         return .None
@@ -236,14 +305,49 @@ fn run_at(runs: Vec<Runs>, line: u64) -> Option<u64> {
 }
 
 /// The buttons in the gutter: one triangle runs what's on the line, and two run them all.
-fn paint_runs(runs: Vec<Runs>, top: f32, lh: f32, height: f32, p: look.Palette, mut v: ui.View<Msg>) {
+fn paint_runs(runs: Vec<Runs>, hidden: [Hidden], top: f32, lh: f32, height: f32, p: look.Palette, mut v: ui.View<Msg>) {
     if runs.is_empty() { return }
     v.canvas("runs", ui.Size { w: RUN_W, h: height }) { mut c, _ =>
         for r in runs {
-            let y = (r.line.to_f32() - top) * lh + lh / 2.0
+            if is_hidden(r.line, hidden) { continue }
+            let y = (line_to_row(r.line, hidden).to_f32() - top) * lh + lh / 2.0
             if y < -lh || y > height + lh { continue }
             let ink = p.named(r.tone)
             for x in if r.all { [3.0f32, 9.0] } else { [6.0f32, 6.0] } { c.tri_solid(ui.canvas.Pt { x, y: y - 5.0 }, ui.canvas.Pt { x: x + 8.0, y }, ui.canvas.Pt { x, y: y + 5.0 }, ink, 0) }
+        }
+    }
+}
+
+/// The fold arrows in the gutter: a small chevron pointing down when open and right when folded.
+fn paint_folds(d: Doc, gutter: f32, top: f32, lh: f32, height: f32, p: look.Palette, mut v: ui.View<Msg>) {
+    if d.folds.is_empty() { return }
+    let first_row = top.to_u64()
+    let visible = total_rows(d.buf.lines.len(), d.hidden)
+    let last_row = first_row + (height / lh).to_u64() + 2
+    if last_row > visible { last_row = visible }
+    if last_row <= first_row { return }
+    let first_line = row_to_line(first_row, d.hidden)
+    let last_line = row_to_line(last_row - 1, d.hidden)
+    let fx = fold_column_x(gutter)
+    let cx = fx + FOLD_W / 2.0
+    v.canvas("folds", ui.Size { w: gutter, h: height }) { mut c, _ =>
+        let st = ui.canvas.StrokeStyle { width: 1.3, ink: p.faint, caps: ui.CAP_ROUND }
+        let st_closed = ui.canvas.StrokeStyle { width: 1.3, ink: p.muted, caps: ui.CAP_ROUND }
+        for f in d.folds {
+            if f.start < first_line { continue }
+            if f.start > last_line { break }
+            if is_hidden(f.start, d.hidden) { continue }
+            let y = (line_to_row(f.start, d.hidden).to_f32() - top) * lh + lh / 2.0
+            if y < -lh || y > height + lh { continue }
+            if sorted_has(d.folded, f.start) {
+                // "right" chevron matching look/icons.blood
+                c.line(ui.canvas.Pt { x: cx - 1.6, y: y - 3.4 }, ui.canvas.Pt { x: cx + 2.0, y }, st_closed)
+                c.line(ui.canvas.Pt { x: cx + 2.0, y }, ui.canvas.Pt { x: cx - 1.6, y: y + 3.4 }, st_closed)
+            } else {
+                // "down" chevron matching look/icons.blood
+                c.line(ui.canvas.Pt { x: cx - 3.4, y: y - 1.6 }, ui.canvas.Pt { x: cx, y: y + 2.0 }, st)
+                c.line(ui.canvas.Pt { x: cx, y: y + 2.0 }, ui.canvas.Pt { x: cx + 3.4, y: y - 1.6 }, st)
+            }
         }
     }
 }
@@ -363,70 +467,124 @@ fn paint_code(e: Editor, near: Near, t: Type, p: look.Palette, width: f32, heigh
     let d: view Doc = e.docs[e.active]
     let lh = t.line
     let font = t.font()
-    let first = d.top.to_u64()
-    let last = first + (height / lh).to_u64() + 2
-    if last > d.buf.lines.len() { last = d.buf.lines.len() }
-    let skew = (first.to_f32() - d.top) * lh
+    let lines = d.buf.lines.len()
+    let visible = total_rows(lines, d.hidden)
+    let first_row = d.top.to_u64()
+    let last_row = first_row + (height / lh).to_u64() + 2
+    if last_row > visible { last_row = visible }
+    let first_line = if first_row < visible { row_to_line(first_row, d.hidden) } else { lines }
+    let last_line = if last_row > 0 && last_row <= visible { row_to_line(last_row - 1, d.hidden) + 1 } else { lines }
+    if last_line > lines { last_line = lines }
+    let skew = (first_row.to_f32() - d.top) * lh
     let lone = d.buf.carets.len() == 1 && d.buf.main().is_empty()
     let here = d.buf.main().head.line
 
     // Backgrounds first: `ui` draws rectangles under text whatever the order, and this keeps
     // selections over the current line.
-    if lone && here >= first && here < last { look.fill(mut v, 0.0, skew + (here - first).to_f32() * lh, width, lh, p.current) }
-    if e.search is .Some(s) {
-        for hit in s.hits { if hit.head.line >= first && hit.head.line < last { paint_span(d, hit, p.match_bg, first, last, skew, lh, cw, gutter, mut v) } }
+    if lone && !is_hidden(here, d.hidden) {
+        let hrow = line_to_row(here, d.hidden)
+        if hrow >= first_row && hrow < last_row { look.fill(mut v, 0.0, skew + (hrow - first_row).to_f32() * lh, width, lh, p.current) }
     }
-    for c in d.buf.carets { if !c.is_empty() { paint_span(d, c, p.select, first, last, skew, lh, cw, gutter, mut v) } }
+    if e.search is .Some(s) {
+        for hit in s.hits { if hit.head.line >= first_line && hit.head.line < last_line && !is_hidden(hit.head.line, d.hidden) { paint_span(d, hit, p.match_bg, first_row, last_row, skew, lh, cw, gutter, mut v) } }
+    }
+    for c in d.buf.carets { if !c.is_empty() { paint_span(d, c, p.select, first_row, last_row, skew, lh, cw, gutter, mut v) } }
 
-    for m in e.marks { if m.mark.shade && m.mark.path == d.path { paint_shade(d, m.mark, ui.Color.over_srgb(p.code_bg, p.named(m.mark.tone), 0.15), first, last, skew, lh, cw, gutter, width, mut v) } }
+    for m in e.marks { if m.mark.shade && m.mark.path == d.path { paint_shade(d, m.mark, ui.Color.over_srgb(p.code_bg, p.named(m.mark.tone), 0.15), first_row, last_row, skew, lh, cw, gutter, width, mut v) } }
 
-    let lexer = if d.marks.len() > first / MARK_EVERY { d.marks[first / MARK_EVERY] } else { syntax.start(d.lang) }
+    let lexer = if d.marks.len() > first_line / MARK_EVERY { d.marks[first_line / MARK_EVERY] } else { syntax.start(d.lang) }
     let spans: Vec<syntax.Span> = []
-    for i in (first / MARK_EVERY * MARK_EVERY)..first {
+    for i in (first_line / MARK_EVERY * MARK_EVERY)..first_line {
         spans.clear()
         syntax.lex_line(mut lexer, d.buf.lines[i], mut spans)
     }
-    let number_w = gutter - 24.0
+    let number_w = gutter - 24.0 - FOLD_W
     let tags: Vec<hemogen_plugin.Mark> = []
     for m in e.marks {
         let end = if m.mark.end > m.mark.line { m.mark.end } else { m.mark.line }
-        if m.mark.line <= last && end > first && d.path == m.mark.path && !m.mark.shade { tags.push(m.mark.clone()) }
+        if m.mark.line <= last_line && end > first_line && d.path == m.mark.path && !m.mark.shade { tags.push(m.mark.clone()) }
     }
-    for q in near.problems { if q.line > first && q.line <= last { tags.push(q.clone()) } }
-    for i in first..last {
-        let y = skew + (i - first).to_f32() * lh
-        let line: view str = d.buf.lines[i]
+    for q in near.problems { if q.line > first_line && q.line <= last_line { tags.push(q.clone()) } }
+
+    let line = first_line
+    for row in first_row..last_row {
+        // Advance the lexer across any hidden lines before this visible row so later colors stay exact.
+        while line < lines && is_hidden(line, d.hidden) {
+            spans.clear()
+            syntax.lex_line(mut lexer, d.buf.lines[line], mut spans)
+            line += 1
+        }
+        if line >= lines { break }
+        let y = skew + (row - first_row).to_f32() * lh
+        let text: view str = d.buf.lines[line]
         spans.clear()
-        syntax.lex_line(mut lexer, line, mut spans)
-        paint_line(line, spans, p, font, y, cw, gutter - d.left * cw, gutter, width, mut v)
-        let n = "${i + 1}"
-        look.put(mut v, n, number_w - n.len().to_f32() * cw, y, n.len().to_f32() * cw + 4.0, lh, if i == here { p.muted } else { p.faint }, font)
+        syntax.lex_line(mut lexer, text, mut spans)
+        paint_line(text, spans, p, font, y, cw, gutter - d.left * cw, gutter, width, mut v)
+        let n = "${line + 1}"
+        look.put(mut v, n, number_w - n.len().to_f32() * cw, y, n.len().to_f32() * cw + 4.0, lh, if line == here { p.muted } else { p.faint }, font)
+
+        let hidden_n = hidden_lines_of(d.folds, d.folded, line)
+        let fold_extra: f32 = 0.0
+        let fold_prob: Option<str> = .None
+        let fold_test: Option<bool> = .None
+        if hidden_n > 0 {
+            if fold_at(d.folds, line) is .Some(f) {
+                fold_prob = hidden_problem_tone(near.problems, f.start, f.hide_end)
+                fold_test = hidden_test_verdict(near.verdicts, f.start, f.hide_end)
+            }
+            if fold_mark_span(d, line, gutter, cw) is .Some((mx, mw)) {
+                let mark_color = if fold_prob is .Some(pt) { p.named(pt) } else if fold_test == .Some(false) { p.bad } else { p.muted }
+                let bg = if fold_prob is .Some(pt) { ui.Color.over_srgb(p.code_bg, p.named(pt), 0.16) } else if fold_test == .Some(false) { ui.Color.over_srgb(p.code_bg, p.bad, 0.16) } else { p.raised }
+                look.round(mut v, mx, y + 2.0, mw, lh - 4.0, bg, 4.0)
+                let label = fold_mark_text(hidden_n)
+                look.put(mut v, label, mx + 0.6 * cw, y, mw, lh, mark_color, ui.Font { size_pt: t.size - 1.0, ..font })
+                fold_extra = mw + cw * 1.5
+            }
+        }
+
         let noted = false
+        let dot_drawn = false
         for m in tags {
-            if i + 1 < m.line || i + 1 > (if m.end > m.line { m.end } else { m.line }) { continue }
+            if line + 1 < m.line || line + 1 > (if m.end > m.line { m.end } else { m.line }) { continue }
             let c = p.named(m.tone)
             if m.text.is_empty() {
                 look.fill(mut v, gutter - (if m.outer { 15.0 } else { 9.0 }), y, 3.0, lh, c)
-            } else if !noted && i + 1 == m.line {
+            } else if !noted && line + 1 == m.line {
                 // The first note on a line has the room after the code.
                 noted = true
-                if run_at(near.runs, i) is .None { look.round(mut v, 7.0, y + lh / 2.0 - 3.5, 7.0, 7.0, c, 3.5) }
-                let end = gutter + (look.cell_of(line, line.len()).to_f32() - d.left + 3.0) * cw
+                dot_drawn = true
+                if run_at(near.runs, line) is .None { look.round(mut v, 7.0, y + lh / 2.0 - 3.5, 7.0, 7.0, c, 3.5) }
+                let end = gutter + (look.cell_of(text, text.len()).to_f32() - d.left + 3.0) * cw + fold_extra
                 look.put(mut v, m.text, end, y, 2000.0, lh, c, ui.Font { size_pt: t.size - 1.5, ..font })
             }
         }
+        if !dot_drawn && fold_prob is .Some(pt) && run_at(near.runs, line) is .None {
+            look.round(mut v, 7.0, y + lh / 2.0 - 3.5, 7.0, 7.0, p.named(pt), 3.5)
+        }
+        if fold_test is .Some(passed) {
+            let direct = near.verdicts.any { k => line >= k.0 && line <= k.1 }
+            if !direct { look.fill(mut v, gutter - 15.0, y, 3.0, lh, if passed { p.good } else { p.bad }) }
+        }
+        line += 1
     }
-    // A test's bar goes all the way down it.
+    // A test's bar goes all the way down its visible rows.
     for k in near.verdicts {
-        if k.1 < first || k.0 >= last { continue }
-        let from = if k.0 > first { k.0 } else { first }
-        let to = if k.1 < last { k.1 + 1 } else { last }
-        look.fill(mut v, gutter - 15.0, skew + (from - first).to_f32() * lh, 3.0, (to - from).to_f32() * lh, if k.2 { p.good } else { p.bad })
+        if k.1 < first_line || k.0 >= last_line { continue }
+        if is_hidden(k.0, d.hidden) && is_hidden(k.1, d.hidden) { continue }
+        let start_row = line_to_row(k.0, d.hidden)
+        let end_row = line_to_row(k.1, d.hidden)
+        let from = if start_row > first_row { start_row } else { first_row }
+        let to = if end_row + 1 < last_row { end_row + 1 } else { last_row }
+        if to > from {
+            look.fill(mut v, gutter - 15.0, skew + (from - first_row).to_f32() * lh, 3.0, (to - from).to_f32() * lh, if k.2 { p.good } else { p.bad })
+        }
     }
     for c in d.buf.carets {
-        if c.head.line < first || c.head.line >= last { continue }
+        if is_hidden(c.head.line, d.hidden) { continue }
+        let crow = line_to_row(c.head.line, d.hidden)
+        if crow < first_row || crow >= last_row { continue }
         let x = gutter + (look.cell_of(d.buf.lines[c.head.line], c.head.col).to_f32() - d.left) * cw
-        if x >= gutter - 1.0 { look.fill(mut v, x - 0.5, skew + (c.head.line - first).to_f32() * lh + 2.0, 2.0, lh - 4.0, p.accent) }
+        if x >= gutter - 1.0 { look.fill(mut v, x - 0.5, skew + (crow - first_row).to_f32() * lh + 2.0, 2.0, lh - 4.0, p.accent) }
     }
 }
 
@@ -508,11 +666,13 @@ fn press_on(move m: pageview.Press, owner: Option<u64>, top: f32, lift: f32, fol
     }
 }
 
-/// Fill what a caret spans, line by line. A line break counts as half a character.
 /// Shade a stretch of code: only the part of a line where it starts or ends inside one.
-fn paint_shade(d: Doc, m: hemogen_plugin.Mark, color: ui.Color, first: u64, last: u64, skew: f32, lh: f32, cw: f32, gutter: f32, width: f32, mut v: ui.View<Msg>) {
+fn paint_shade(d: Doc, m: hemogen_plugin.Mark, color: ui.Color, first_row: u64, last_row: u64, skew: f32, lh: f32, cw: f32, gutter: f32, width: f32, mut v: ui.View<Msg>) {
     let to = if m.end > m.line { m.end } else { m.line }
-    for i in first..last {
+    let lines = d.buf.lines.len()
+    for row in first_row..last_row {
+        let i = row_to_line(row, d.hidden)
+        if i >= lines { break }
         if i + 1 < m.line || i + 1 > to { continue }
         let text: view str = d.buf.lines[i]
         let x = gutter - 6.0
@@ -521,21 +681,27 @@ fn paint_shade(d: Doc, m: hemogen_plugin.Mark, color: ui.Color, first: u64, last
         let past = text.floor_char_boundary(if m.end_col == 0 || m.end_col > text.len() { text.len() } else { m.end_col - 1 })
         if i + 1 == to && m.end_col > 0 && (x > gutter - 6.0 || !text[past..text.len()].trim().is_empty()) { end = gutter + (look.cell_of(text, past).to_f32() - d.left) * cw + 2.0 }
         if x < gutter - 6.0 { x = gutter - 6.0 }
-        if end > x { look.fill(mut v, x, skew + (i - first).to_f32() * lh, end - x, lh, color) }
+        if end > x { look.fill(mut v, x, skew + (row - first_row).to_f32() * lh, end - x, lh, color) }
     }
 }
 
-fn paint_span(d: Doc, c: textbuf.Caret, color: ui.Color, first: u64, last: u64, skew: f32, lh: f32, cw: f32, gutter: f32, mut v: ui.View<Msg>) {
+/// Fill what a caret spans, row by visible row. A line break counts as half a character.
+fn paint_span(d: Doc, c: textbuf.Caret, color: ui.Color, first_row: u64, last_row: u64, skew: f32, lh: f32, cw: f32, gutter: f32, mut v: ui.View<Msg>) {
     let a = c.start()
     let z = c.end()
-    let from = if a.line > first { a.line } else { first }
-    let to = if z.line + 1 < last { z.line + 1 } else { last }
-    for line in from..to {
+    let lines = d.buf.lines.len()
+    let start_row = line_to_row(a.line, d.hidden)
+    let end_row = line_to_row(z.line, d.hidden)
+    let from = if start_row > first_row { start_row } else { first_row }
+    let to = if end_row + 1 < last_row { end_row + 1 } else { last_row }
+    for row in from..to {
+        let line = row_to_line(row, d.hidden)
+        if line >= lines { break }
         let text: view str = d.buf.lines[line]
         let x = gutter + ((if line == a.line { look.cell_of(text, a.col) } else { 0 }).to_f32() - d.left) * cw
         let end = gutter + (look.cell_of(text, if line == z.line { z.col } else { text.len() }).to_f32() - d.left) * cw
         if line != z.line { end += cw / 2.0 }
         if x < gutter { x = gutter }
-        if end > x { look.fill(mut v, x, skew + (line - first).to_f32() * lh, end - x, lh, color) }
+        if end > x { look.fill(mut v, x, skew + (row - first_row).to_f32() * lh, end - x, lh, color) }
     }
 }

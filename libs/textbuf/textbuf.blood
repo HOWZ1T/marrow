@@ -254,6 +254,40 @@ pub fn Buffer.redo_step(mut b: Buffer) -> bool {
     true
 }
 
+/// The inclusive 0-based current line ranges that the next `undo_step` would change.
+/// Returns an empty list when there is no undo step. When an edit would add or remove a
+/// line break starting on a line, the range includes the following line so callers can
+/// unfold any scope starting there.
+pub fn Buffer.undo_lines(b: Buffer) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let n = b.undo.len()
+    if n == 0 { return out }
+    for e in b.undo[n - 1].edits {
+        let from = e.at.line
+        let to = end_after(e.at, e.inserted).line
+        if e.removed.contains("\n") && to < from + 1 { to = from + 1 }
+        out.push((from, to))
+    }
+    out
+}
+
+/// The inclusive 0-based current line ranges that the next `redo_step` would change.
+/// Returns an empty list when there is no redo step. When an edit would add or remove a
+/// line break starting on a line, the range includes the following line so callers can
+/// unfold any scope starting there.
+pub fn Buffer.redo_lines(b: Buffer) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let n = b.redo.len()
+    if n == 0 { return out }
+    for e in b.redo[n - 1].edits {
+        let from = e.at.line
+        let to = end_after(e.at, e.removed).line
+        if e.inserted.contains("\n") && to < from + 1 { to = from + 1 }
+        out.push((from, to))
+    }
+    out
+}
+
 /// Put carets in order and join the ones that touch. The main caret stays last in `carets`
 /// only when it is last in the text, so callers that add a caret name it with `keep_main`.
 priv fn normalize(mut b: Buffer) {

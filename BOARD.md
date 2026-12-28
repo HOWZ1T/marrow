@@ -12,8 +12,6 @@ Nothing right now.
 
 ### Everyday editing
 
-- [ ] **Folding.** Fold any scope away: a function, a block, a test, a type or a run of comments. An arrow beside its first line,
-  a mark where lines are hidden, and shortcuts to fold one, everything inside it, or the whole file.
 - [ ] **Rename fields and variants.** Blood's language server doesn't follow those, so it takes the compiler's complaints to find them.
 - [ ] **Docs where you need them.** A function's doc comment shown as formatted text: when you point at its name, and in place
   of the raw comment lines above it if you like.
@@ -44,6 +42,10 @@ small example has to show that markers in a copy of the code, as for coverage, c
 - [ ] **Git branches and staging part of a file.**
 
 ## Done
+
+- [x] **Folding.** Fold any scope away: a function, a block, a test, a type, a multi-line list or call, or a run of `//` comments.
+  An arrow beside its first line, a mark where lines are hidden, hidden problems and failed tests shown on the folded line, and
+  shortcuts to fold one, everything inside it, or the whole file. `done/folding`
 
 - [x] **Usage.** Small meters in the box show how much of the plan's 5-hour and weekly limits is used, how full the conversation is, and
   what a task cost, for Claude Code, Codex and Gemini. `done/usage`

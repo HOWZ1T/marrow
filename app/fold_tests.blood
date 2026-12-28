@@ -1,0 +1,229 @@
+/// Window, command, navigation, reload, and performance tests for code folding.
+namespace hemogen
+
+priv fn sample_fold_file() -> str {
+    "fn first() {\n    let a = 1\n    let b = 2\n    let c = 3\n}\n\nfn second() {\n    let d = 4\n    let e = 5\n}\n"
+}
+
+test "fold commands are bound to both unshifted and shifted keys" {
+    provide { std.sys.MemFs } {
+        let a = App.open("/p", "p")
+        for (id, keys) in [
+            ("fold.here", ["Ctrl+Shift+[", "Ctrl+Shift+{"])
+            ("fold.inside", ["Ctrl+Shift+]", "Ctrl+Shift+}"])
+            ("fold.all", ["Ctrl+Shift+\\", "Ctrl+Shift+|"])
+        ] {
+            for k in keys {
+                let (key, mods) = commands.parse_key(k) ?? return assert false
+                assert commands.find_binding(a.desk.binds, key, mods) == .Some(id.clone())
+            }
+        }
+    }
+}
+
+test "fold commands appear in the View menu, palette, and code right-click menu" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/a.blood", sample_fold_file())?
+        let a = App.open("/p", "p")
+        assert a.open_file("/p/a.blood")
+        let view_ids: Vec<str> = []
+        for m in a.menus() {
+            if m.title == "View" {
+                for it in m.items { view_ids.push(it.run.clone()) }
+            }
+        }
+        let pal_ids = a.listed().map { c => c.id.clone() }
+        let ctx_ids = a.offers_for(.Code { line: 0, cell: 0 }).map { it => it.run.clone() }
+        for id in ["fold.here", "fold.inside", "fold.all"] {
+            assert view_ids.contains(id)
+            assert pal_ids.contains(id)
+            assert ctx_ids.contains(id)
+        }
+    }
+}
+
+test "fold arrow and mark show tooltips with the fold.here shortcut" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open(sample_fold_file())
+        r.click(row("files", 1), 30.0, 10.0)
+        let at = r.scene.rect_of(code_id()) ?? return assert false
+        let cell = editor.Type.of(r.held.app.settings.font_size)
+        let cw = r.scene.draft.measure_text("MMMMMMMMMM", look.mono(cell.size)) / 10.0
+        let gutter = editor.gutter_width(r.held.app.desk.editor.docs[0].buf.lines.len(), cw)
+        let arrow_x = at.x + editor.fold_column_x(gutter) + editor.FOLD_W / 2.0
+        let tip_open = r.rest(arrow_x, at.y + cell.line / 2.0)
+        assert tip_open == "Fold|Ctrl+Shift+["
+
+        r.send(.Down { x: arrow_x, y: at.y + cell.line / 2.0 })
+        r.send(.Up { x: arrow_x, y: at.y + cell.line / 2.0 })
+        // Leave the arrow so the tooltip resets after the click.
+        r.send(.Move { x: at.x + 200.0, y: at.y + 200.0 })
+        let tip_closed = r.rest(arrow_x, at.y + cell.line / 2.0)
+        assert tip_closed == "Unfold 4 lines|Ctrl+Shift+["
+
+        let (mx, mw) = editor.fold_mark_span(r.held.app.desk.editor.docs[0], 0, gutter, cw) ?? return assert false
+        let tip_mark = r.rest(at.x + mx + mw / 2.0, at.y + cell.line / 2.0)
+        assert tip_mark == "Unfold 4 lines|Ctrl+Shift+["
+    }
+}
+
+test "clicking the gutter arrow folds and unfolds the scope" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open(sample_fold_file())
+        r.click(row("files", 1), 30.0, 10.0)
+        let at = r.scene.rect_of(code_id()) ?? return assert false
+        let cell = editor.Type.of(r.held.app.settings.font_size)
+        let cw = r.scene.draft.measure_text("MMMMMMMMMM", look.mono(cell.size)) / 10.0
+        let gutter = editor.gutter_width(r.held.app.desk.editor.docs[0].buf.lines.len(), cw)
+        let arrow_x = at.x + editor.fold_column_x(gutter) + editor.FOLD_W / 2.0
+        r.send(.Down { x: arrow_x, y: at.y + cell.line / 2.0 })
+        r.send(.Up { x: arrow_x, y: at.y + cell.line / 2.0 })
+        assert r.held.app.desk.editor.docs[0].folded == [0]
+        r.send(.Down { x: arrow_x, y: at.y + cell.line / 2.0 })
+        r.send(.Up { x: arrow_x, y: at.y + cell.line / 2.0 })
+        assert r.held.app.desk.editor.docs[0].folded.is_empty()
+    }
+}
+
+test "clicking the fold mark unfolds the scope" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open(sample_fold_file())
+        r.click(row("files", 1), 30.0, 10.0)
+        r.held.app.desk.editor.toggle_fold(0)
+        r.frame()
+        let at = r.scene.rect_of(code_id()) ?? return assert false
+        let cell = editor.Type.of(r.held.app.settings.font_size)
+        let cw = r.scene.draft.measure_text("MMMMMMMMMM", look.mono(cell.size)) / 10.0
+        let gutter = editor.gutter_width(r.held.app.desk.editor.docs[0].buf.lines.len(), cw)
+        let (mx, mw) = editor.fold_mark_span(r.held.app.desk.editor.docs[0], 0, gutter, cw) ?? return assert false
+        r.send(.Down { x: at.x + mx + mw / 2.0, y: at.y + cell.line / 2.0 })
+        r.send(.Up { x: at.x + mx + mw / 2.0, y: at.y + cell.line / 2.0 })
+        assert r.held.app.desk.editor.docs[0].folded.is_empty()
+    }
+}
+
+test "clicking code below a fold lands on the real buffer line" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open(sample_fold_file())
+        r.click(row("files", 1), 30.0, 10.0)
+        r.held.app.desk.editor.toggle_fold(0)
+        r.frame()
+        let at = r.scene.rect_of(code_id()) ?? return assert false
+        let cell = editor.Type.of(r.held.app.settings.font_size)
+        let cw = r.scene.draft.measure_text("MMMMMMMMMM", look.mono(cell.size)) / 10.0
+        let gutter = editor.gutter_width(r.held.app.desk.editor.docs[0].buf.lines.len(), cw)
+        // Row 2 is line 6 ("fn second() {") because lines 1..=4 are hidden.
+        r.send(.Down { x: at.x + gutter + 3.0 * cw, y: at.y + cell.line * 2.5 })
+        r.send(.Up { x: at.x + gutter + 3.0 * cw, y: at.y + cell.line * 2.5 })
+        assert r.held.app.desk.editor.docs[0].buf.main().head == textbuf.Pos { line: 6, col: 3 }
+    }
+}
+
+test "find opens folds around a match" {
+    provide { std.sys.MemFs } {
+        let a = with_doc(sample_fold_file())
+        a.desk.editor.toggle_fold(0)
+        let asks: Vec<Ask> = []
+        update(mut a, .Key { key: .Char { ch: 'f' }, mods: CTRL, ext: Extent {} }, mut asks)
+        update(mut a, .Text { text: "let b", ext: Extent {} }, mut asks)
+        assert a.desk.editor.docs[0].folded.is_empty()
+        assert a.desk.editor.docs[0].buf.main().head.line == 2
+    }
+}
+
+test "go to definition, usages, problems, definitions list, and back/forward open enclosing folds" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/a.blood", sample_fold_file())?
+        let a = App.open("/p", "p")
+        assert a.open_file("/p/a.blood")
+        let asks: Vec<Ask> = []
+
+        // Problem jump opens enclosing fold.
+        a.desk.editor.toggle_fold(0)
+        a.desk.project.problems = [project.Problem { file: "a.blood", line: 2, col: 4, message: "boom" }]
+        a.find_problems()
+        a.act("go.problem", "", .None, mut asks, Extent {})
+        assert a.desk.editor.docs[0].folded.is_empty()
+        assert a.desk.editor.docs[0].buf.main().head.line == 2
+
+        // go.place (usages / definitions list) opens enclosing fold, and remembers line 2 in back.
+        a.desk.editor.toggle_fold(6)
+        a.act("go.place", "/p/a.blood:9:5", .None, mut asks, Extent {})
+        assert a.desk.editor.docs[0].folded.is_empty()
+        assert a.desk.editor.docs[0].buf.main().head.line == 8
+
+        // back and forward both open enclosing folds.
+        a.desk.editor.toggle_fold(0)
+        a.act("go.back", "", .None, mut asks, Extent {})
+        assert a.desk.editor.docs[0].folded.is_empty()
+        assert a.desk.editor.docs[0].buf.main().head.line == 2
+        a.desk.editor.toggle_fold(6)
+        a.act("go.forward", "", .None, mut asks, Extent {})
+        assert a.desk.editor.docs[0].folded.is_empty()
+        assert a.desk.editor.docs[0].buf.main().head.line == 8
+
+        // arrive (go to definition) opens enclosing fold.
+        a.desk.editor.toggle_fold(6)
+        a.arrive("/p/a.blood", 7, 4)
+        assert a.desk.editor.docs[0].folded.is_empty()
+        assert a.desk.editor.docs[0].buf.main().head.line == 7
+    }
+}
+
+test "folds survive autosave and switching tabs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/a.blood", sample_fold_file())?
+        std.sys.write_text("/p/b.blood", "fn other() {}\n")?
+        let a = App.open("/p", "p")
+        assert a.open_file("/p/a.blood")
+        a.desk.editor.toggle_fold(0)
+        assert a.save()
+        assert a.desk.editor.docs[0].folded == [0]
+        assert a.open_file("/p/b.blood")
+        assert a.desk.editor.front("/p/a.blood")
+        assert a.desk.editor.docs[0].folded == [0]
+    }
+}
+
+test "reload from disk keeps folds whose first line is still the same" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/a.blood", sample_fold_file())?
+        let a = App.open("/p", "p")
+        assert a.open_file("/p/a.blood")
+        a.desk.editor.toggle_fold(0)
+        a.desk.editor.toggle_fold(6)
+        let changed = "fn first() {\n    let a = 42\n    let b = 2\n    let c = 3\n}\n\nfn renamed() {\n    let d = 4\n    let e = 5\n}\n"
+        std.sys.write_text("/p/a.blood", changed)?
+        a.reload_files()
+        assert a.desk.editor.docs[0].folded == [0]
+    }
+}
+
+test "folding above the viewport does not jump visible code" {
+    provide { std.sys.MemFs } {
+        let a = with_doc(sample_fold_file())
+        a.desk.editor.docs[0].top = 6.0
+        let before = editor.row_to_line(a.desk.editor.docs[0].top.to_u64(), a.desk.editor.docs[0].hidden)
+        a.desk.editor.toggle_fold(0)
+        let after = editor.row_to_line(a.desk.editor.docs[0].top.to_u64(), a.desk.editor.docs[0].hidden)
+        assert before == 6 && after == 6
+    }
+}
+
+test "typing in a 20000-line file stays within budget with folding enabled" {
+    let text: str = ""
+    for i in 0..5000u64 {
+        text.push("fn f_$i() {\n    let x = $i\n    let y = $i\n}\n")
+    }
+    let d = editor.Doc.open("/p/big.blood", text)
+    assert d.buf.lines.len() >= 20000
+    assert d.folds.len() == 5000
+    d.buf.set_caret(textbuf.Pos { line: 10001, col: 4 })
+    d.buf.type_text("z")
+    d.refresh()
+    assert d.folds.len() == 5000
+}

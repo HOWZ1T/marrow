@@ -12,6 +12,12 @@ pub struct Doc {
     /// The highlighter's state at the start of every `MARK_EVERY`th line.
     marks: Vec<syntax.Lexer> = []
     defs: Vec<outline.Def> = []
+    /// All foldable scopes in the document, sorted by `start` ascending.
+    pub folds: Vec<Fold> = []
+    /// Sorted 0-based `start` lines of currently folded scopes.
+    pub folded: Vec<u64> = []
+    /// Merged, disjoint hidden line ranges derived from `folds` and `folded`.
+    pub hidden: Vec<Hidden> = []
     /// Shown by a plugin. It isn't a file and can't be changed.
     read_only: bool = false
     /// A box to type in, below the page. What's typed is in `buf`.
@@ -54,7 +60,7 @@ pub fn Doc.open(path: str, text: str) -> Doc {
     d
 }
 
-/// Bring the outline and the highlighter up to date with the text.
+/// Bring the outline, the highlighter and the foldable scopes up to date with the text.
 pub fn Doc.refresh(mut d: Doc) {
     let .Some(from) = d.buf.dirty_from else { return }
     d.buf.dirty_from = .None
@@ -70,6 +76,14 @@ pub fn Doc.refresh(mut d: Doc) {
         spans.clear()
         syntax.lex_line(mut lexer, d.buf.lines[at], mut spans)
         at += 1
+    }
+    if d.can_fold() {
+        d.folds = scan_folds(d.buf.lines, d.lang)
+        d.rebuild_hidden()
+    } else {
+        d.folds.clear()
+        d.folded.clear()
+        d.hidden.clear()
     }
 }
 
@@ -102,12 +116,14 @@ pub fn Doc.has_box(d: Doc) -> bool { !d.page.is_empty() && (d.field is .Some(_))
 /// Scroll just enough to show the main caret, with a line to spare.
 fn reveal(mut d: Doc, ext: Extent) {
     let p = d.buf.main().head
+    if d.can_fold() { let _ = d.unfold_at(p.line) }
+    let row = line_to_row(p.line, d.hidden)
     let first = d.top.to_u64()
     let rows = if ext.rows > 3 { ext.rows - 1 } else { 2 }
-    if p.line < first + 1 {
-        d.top = words.less_one(p.line).to_f32()
-    } else if p.line + 2 > first + rows {
-        d.top = (p.line + 2 - rows).to_f32()
+    if row < first + 1 {
+        d.top = words.less_one(row).to_f32()
+    } else if row + 2 > first + rows {
+        d.top = (row + 2 - rows).to_f32()
     }
     let cell = look.cell_of(d.buf.lines[p.line], p.col)
     let left = d.left.to_u64()
@@ -115,11 +131,12 @@ fn reveal(mut d: Doc, ext: Extent) {
     if cell + 4 > left + ext.cols { d.left = (cell + 4 - ext.cols).to_f32() }
 }
 
-/// Put `p` in the middle of the window, for a jump.
+/// Put `p` in the middle of the window, for a jump. Opens any folds around `p`.
 fn center(mut d: Doc, p: textbuf.Pos) {
+    if d.can_fold() { let _ = d.unfold_at(p.line) }
     d.buf.set_caret(p)
-    let line = d.buf.main().head.line
-    d.top = (if line > 10 { line - 10 } else { 0 }).to_f32()
+    let row = line_to_row(d.buf.main().head.line, d.hidden)
+    d.top = (if row > 10 { row - 10 } else { 0 }).to_f32()
     d.left = 0.0
 }
 

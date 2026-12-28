@@ -62,6 +62,8 @@ pub enum Msg {
     Press { line: u64, cell: u64, clicks: u32, mods: ui.Mods, gutter: bool }
     DragTo { line: u64, cell: u64, ext: Extent }
     Release
+    /// Toggle the fold starting on 0-based buffer `line` (from clicking the gutter arrow or fold mark).
+    ToggleFold { line: u64 }
     /// A press on a line of a page where a drag may begin, and the line it has come to. Near the page's edges it scrolls too.
     PickFrom(pageview.Pick)
     PickTo { last: str, to: f32, top: f32 }
@@ -215,6 +217,7 @@ pub fn Editor.update(mut e: Editor, move msg: Msg) {
             e.docs[i].top = look.clamp_f(e.docs[i].top + dy, 0.0, end)
             e.docs[i].left = look.clamp_f(e.docs[i].left + dx, 0.0, wide)
         }
+        .ToggleFold { line } => e.toggle_fold(line)
         _ => {}
     }
 }
@@ -251,7 +254,157 @@ pub fn Editor.shift(mut e: Editor, to: look.Shift) {
 priv fn Editor.place_at(e: Editor, line: u64, cell: u64) -> textbuf.Pos {
     let d: view Doc = e.docs[e.active]
     let row = if line < d.buf.lines.len() { line } else { d.buf.lines.len() - 1 }
+    if is_hidden(row, d.hidden) { row = header_for(row, d.hidden) }
     textbuf.Pos { line: row, col: look.col_of(d.buf.lines[row], cell) }
+}
+
+/// Move carets by visible rows or skip over hidden lines when folds are active.
+priv fn move_visible(mut d: Doc, m: textbuf.Motion, select: bool) {
+    let n = d.buf.lines.len()
+    let total = total_rows(n, d.hidden)
+    let out: Vec<textbuf.Caret> = []
+    for c in d.buf.carets.clone() {
+        if !select && !c.is_empty() && (m is .Left | .Right) {
+            out.push(textbuf.Caret.at(if m is .Left { c.start() } else { c.end() }))
+            continue
+        }
+        let p = c.head
+        let to: textbuf.Caret = match m {
+            .Up | .Down => {
+                let line = next_visible_line(p.line, m is .Down, n, d.hidden)
+                let dst = d.buf.clamp(textbuf.Pos { line, col: c.goal })
+                textbuf.Caret { anchor: dst, head: dst, goal: c.goal }
+            }
+            .Page { rows, down } => {
+                let cur_row = line_to_row(p.line, d.hidden)
+                let next_row = if down {
+                    if cur_row + rows < total { cur_row + rows } else { total - 1 }
+                } else if cur_row > rows { cur_row - rows } else { 0 }
+                let line = row_to_line(next_row, d.hidden)
+                let dst = d.buf.clamp(textbuf.Pos { line, col: c.goal })
+                textbuf.Caret { anchor: dst, head: dst, goal: c.goal }
+            }
+            .Left => {
+                if p.col == 0 && p.line > 0 && is_hidden(p.line - 1, d.hidden) {
+                    let hdr = header_for(p.line - 1, d.hidden)
+                    textbuf.Caret.at(textbuf.Pos { line: hdr, col: d.buf.lines[hdr].len() })
+                } else {
+                    let saved = d.buf.carets.clone()
+                    d.buf.carets = [c]
+                    d.buf.go(m, false)
+                    let moved = d.buf.carets[0]
+                    d.buf.carets = move saved
+                    if is_hidden(moved.head.line, d.hidden) {
+                        let hdr = header_for(moved.head.line, d.hidden)
+                        textbuf.Caret.at(textbuf.Pos { line: hdr, col: d.buf.lines[hdr].len() })
+                    } else { moved }
+                }
+            }
+            .Right => {
+                if p.col >= d.buf.lines[p.line].len() && p.line + 1 < n && is_hidden(p.line + 1, d.hidden) {
+                    let next = next_visible_line(p.line, true, n, d.hidden)
+                    textbuf.Caret.at(textbuf.Pos { line: next, col: 0 })
+                } else {
+                    let saved = d.buf.carets.clone()
+                    d.buf.carets = [c]
+                    d.buf.go(m, false)
+                    let moved = d.buf.carets[0]
+                    d.buf.carets = move saved
+                    if is_hidden(moved.head.line, d.hidden) {
+                        let hdr = header_for(moved.head.line, d.hidden)
+                        let next = next_visible_line(hdr, true, n, d.hidden)
+                        let dst = if next > hdr { textbuf.Pos { line: next, col: 0 } } else { textbuf.Pos { line: hdr, col: d.buf.lines[hdr].len() } }
+                        textbuf.Caret.at(dst)
+                    } else { moved }
+                }
+            }
+            _ => {
+                let saved = d.buf.carets.clone()
+                d.buf.carets = [c]
+                d.buf.go(m, false)
+                let moved = d.buf.carets[0]
+                d.buf.carets = move saved
+                if is_hidden(moved.head.line, d.hidden) {
+                    let hdr = header_for(moved.head.line, d.hidden)
+                    if m is .Right | .WordRight {
+                        let next = next_visible_line(hdr, true, n, d.hidden)
+                        let dst = if next > hdr { textbuf.Pos { line: next, col: 0 } } else { textbuf.Pos { line: hdr, col: d.buf.lines[hdr].len() } }
+                        textbuf.Caret.at(dst)
+                    } else {
+                        textbuf.Caret.at(textbuf.Pos { line: hdr, col: d.buf.lines[hdr].len() })
+                    }
+                } else {
+                    moved
+                }
+            }
+        }
+        out.push(if select { textbuf.Caret { anchor: c.anchor, head: to.head, goal: to.goal } } else { to })
+    }
+    d.buf.carets = move out
+    // Merge overlapping carets after moving.
+    if d.buf.carets.len() > 1 {
+        d.buf.carets.sort_by { x, y => x.start().cmp(y.start()) }
+        let merged: Vec<textbuf.Caret> = []
+        for c in d.buf.carets {
+            let k = merged.len()
+            if k > 0 {
+                let prev = merged[k - 1]
+                let joined = c.start() < prev.end() || c.start() == prev.start() || (c.start() == prev.end() && (c.is_empty() || prev.is_empty()))
+                if joined {
+                    let end = if prev.end() < c.end() { c.end() } else { prev.end() }
+                    merged[k - 1] = if c.anchor <= c.head {
+                        textbuf.Caret { anchor: prev.start(), head: end, goal: end.col }
+                    } else {
+                        textbuf.Caret { anchor: end, head: prev.start(), goal: prev.start().col }
+                    }
+                    continue
+                }
+            }
+            merged.push(c)
+        }
+        d.buf.carets = move merged
+    }
+}
+
+/// Unfold any folds touched by an Enter or newline insertion at a bare caret.
+priv fn unfold_for_newline(mut d: Doc) {
+    let _ = d.unfold_for_carets(false)
+    if d.folded.is_empty() { return }
+    for c in d.buf.carets.clone() {
+        if c.is_empty() && hidden_lines_of(d.folds, d.folded, c.head.line) > 0 {
+            let _ = d.unfold_range(c.head.line + 1, c.head.line + 1)
+        }
+    }
+}
+
+/// Unfold any folds touched by Backspace or Delete at the boundary of a hidden range.
+priv fn unfold_for_erase(mut d: Doc, key: ui.KeyIn, word: bool) {
+    let _ = d.unfold_for_carets(false)
+    if d.hidden.is_empty() { return }
+    let n = d.buf.lines.len()
+    for c in d.buf.carets.clone() {
+        if !c.is_empty() { continue }
+        let p = c.head
+        if key is .Backspace && p.line > 0 && is_hidden(p.line - 1, d.hidden) && (p.col == 0 || word) {
+            let _ = d.unfold_at(p.line - 1)
+        } else if key is .Delete && p.line + 1 < n && is_hidden(p.line + 1, d.hidden) && (p.col >= d.buf.lines[p.line].len() || word) {
+            let _ = d.unfold_at(p.line + 1)
+        }
+    }
+}
+
+/// Unfold any fold hiding lines that `undo_step` or `redo_step` is about to change,
+/// then run it and ensure resulting carets sit on visible lines.
+priv fn run_history(mut d: Doc, redo: bool) {
+    let ranges = if redo { d.buf.redo_lines() } else { d.buf.undo_lines() }
+    for r in ranges { let _ = d.unfold_range(r.0, r.1) }
+    let _ = if redo { d.buf.redo_step() } else { d.buf.undo_step() }
+    if !d.hidden.is_empty() {
+        for c in d.buf.carets.clone() {
+            let _ = d.unfold_at(c.head.line)
+            let _ = d.unfold_at(c.anchor.line)
+        }
+    }
 }
 
 /// A key that isn't a shortcut. Enter in a box answers with a command to run.
@@ -265,17 +418,33 @@ pub fn Editor.key(mut e: Editor, key: ui.KeyIn, mods: ui.Mods, ext: Extent) -> O
         return .None
     }
     if motion(key, mods, ext.rows) is .Some(m) {
-        e.docs[i].buf.go(m, mods.shift)
+        if !e.docs[i].hidden.is_empty() {
+            move_visible(mut e.docs[i], m, mods.shift)
+        } else {
+            e.docs[i].buf.go(m, mods.shift)
+        }
     } else if key is .Escape {
         e.docs[i].buf.collapse()
     } else {
         if e.docs[i].read_only { return .None }
         match key {
-            .Enter => e.docs[i].buf.newline()
-            .Backspace => e.docs[i].buf.erase(if mods.cmd { .WordLeft } else { .Left })
-            .Delete => e.docs[i].buf.erase(if mods.cmd { .WordRight } else { .Right })
-            .Space => e.docs[i].buf.type_text(" ")
-            .Tab => if mods.shift { e.docs[i].buf.outdent() } else { e.docs[i].buf.indent() }
+            .Enter => {
+                unfold_for_newline(mut e.docs[i])
+                e.docs[i].buf.newline()
+            }
+            .Backspace | .Delete => {
+                unfold_for_erase(mut e.docs[i], key, mods.cmd)
+                let back = key is .Backspace
+                e.docs[i].buf.erase(if mods.cmd { if back { .WordLeft } else { .WordRight } } else if back { .Left } else { .Right })
+            }
+            .Space => {
+                let _ = e.docs[i].unfold_for_carets(false)
+                e.docs[i].buf.type_text(" ")
+            }
+            .Tab => {
+                let _ = e.docs[i].unfold_for_carets(false)
+                if mods.shift { e.docs[i].buf.outdent() } else { e.docs[i].buf.indent() }
+            }
             _ => return .None
         }
     }
@@ -300,6 +469,7 @@ pub fn Editor.type_in(mut e: Editor, text: str, ext: Extent) {
         e.docs[e.active].buf.mark_saved()
         return
     }
+    if text.contains("\n") { unfold_for_newline(mut e.docs[e.active]) } else { let _ = e.docs[e.active].unfold_for_carets(false) }
     e.docs[e.active].buf.type_text(text)
     reveal(mut e.docs[e.active], ext)
 }
@@ -311,6 +481,9 @@ pub fn Editor.paste(mut e: Editor, text: str) -> bool {
         return false
     }
     if !e.has_doc() || e.docs[e.active].locked() { return false }
+    if !e.docs[e.active].has_box() {
+        if text.contains("\n") { unfold_for_newline(mut e.docs[e.active]) } else { let _ = e.docs[e.active].unfold_for_carets(false) }
+    }
     e.docs[e.active].buf.insert(text, false)
     e.docs[e.active].refresh()
     if e.docs[e.active].has_box() {
@@ -335,24 +508,52 @@ pub fn Editor.run(mut e: Editor, cmd: Edit, ext: Extent) -> Option<str> {
             e.docs[i].buf.select_line(line)
         }
         .NextMatch => e.docs[i].buf.add_next_match()
-        .CaretAbove => e.docs[i].buf.add_caret_line(false)
-        .CaretBelow => e.docs[i].buf.add_caret_line(true)
+        .CaretAbove | .CaretBelow => {
+            let down = cmd is .CaretBelow
+            if !e.docs[i].hidden.is_empty() {
+                let c = if down { e.docs[i].buf.carets[e.docs[i].buf.carets.len() - 1] } else { e.docs[i].buf.carets[0] }
+                let line = next_visible_line(c.head.line, down, e.docs[i].buf.lines.len(), e.docs[i].hidden)
+                if line != c.head.line {
+                    let dst = e.docs[i].buf.clamp(textbuf.Pos { line, col: c.goal })
+                    let added = textbuf.Caret { anchor: dst, head: dst, goal: c.goal }
+                    if !(e.docs[i].buf.carets.any { old => old.head == added.head }) {
+                        e.docs[i].buf.carets.push(added)
+                        e.docs[i].buf.carets.sort_by { x, y => x.start().cmp(y.start()) }
+                    }
+                }
+            } else {
+                e.docs[i].buf.add_caret_line(down)
+            }
+        }
         .Undo | .Redo | .Cut | .Comment | .LineUp | .LineDown if locked => {}
         .Comment | .LineUp | .LineDown | .CaretAbove | .CaretBelow | .NextMatch if e.docs[i].has_box() => {}
-        .Undo => { let _ = e.docs[i].buf.undo_step() }
-        .Redo => { let _ = e.docs[i].buf.redo_step() }
+        .Undo => run_history(mut e.docs[i], false)
+        .Redo => run_history(mut e.docs[i], true)
         .Cut => {
+            let _ = e.docs[i].unfold_for_carets(true)
             clip = .Some(e.docs[i].buf.copy_text())
             e.docs[i].buf.cut()
         }
-        .Comment => e.docs[i].buf.toggle_comment()
-        .LineUp => e.docs[i].buf.move_lines(false)
-        .LineDown => e.docs[i].buf.move_lines(true)
+        .Comment => {
+            let _ = e.docs[i].unfold_for_carets(false)
+            e.docs[i].buf.toggle_comment()
+        }
+        .LineUp | .LineDown => {
+            let down = cmd is .LineDown
+            let c = e.docs[i].buf.main()
+            let first = c.start().line
+            let last = c.end().line
+            if last > first && c.end().col == 0 { last -= 1 }
+            let from = if down { first } else { words.less_one(first) }
+            let to = if down { last + 1 } else { last }
+            let _ = e.docs[i].unfold_range(from, to + 1)
+            e.docs[i].buf.move_lines(down)
+        }
     }
     if e.docs[i].has_box() {
         e.docs[i].box_free = false
         e.docs[i].buf.mark_saved()
-    } else { reveal(mut e.docs[i], ext) }
+    } else if !(cmd is .Copy) { reveal(mut e.docs[i], ext) }
     clip
 }
 
@@ -416,14 +617,16 @@ pub fn Editor.step_hit(mut e: Editor, forward: bool) {
 fn show_hit(mut d: Doc, s: Search) {
     if s.at >= s.hits.len() { return }
     let hit = s.hits[s.at]
+    if d.can_fold() { let _ = d.unfold_at(hit.head.line) }
+    let row = line_to_row(hit.head.line, d.hidden)
     let first = d.top.to_u64()
-    if hit.head.line < first + 2 || hit.head.line > first + 20 { center(mut d, hit.head) }
+    if row < first + 2 || row > first + 20 { center(mut d, hit.head) }
     d.buf.carets = [hit]
 }
 
 // ---- after a change ----
 
-/// Bring the outline, the colors, the search and the marks up to date with an edit. Returns what moved, if there was one.
+/// Bring the outline, the colors, the search, the folds and the marks up to date with an edit. Returns what moved, if there was one.
 pub fn Editor.settle(mut e: Editor) -> Option<Moved> {
     if !e.has_doc() { return .None }
     let i = e.active
@@ -436,6 +639,7 @@ pub fn Editor.settle(mut e: Editor) -> Option<Moved> {
         // An edit inside a stretch makes it longer or shorter.
         if e.marks[k].mark.end > from + 1 { e.marks[k].mark.end = words.shifted(e.marks[k].mark.end, moved.was, moved.now) }
     }
+    shift_folds(mut e.docs[i].folded, from, moved.was, moved.now)
     e.docs[i].refresh()
     if e.search is .Some(_) { research(mut e, false) }
     .Some(move moved)
@@ -486,6 +690,8 @@ pub fn Editor.take(mut e: Editor, owner: u64, act: hemogen_plugin.Act) -> bool {
                 if e.docs[k].read_only || e.docs[k].path != words.slashes(act.path) { continue }
                 let from = textbuf.Pos { line: words.less_one(act.line), col: words.less_one(act.col) }
                 let to = textbuf.Pos { line: words.less_one(act.end_line), col: words.less_one(act.end_col) }
+                let end_unfold = if act.text.contains("\n") && to.line < from.line + 1 { from.line + 1 } else { to.line }
+                let _ = e.docs[k].unfold_range(from.line, end_unfold)
                 e.docs[k].buf.replace_range(from, to, act.text)
                 e.docs[k].refresh()
             }

@@ -1,0 +1,608 @@
+/// Code folding: finding foldable scopes via `syntax`, tracking hidden ranges, and converting
+/// between 0-based buffer lines and 0-based visible rows.
+namespace editor
+
+/// Width reserved in the gutter for the fold arrow column (in points).
+pub const FOLD_W: f32 = 16.0
+
+/// One foldable scope in a document. All line numbers are 0-based buffer lines.
+@derive(Copy, Eq, Show)
+pub struct Fold {
+    /// First line of the scope. Always stays visible.
+    pub start: u64
+    /// Last line of the scope (the closing bracket line or final `//` comment line).
+    pub end: u64
+    /// Last line hidden when folded (inclusive, always `> start`).
+    /// Equals `end` when the closing line contains only closing brackets or is a comment run;
+    /// equals `end - 1` when the closing line continues (for example `} else {`).
+    pub hide_end: u64
+}
+
+/// A merged, disjoint range of hidden 0-based buffer lines `[from, to]` (inclusive).
+/// `before` is the total number of hidden lines strictly before `from`.
+@derive(Copy, Eq, Show)
+pub struct Hidden {
+    pub from: u64
+    pub to: u64
+    pub before: u64
+}
+
+/// The three folding commands.
+@derive(Copy, Eq, Show)
+pub enum FoldCmd {
+    /// Toggle the innermost foldable scope at the cursor.
+    Here
+    /// Fold or unfold the innermost scope at the cursor and every scope nested inside it.
+    Inside
+    /// Fold every scope in the file, or unfold all of them if all are already folded.
+    All
+}
+
+/// Whether `line` contains only whitespace and closing brackets (`}`, `]`, `)`), with at least one bracket.
+priv fn only_closers(line: str) -> bool {
+    let saw = false
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        if c == '}' || c == ']' || c == ')' {
+            saw = true
+        } else if c != ' ' && c != '\t' && c != '\r' {
+            return false
+        }
+    }
+    saw
+}
+
+priv fn bracket_kind(c: u8) -> u64 {
+    if c == '{' || c == '}' { 0 } else if c == '[' || c == ']' { 1 } else { 2 }
+}
+
+priv fn opener_for(c: u8) -> u8 {
+    if c == '}' { '{' } else if c == ']' { '[' } else { '(' }
+}
+
+/// Whether `line` begins a `//` comment (ignoring leading whitespace) according to `spans`.
+priv fn is_slash_comment(line: str, spans: [syntax.Span]) -> bool {
+    for s in spans {
+        if s.tone is .Space { continue }
+        if !(s.tone is .Comment) { return false }
+        let rest: view str = line[s.start..s.end]
+        return rest.starts_with("//")
+    }
+    false
+}
+
+/// Sort raw folds by `start` ascending, keeping the outermost scope when several share a `start`.
+priv fn finish_folds(move raw: Vec<Fold>) -> Vec<Fold> {
+    if raw.len() <= 1 { return raw }
+    raw.sort_by { a, b => a.start.cmp(b.start).then(b.end.cmp(a.end)) }
+    let out: Vec<Fold> = []
+    for f in raw {
+        let n = out.len()
+        if n > 0 && out[n - 1].start == f.start { continue }
+        out.push(f)
+    }
+    out
+}
+
+/// Find every foldable scope in `lines` for language `lang` using the `syntax` lexer.
+///
+/// Covers matched `{}`, `[]`, and `()` pairs spanning two or more lines outside strings and
+/// comments, plus consecutive runs of two or more `//` comment lines. If a closing line
+/// contains only closing brackets (`}`, `]`, `)`) and whitespace, `hide_end` is `end`;
+/// otherwise `hide_end` is `end - 1`, and scopes with `hide_end <= start` are skipped.
+/// Unmatched brackets are ignored. When multiple scopes share a `start` line, the outermost
+/// one is kept. Results are sorted by `start` ascending.
+pub fn scan_folds(lines: [str], lang: str) -> Vec<Fold> {
+    let raw: Vec<Fold> = []
+    if lines.len() < 2 { return raw }
+    let lexer = syntax.start(lang)
+    let spans: Vec<syntax.Span> = []
+    let stack: Vec<(u8, u64)> = []
+    let counts: [u64; 3] = [0, 0, 0]
+    let comment_start: Option<u64> = .None
+    for line in 0..lines.len() {
+        let text: view str = lines[line]
+        spans.clear()
+        syntax.lex_line(mut lexer, text, mut spans)
+        if is_slash_comment(text, spans) {
+            if comment_start is .None { comment_start = .Some(line) }
+            continue
+        }
+        if comment_start is .Some(cs) {
+            if line - 1 > cs { raw.push(Fold { start: cs, end: line - 1, hide_end: line - 1 }) }
+            comment_start = .None
+        }
+        let close_only = false
+        let close_checked = false
+        for s in spans {
+            if s.tone is .Comment | .StringLit | .Space { continue }
+            for i in s.start..s.end {
+                let c = text.byte(i)
+                if c == '{' || c == '[' || c == '(' {
+                    stack.push((c, line))
+                    counts[bracket_kind(c)] += 1
+                } else if c == '}' || c == ']' || c == ')' {
+                    let k = bracket_kind(c)
+                    if counts[k] == 0 { continue }
+                    let want = opener_for(c)
+                    let at = stack.len()
+                    while at > 0 {
+                        at -= 1
+                        if stack[at].0 == want {
+                            let open_line = stack[at].1
+                            for j in at..stack.len() { counts[bracket_kind(stack[j].0)] -= 1 }
+                            stack.truncate(at)
+                            if line > open_line {
+                                if !close_checked {
+                                    close_only = only_closers(text)
+                                    close_checked = true
+                                }
+                                let hide_end = if close_only { line } else { line - 1 }
+                                if hide_end > open_line { raw.push(Fold { start: open_line, end: line, hide_end }) }
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if comment_start is .Some(cs) {
+        let last = lines.len() - 1
+        if last > cs { raw.push(Fold { start: cs, end: last, hide_end: last }) }
+    }
+    finish_folds(move raw)
+}
+
+/// Binary search for `target` in sorted `xs`.
+priv fn sorted_has(xs: [u64], target: u64) -> bool {
+    let lo: u64 = 0
+    let hi = xs.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let v = xs[mid]
+        if v == target { return true }
+        if v < target { lo = mid + 1 } else { hi = mid }
+    }
+    false
+}
+
+/// Build sorted, disjoint, merged `Hidden` ranges from all `folds` and the sorted `folded`
+/// start lines. Entries in `folded` that do not match any scope in `folds` are ignored.
+pub fn build_hidden(folds: [Fold], folded: [u64]) -> Vec<Hidden> {
+    let out: Vec<Hidden> = []
+    if folds.is_empty() || folded.is_empty() { return out }
+    let fi: u64 = 0
+    let si: u64 = 0
+    let total: u64 = 0
+    while fi < folds.len() && si < folded.len() {
+        let f = folds[fi]
+        let s = folded[si]
+        if f.start < s {
+            fi += 1
+            continue
+        }
+        if s < f.start {
+            si += 1
+            continue
+        }
+        fi += 1
+        si += 1
+        if f.hide_end <= f.start { continue }
+        let from = f.start + 1
+        let to = f.hide_end
+        let n = out.len()
+        if n == 0 || from > out[n - 1].to + 1 {
+            out.push(Hidden { from, to, before: total })
+            total += to - from + 1
+        } else if to > out[n - 1].to {
+            total += to - out[n - 1].to
+            out[n - 1].to = to
+        }
+    }
+    out
+}
+
+/// Total number of visible rows for a document with `lines` buffer lines and `hidden` ranges.
+pub fn total_rows(lines: u64, hidden: [Hidden]) -> u64 {
+    let n = hidden.len()
+    if n == 0 { return lines }
+    let last = hidden[n - 1]
+    let skipped = last.before + (last.to - last.from + 1)
+    if skipped >= lines { 1 } else { lines - skipped }
+}
+
+/// Return the index of the last `Hidden` range with `from <= line`, or `.None`.
+priv fn span_before_or_at(line: u64, hidden: [Hidden]) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = hidden.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if hidden[mid].from <= line { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { .None } else { .Some(lo - 1) }
+}
+
+/// Whether 0-based buffer `line` is currently hidden inside a folded scope.
+pub fn is_hidden(line: u64, hidden: [Hidden]) -> bool {
+    if hidden.is_empty() { return false }
+    let i = span_before_or_at(line, hidden) ?? return false
+    line <= hidden[i].to
+}
+
+/// Convert a 0-based buffer `line` to its 0-based visible row.
+/// If `line` is hidden inside a fold, returns the visible row of that fold's header line.
+pub fn line_to_row(line: u64, hidden: [Hidden]) -> u64 {
+    if hidden.is_empty() { return line }
+    let i = span_before_or_at(line, hidden) ?? return line
+    let s = hidden[i]
+    if line <= s.to {
+        // Inside this hidden range: collapse onto the folded header line just above it.
+        s.from - 1 - s.before
+    } else {
+        line - (s.before + (s.to - s.from + 1))
+    }
+}
+
+/// Convert a 0-based visible `row` to its 0-based buffer line.
+pub fn row_to_line(row: u64, hidden: [Hidden]) -> u64 {
+    if hidden.is_empty() { return row }
+    // Find the last span whose folded header row (`from - 1 - before`) is strictly before `row`.
+    let lo: u64 = 0
+    let hi = hidden.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let hdr_row = hidden[mid].from - 1 - hidden[mid].before
+        if hdr_row < row { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return row }
+    let s = hidden[lo - 1]
+    row + s.before + (s.to - s.from + 1)
+}
+
+/// Return the next visible buffer line from `line` in the given direction (`down` = toward end).
+/// Clamps to the first or last visible line when already at the edge.
+pub fn next_visible_line(line: u64, down: bool, lines: u64, hidden: [Hidden]) -> u64 {
+    if lines == 0 { return 0 }
+    let cur = if line < lines { line } else { lines - 1 }
+    if hidden.is_empty() {
+        return if down { if cur + 1 < lines { cur + 1 } else { lines - 1 } } else if cur > 0 { cur - 1 } else { 0 }
+    }
+    let row = line_to_row(cur, hidden)
+    let total = total_rows(lines, hidden)
+    let next_row = if down { if row + 1 < total { row + 1 } else { total - 1 } } else if row > 0 { row - 1 } else { 0 }
+    row_to_line(next_row, hidden)
+}
+
+/// Look up the foldable scope starting on `line`, if any.
+pub fn fold_at(folds: [Fold], line: u64) -> Option<Fold> {
+    let lo: u64 = 0
+    let hi = folds.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let s = folds[mid].start
+        if s == line { return .Some(folds[mid]) }
+        if s < line { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+/// Return the innermost foldable scope containing `line` (including its `start` and `hide_end`).
+pub fn fold_containing(folds: [Fold], line: u64) -> Option<Fold> {
+    let best: Option<Fold> = .None
+    for f in folds {
+        if f.start > line { break }
+        if line <= f.hide_end {
+            match best {
+                .None => best = .Some(f)
+                .Some(prev) => if f.hide_end - f.start <= prev.hide_end - prev.start { best = .Some(f) }
+            }
+        }
+    }
+    best
+}
+
+/// Return the number of lines hidden by a folded scope starting on `line`, or 0 if none.
+pub fn hidden_lines_of(folds: [Fold], folded: [u64], line: u64) -> u64 {
+    if !sorted_has(folded, line) { return 0 }
+    let f = fold_at(folds, line) ?? return 0
+    if f.hide_end > f.start { f.hide_end - f.start } else { 0 }
+}
+
+/// Format the inline fold marker for `count` hidden lines (for example `"... 1 line"` or `"... 12 lines"`).
+pub fn fold_mark_text(count: u64) -> str {
+    if count == 1 { "... 1 line" } else { "... $count lines" }
+}
+
+/// Whether the inclusive 0-based line range `[from, to]` overlaps any hidden range in `hidden`.
+pub fn range_touches_hidden(from: u64, to: u64, hidden: [Hidden]) -> bool {
+    if hidden.is_empty() || to < from { return false }
+    let lo: u64 = 0
+    let hi = hidden.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if hidden[mid].to < from { lo = mid + 1 } else { hi = mid }
+    }
+    lo < hidden.len() && hidden[lo].from <= to
+}
+
+/// Shift folded start lines after an edit at 0-based line `from` changed line count from `was` to `now`.
+/// Folds at or before `from` stay put; folds inside a deleted span are dropped; folds below shift by `now - was`.
+pub fn shift_folds(mut folded: Vec<u64>, from: u64, was: u64, now: u64) {
+    if was == now || folded.is_empty() { return }
+    let out: Vec<u64> = []
+    if now > was {
+        let added = now - was
+        for s in folded {
+            out.push(if s > from { s + added } else { s })
+        }
+    } else {
+        let removed = was - now
+        for s in folded {
+            if s <= from { out.push(s) } else if s > from + removed { out.push(s - removed) }
+        }
+    }
+    folded = move out
+}
+
+/// Return the most severe problem tone (preferring `"bad"`) among 1-based `problems` lying on
+/// hidden lines `[start + 1, hide_end]`, or `.None` if no problem is hidden there.
+pub fn hidden_problem_tone(problems: [hemogen_plugin.Mark], start: u64, hide_end: u64) -> Option<str> {
+    let best: Option<str> = .None
+    for q in problems {
+        if q.line > start + 1 && q.line <= hide_end + 1 {
+            if q.tone == "bad" { return .Some("bad") }
+            if best is .None { best = .Some(q.tone.clone()) }
+        }
+    }
+    best
+}
+
+/// Return `.Some(false)` if any failed test verdict overlaps hidden lines `[start + 1, hide_end]`,
+/// else `.Some(true)` if any passing verdict overlaps them, else `.None`.
+/// Each verdict tuple is `(start_line, end_line, passed)` using 0-based buffer lines.
+pub fn hidden_test_verdict(verdicts: [(u64, u64, bool)], start: u64, hide_end: u64) -> Option<bool> {
+    if hide_end <= start { return .None }
+    let from = start + 1
+    let saw_pass = false
+    for v in verdicts {
+        if v.1 < from || v.0 > hide_end { continue }
+        if !v.2 { return .Some(false) }
+        saw_pass = true
+    }
+    if saw_pass { .Some(true) } else { .None }
+}
+
+/// Whether this document participates in code folding (false for pages and the box below them).
+pub fn Doc.can_fold(d: Doc) -> bool { d.page.is_empty() && (d.field is .None) }
+
+/// Prune stale entries from `d.folded` that no longer match `d.folds` and rebuild `d.hidden`.
+pub fn Doc.rebuild_hidden(mut d: Doc) {
+    if !d.can_fold() || d.folds.is_empty() || d.folded.is_empty() {
+        d.folded.clear()
+        d.hidden.clear()
+        return
+    }
+    let kept: Vec<u64> = []
+    let fi: u64 = 0
+    for s in d.folded {
+        while fi < d.folds.len() && d.folds[fi].start < s { fi += 1 }
+        if fi < d.folds.len() && d.folds[fi].start == s {
+            if kept.is_empty() || kept[kept.len() - 1] != s { kept.push(s) }
+        }
+    }
+    d.folded = move kept
+    d.hidden = build_hidden(d.folds, d.folded)
+}
+
+/// Unfold every folded scope that hides 0-based buffer `line`. Returns true if any fold opened.
+pub fn Doc.unfold_at(mut d: Doc, line: u64) -> bool {
+    if d.hidden.is_empty() || !is_hidden(line, d.hidden) { return false }
+    d.unfold_range(line, line)
+}
+
+/// Unfold every folded scope whose hidden lines `[start + 1, hide_end]` overlap inclusive 0-based `[from, to]`.
+/// Returns true if any fold opened.
+pub fn Doc.unfold_range(mut d: Doc, from: u64, to: u64) -> bool {
+    if d.folded.is_empty() || to < from { return false }
+    let kept: Vec<u64> = []
+    let changed = false
+    for s in d.folded {
+        let drop = if fold_at(d.folds, s) is .Some(f) {
+            f.hide_end >= from && f.start + 1 <= to
+        } else {
+            true
+        }
+        if drop { changed = true } else { kept.push(s) }
+    }
+    if !changed { return false }
+    d.folded = move kept
+    d.hidden = build_hidden(d.folds, d.folded)
+    true
+}
+
+/// Unfold any folded scope whose hidden lines would be modified by the current carets
+/// (selections crossing a fold, or bare carets when `whole_line` is true).
+/// Returns true if any fold opened.
+pub fn Doc.unfold_for_carets(mut d: Doc, whole_line: bool) -> bool {
+    if d.folded.is_empty() { return false }
+    let changed = false
+    for c in d.buf.carets.clone() {
+        let a = c.start()
+        let z = c.end()
+        if !c.is_empty() {
+            if d.unfold_range(a.line, z.line) { changed = true }
+        } else if whole_line {
+            if d.unfold_range(a.line, a.line + 1) { changed = true }
+        } else if is_hidden(a.line, d.hidden) {
+            if d.unfold_at(a.line) { changed = true }
+        }
+    }
+    changed
+}
+
+/// Keep folds from `old_lines` / `old_folded` whose first line text still matches the same line
+/// in `d.buf.lines` and remains a foldable scope start, then rebuild `d.hidden`.
+pub fn Doc.keep_folds_from(mut d: Doc, old_lines: [str], old_folded: [u64]) {
+    let kept: Vec<u64> = []
+    for s in old_folded {
+        if s >= old_lines.len() || s >= d.buf.lines.len() { continue }
+        if old_lines[s] != d.buf.lines[s] { continue }
+        if fold_at(d.folds, s) is .Some(_) {
+            if kept.is_empty() || kept[kept.len() - 1] != s { kept.push(s) }
+        }
+    }
+    d.folded = move kept
+    d.hidden = build_hidden(d.folds, d.folded)
+}
+
+/// Replace the document's text after a reload from disk, keeping folds whose first line is
+/// still the same, keeping the caret on a visible line, and refreshing syntax and outline.
+pub fn Doc.reload(mut d: Doc, text: str) {
+    let old_lines = d.buf.lines.clone()
+    let old_folded = d.folded.clone()
+    let caret = d.buf.main().head
+    d.buf = textbuf.Buffer.from_text(text)
+    d.buf.set_caret(caret)
+    d.disk = text.clone()
+    d.tall = d.buf.lines.len()
+    d.folded.clear()
+    d.hidden.clear()
+    d.refresh()
+    if d.can_fold() {
+        d.keep_folds_from(old_lines, old_folded)
+        let head = d.buf.main().head
+        if is_hidden(head.line, d.hidden) {
+            let hdr = header_for(head.line, d.hidden)
+            d.buf.set_caret(textbuf.Pos { line: hdr, col: d.buf.lines[hdr].len() })
+        }
+    }
+}
+
+/// Return the folded header line hiding `line` (assumes `is_hidden(line, hidden)`).
+priv fn header_for(line: u64, hidden: [Hidden]) -> u64 {
+    let i = span_before_or_at(line, hidden) ?? return line
+    hidden[i].from - 1
+}
+
+/// Move any caret whose head or anchor sits on a hidden line to the end of that fold's header line.
+priv fn clamp_carets_visible(mut d: Doc) {
+    if d.hidden.is_empty() { return }
+    let moved = false
+    for i in 0..d.buf.carets.len() {
+        let c = d.buf.carets[i]
+        let head_h = is_hidden(c.head.line, d.hidden)
+        let anc_h = is_hidden(c.anchor.line, d.hidden)
+        if !head_h && !anc_h { continue }
+        let hdr = if head_h { header_for(c.head.line, d.hidden) } else { header_for(c.anchor.line, d.hidden) }
+        let p = textbuf.Pos { line: hdr, col: d.buf.lines[hdr].len() }
+        d.buf.carets[i] = textbuf.Caret.at(p)
+        moved = true
+    }
+    if moved && d.buf.carets.len() > 1 {
+        let out: Vec<textbuf.Caret> = []
+        for c in d.buf.carets {
+            if !(out.any { prev => prev == c }) { out.push(c) }
+        }
+        d.buf.carets = move out
+    }
+}
+
+/// Insert `start` into sorted `xs` if not already present.
+priv fn sorted_insert(mut xs: Vec<u64>, val: u64) {
+    let lo: u64 = 0
+    let hi = xs.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if xs[mid] == val { return }
+        if xs[mid] < val { lo = mid + 1 } else { hi = mid }
+    }
+    let _ = try xs.insert(lo, val)
+}
+
+/// Remove `val` from sorted `xs` if present.
+priv fn sorted_remove(mut xs: Vec<u64>, val: u64) {
+    let lo: u64 = 0
+    let hi = xs.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if xs[mid] == val {
+            let _ = try xs.remove(mid)
+            return
+        }
+        if xs[mid] < val { lo = mid + 1 } else { hi = mid }
+    }
+}
+
+/// Apply a change to `d.folded` while keeping the buffer line at `d.top` anchored in place.
+priv fn apply_fold_change(mut d: Doc, change: |mut Doc|) {
+    let top_row = d.top.to_u64()
+    let frac = d.top - top_row.to_f32()
+    let anchor_line = row_to_line(top_row, d.hidden)
+    change(mut d)
+    d.rebuild_hidden()
+    clamp_carets_visible(mut d)
+    d.top = line_to_row(anchor_line, d.hidden).to_f32() + frac
+}
+
+/// Toggle the fold starting on 0-based buffer `line`, moving any hidden caret to the end of
+/// `line` and preserving the buffer line anchored at `d.top`.
+pub fn Editor.toggle_fold(mut e: Editor, line: u64) {
+    if !e.has_doc() { return }
+    let i = e.active
+    if !e.docs[i].can_fold() { return }
+    if fold_at(e.docs[i].folds, line) is .None { return }
+    apply_fold_change(mut e.docs[i], { mut d =>
+        if sorted_has(d.folded, line) {
+            sorted_remove(mut d.folded, line)
+        } else {
+            sorted_insert(mut d.folded, line)
+        }
+    })
+}
+
+/// Execute `fold.here`, `fold.inside`, or `fold.all` on the active document.
+/// Moves any hidden caret to the end of the outermost folded scope hiding it and preserves
+/// the buffer line anchored at `d.top` so visible code does not jump when folding above it.
+pub fn Editor.fold(mut e: Editor, cmd: FoldCmd) {
+    if !e.has_doc() { return }
+    let i = e.active
+    if !e.docs[i].can_fold() || e.docs[i].folds.is_empty() { return }
+    let head = e.docs[i].buf.main().head.line
+    apply_fold_change(mut e.docs[i], { mut d =>
+        match cmd {
+            .Here => {
+                let .Some(scope) = fold_containing(d.folds, head) else { return }
+                if sorted_has(d.folded, scope.start) {
+                    sorted_remove(mut d.folded, scope.start)
+                } else {
+                    sorted_insert(mut d.folded, scope.start)
+                }
+            }
+            .Inside => {
+                let .Some(scope) = fold_containing(d.folds, head) else { return }
+                let group: Vec<u64> = []
+                let all_closed = true
+                for f in d.folds {
+                    if f.start < scope.start { continue }
+                    if f.start > scope.end { break }
+                    if f.end <= scope.end {
+                        group.push(f.start)
+                        if !sorted_has(d.folded, f.start) { all_closed = false }
+                    }
+                }
+                for s in group {
+                    if all_closed { sorted_remove(mut d.folded, s) } else { sorted_insert(mut d.folded, s) }
+                }
+            }
+            .All => {
+                let all_closed = d.folds.all { f => sorted_has(d.folded, f.start) }
+                if all_closed {
+                    d.folded.clear()
+                } else {
+                    d.folded = d.folds.map { f => f.start }
+                }
+            }
+        }
+    })
+}

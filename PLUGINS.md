@@ -244,6 +244,7 @@ one, so they don't suit keys.
 - **Edit:** `edit.undo`, `edit.redo`, `edit.cut`, `edit.copy`, `edit.paste`, `edit.rename`, `edit.rename-undo`, `edit.comment`,
   `edit.line-up`, `edit.line-down`, `edit.select-line`, `edit.select-all`, `edit.next-match`,
   `edit.cursor-above`, `edit.cursor-below`
+- **Fold:** `fold.here`, `fold.inside`, `fold.all`
 - **View:** `view.side`, `view.bottom`, `view.theme`, `view.light`, `view.system`, `view.glass`, `view.flow`,
   `view.next-tab`, `view.previous-tab`, `theme.use` (name), `show.` and a panel's id, `panel.type` (panel)
 - **Projects:** `project.recent`, `project.new`, `project.browse`, `project.open` (path),

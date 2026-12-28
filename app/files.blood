@@ -56,12 +56,7 @@ pub fn App.reload_files(mut a: App) needs { std.sys.Fs } {
         if a.desk.editor.docs[i].read_only || a.desk.editor.docs[i].buf.is_dirty() { continue }
         let text = std.sys.Fs.read_text(a.desk.editor.docs[i].path) ?? continue
         if text == a.desk.editor.docs[i].disk { continue }
-        let caret = a.desk.editor.docs[i].buf.main().head
-        a.desk.editor.docs[i].buf = textbuf.Buffer.from_text(text)
-        a.desk.editor.docs[i].buf.set_caret(caret)
-        a.desk.editor.docs[i].disk = move text
-        a.desk.editor.docs[i].tall = a.desk.editor.docs[i].buf.lines.len()
-        a.desk.editor.docs[i].refresh()
+        a.desk.editor.docs[i].reload(text)
     }
 }
 

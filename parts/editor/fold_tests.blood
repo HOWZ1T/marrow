@@ -1,0 +1,518 @@
+/// Tests for code folding scopes, row/line conversion, editing rules, and indicators.
+namespace editor
+
+priv fn doc_of(text: str) -> Editor {
+    let e = Editor {}
+    e.add(Doc.open("/p/main.blood", text))
+    e
+}
+
+priv fn ext_of() -> Extent { Extent { rows: 10, cols: 80 } }
+
+// ---- scopes ----
+
+test "empty file has no foldable scopes" {
+    assert scan_folds([], "blood").is_empty()
+    assert scan_folds([""], "blood").is_empty()
+}
+
+test "functions, types, tests, multi-line lists and calls produce folds" {
+    let text = "struct Point {\n    x: i32\n    y: i32\n}\n\nfn make() -> Vec<i32> {\n    let xs = [\n        1,\n        2,\n    ]\n    call(\n        xs,\n        0,\n    )\n}\n\ntest \"ok\" {\n    assert true\n}\n"
+    let folds = scan_folds(textbuf.split_lines(text), "blood")
+    assert folds.contains(Fold { start: 0, end: 3, hide_end: 3 })
+    assert folds.contains(Fold { start: 5, end: 14, hide_end: 14 })
+    assert folds.contains(Fold { start: 6, end: 9, hide_end: 9 })
+    assert folds.contains(Fold { start: 10, end: 13, hide_end: 13 })
+    assert folds.contains(Fold { start: 16, end: 18, hide_end: 18 })
+}
+
+test "nested blocks produce separate folds in start-line order" {
+    let text = "fn outer() {\n    if true {\n        let x = 1\n    }\n}\n"
+    let folds = scan_folds(textbuf.split_lines(text), "blood")
+    assert folds == [
+        Fold { start: 0, end: 4, hide_end: 4 }
+        Fold { start: 1, end: 3, hide_end: 3 }
+    ]
+}
+
+test "one-line scopes do not fold" {
+    let text = "fn a() { let x = [1, 2]; foo(3) }\nstruct B { x: i32 }\n"
+    assert scan_folds(textbuf.split_lines(text), "blood").is_empty()
+}
+
+test "closing line with only closing brackets is hidden" {
+    let text = "call(vec![\n    1,\n    2\n])\n"
+    let folds = scan_folds(textbuf.split_lines(text), "blood")
+    assert folds == [Fold { start: 0, end: 3, hide_end: 3 }]
+}
+
+test "closing line that continues like '} else {' stays visible" {
+    let text = "if ok {\n    a()\n    b()\n} else {\n    c()\n    d()\n}\n"
+    let folds = scan_folds(textbuf.split_lines(text), "blood")
+    assert folds == [
+        Fold { start: 0, end: 3, hide_end: 2 }
+        Fold { start: 3, end: 6, hide_end: 6 }
+    ]
+}
+
+test "two-line scope whose closing line continues does not fold" {
+    let text = "if ok {\n} else {\n    c()\n}\n"
+    let folds = scan_folds(textbuf.split_lines(text), "blood")
+    assert folds == [Fold { start: 1, end: 3, hide_end: 3 }]
+}
+
+test "consecutive '//' comment lines of two or more form a fold" {
+    let text = "// line 1\n// line 2\n// line 3\nlet x = 1\n    // ind 1\n    // ind 2\n"
+    let folds = scan_folds(textbuf.split_lines(text), "blood")
+    assert folds == [
+        Fold { start: 0, end: 2, hide_end: 2 }
+        Fold { start: 4, end: 5, hide_end: 5 }
+    ]
+}
+
+test "single '//' comment line does not fold" {
+    let text = "// alone\nlet x = 1\n// also alone\n"
+    assert scan_folds(textbuf.split_lines(text), "blood").is_empty()
+}
+
+test "brackets inside strings and comments are ignored" {
+    let text = "let a = \"{\n}\"\nlet b = \"[\"\n// {\nlet c = 1\n// }\nfn real() {\n    let x = 1\n}\n"
+    let folds = scan_folds(textbuf.split_lines(text), "blood")
+    assert folds == [Fold { start: 6, end: 8, hide_end: 8 }]
+}
+
+test "brackets inside triple-quoted strings are ignored" {
+    let text = "let s = \"\"\"\n{\n    // comment 1\n    // comment 2\n    not code\n}\n\"\"\"\nfn real() {\n    let x = 1\n}\n"
+    let folds = scan_folds(textbuf.split_lines(text), "blood")
+    assert folds == [Fold { start: 7, end: 9, hide_end: 9 }]
+}
+
+test "unbalanced code while typing still folds valid surrounding scopes" {
+    let text = "fn outer() {\n    let partial = (\n}\nfn ok() {\n    let x = 1\n}\n"
+    let folds = scan_folds(textbuf.split_lines(text), "blood")
+    assert folds == [
+        Fold { start: 0, end: 2, hide_end: 2 }
+        Fold { start: 3, end: 5, hide_end: 5 }
+    ]
+}
+
+test "multiple scopes starting on the same line keep the outermost fold" {
+    let text = "fn f(a: [\n    i32\n], b: {\n    x: i32\n})\n"
+    let folds = scan_folds(textbuf.split_lines(text), "blood")
+    assert folds == [
+        Fold { start: 0, end: 4, hide_end: 4 }
+        Fold { start: 2, end: 4, hide_end: 4 }
+    ]
+}
+
+test "syntax lexer state across hidden lines keeps later colors accurate" {
+    let text = "fn f() {\n    let s = \"\"\"\n    hello\n}\nfn g() {}\n"
+    let lines = textbuf.split_lines(text)
+    let d = Doc.open("/p/main.blood", text)
+    assert d.marks.len() >= 1
+    // Lexing sequentially across hidden lines yields the same state as a fresh lexer.
+    let direct = syntax.start("blood")
+    let spans_a: Vec<syntax.Span> = []
+    for i in 0..lines.len() {
+        spans_a.clear()
+        syntax.lex_line(mut direct, lines[i], mut spans_a)
+    }
+    let folded_lex = syntax.start("blood")
+    let spans_b: Vec<syntax.Span> = []
+    let hidden = [Hidden { from: 1, to: 3, before: 0 }]
+    for i in 0..lines.len() {
+        let _ = is_hidden(i, hidden)
+        spans_b.clear()
+        syntax.lex_line(mut folded_lex, lines[i], mut spans_b)
+    }
+    assert direct == folded_lex
+    assert spans_a == spans_b
+}
+
+// ---- row and line conversion ----
+
+test "row and line conversion round-trips with no folds" {
+    let hidden: Vec<Hidden> = []
+    assert total_rows(20, hidden) == 20
+    for i in 0..20u64 {
+        assert !is_hidden(i, hidden)
+        assert line_to_row(i, hidden) == i
+        assert row_to_line(i, hidden) == i
+    }
+}
+
+test "row and line conversion round-trips with neighbouring folds" {
+    let folds = [
+        Fold { start: 0, end: 2, hide_end: 2 }
+        Fold { start: 3, end: 5, hide_end: 5 }
+    ]
+    let hidden = build_hidden(folds, [0, 3])
+    assert hidden == [
+        Hidden { from: 1, to: 2, before: 0 }
+        Hidden { from: 4, to: 5, before: 2 }
+    ]
+    assert total_rows(8, hidden) == 4
+    let vis = [0u64, 3, 6, 7]
+    for r in 0..vis.len() {
+        assert row_to_line(r, hidden) == vis[r]
+        assert line_to_row(vis[r], hidden) == r
+    }
+}
+
+test "row and line conversion round-trips with nested folds" {
+    let folds = [
+        Fold { start: 0, end: 8, hide_end: 8 }
+        Fold { start: 2, end: 5, hide_end: 5 }
+    ]
+    let hidden = build_hidden(folds, [0, 2])
+    assert hidden == [Hidden { from: 1, to: 8, before: 0 }]
+    assert total_rows(11, hidden) == 3
+    assert row_to_line(0, hidden) == 0
+    assert row_to_line(1, hidden) == 9
+    assert row_to_line(2, hidden) == 10
+    assert line_to_row(0, hidden) == 0
+    assert line_to_row(9, hidden) == 1
+    assert line_to_row(10, hidden) == 2
+}
+
+test "hidden lines map to their folded header row and never appear in row_to_line" {
+    let folds = [
+        Fold { start: 1, end: 4, hide_end: 4 }
+        Fold { start: 6, end: 9, hide_end: 9 }
+    ]
+    let hidden = build_hidden(folds, [1, 6])
+    assert line_to_row(2, hidden) == line_to_row(1, hidden)
+    assert line_to_row(4, hidden) == line_to_row(1, hidden)
+    assert line_to_row(7, hidden) == line_to_row(6, hidden)
+    assert line_to_row(9, hidden) == line_to_row(6, hidden)
+    let total = total_rows(12, hidden)
+    for r in 0..total {
+        assert !is_hidden(row_to_line(r, hidden), hidden)
+    }
+}
+
+test "unfolding an outer fold leaves an already-folded inner fold closed" {
+    let text = "fn outer() {\n    let a = 1\n    if true {\n        let b = 2\n        let c = 3\n    }\n    let d = 4\n}\n"
+    let e = doc_of(text)
+    e.toggle_fold(2)
+    e.toggle_fold(0)
+    assert e.docs[0].folded == [0, 2]
+    assert is_hidden(4, e.docs[0].hidden)
+    assert is_hidden(6, e.docs[0].hidden)
+    e.toggle_fold(0)
+    assert e.docs[0].folded == [2]
+    assert is_hidden(4, e.docs[0].hidden)
+    assert !is_hidden(6, e.docs[0].hidden)
+}
+
+test "total_rows subtracts merged hidden ranges accurately" {
+    let folds = [
+        Fold { start: 0, end: 5, hide_end: 5 }
+        Fold { start: 2, end: 4, hide_end: 4 }
+        Fold { start: 8, end: 11, hide_end: 11 }
+    ]
+    let hidden = build_hidden(folds, [0, 2, 8])
+    assert total_rows(15, hidden) == 7
+}
+
+// ---- cursor, edits, undo/redo, clipboard ----
+
+test "up, down, page up and page down move by visible lines" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n    let z = 3\n}\nlet after = 1\nlet more = 2\n"
+    let e = doc_of(text)
+    e.toggle_fold(0)
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 0, col: 0 })
+    let _ = e.key(.Down, ui.Mods {}, ext_of())
+    assert e.docs[0].buf.main().head.line == 5
+    let _ = e.key(.Down, ui.Mods {}, ext_of())
+    assert e.docs[0].buf.main().head.line == 6
+    let _ = e.key(.Up, ui.Mods {}, ext_of())
+    assert e.docs[0].buf.main().head.line == 5
+    let _ = e.key(.Up, ui.Mods {}, ext_of())
+    assert e.docs[0].buf.main().head.line == 0
+    let _ = e.key(.PageDown, ui.Mods {}, ext_of())
+    assert e.docs[0].buf.main().head.line == 7
+    let _ = e.key(.PageUp, ui.Mods {}, ext_of())
+    assert e.docs[0].buf.main().head.line == 0
+}
+
+test "left and right skip over hidden lines" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\nlet next = 0\n"
+    let e = doc_of(text)
+    e.toggle_fold(0)
+    let hdr_end = e.docs[0].buf.lines[0].len()
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 0, col: hdr_end })
+    let _ = e.key(.Right, ui.Mods {}, ext_of())
+    assert e.docs[0].buf.main().head == textbuf.Pos { line: 4, col: 0 }
+    let _ = e.key(.Left, ui.Mods {}, ext_of())
+    assert e.docs[0].buf.main().head == textbuf.Pos { line: 0, col: hdr_end }
+}
+
+test "add cursor above and below move by visible lines" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\nlet after = 1\n"
+    let e = doc_of(text)
+    e.toggle_fold(0)
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 0, col: 0 })
+    let _ = e.run(.CaretBelow, ext_of())
+    assert e.docs[0].buf.carets.map { c => c.head.line } == [0, 4]
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 4, col: 0 })
+    let _ = e.run(.CaretAbove, ext_of())
+    assert e.docs[0].buf.carets.map { c => c.head.line } == [0, 4]
+}
+
+test "folding around the cursor moves it to the end of the first line" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\n"
+    let e = doc_of(text)
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 2, col: 4 })
+    e.fold(.Here)
+    assert e.docs[0].folded == [0]
+    assert e.docs[0].buf.main().head == textbuf.Pos { line: 0, col: e.docs[0].buf.lines[0].len() }
+}
+
+test "typing within the first line of a fold keeps it folded" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\n"
+    let e = doc_of(text)
+    e.toggle_fold(0)
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 0, col: 4 })
+    e.type_in("b", ext_of())
+    let _ = e.settle()
+    assert e.docs[0].buf.lines[0] == "fn ab() {"
+    assert e.docs[0].folded == [0]
+    assert is_hidden(1, e.docs[0].hidden)
+}
+
+test "pressing enter inside the first line of a fold unfolds it" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\n"
+    let e = doc_of(text)
+    e.toggle_fold(0)
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 0, col: 4 })
+    let _ = e.key(.Enter, ui.Mods {}, ext_of())
+    let _ = e.settle()
+    assert e.docs[0].folded.is_empty()
+}
+
+test "editing a hidden line unfolds the fold first" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\n"
+    let e = doc_of(text)
+    e.toggle_fold(0)
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 1, col: 4 })
+    e.type_in("z", ext_of())
+    let _ = e.settle()
+    assert e.docs[0].folded.is_empty()
+    assert e.docs[0].hidden.is_empty()
+}
+
+test "undo that would change hidden lines unfolds them first" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\n"
+    let e = doc_of(text)
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 1, col: 13 })
+    e.type_in("9", ext_of())
+    let _ = e.settle()
+    e.toggle_fold(0)
+    assert e.docs[0].folded == [0]
+    let _ = e.run(.Undo, ext_of())
+    let _ = e.settle()
+    assert e.docs[0].folded.is_empty()
+    assert e.docs[0].buf.lines[1] == "    let x = 1"
+}
+
+test "redo that would change hidden lines unfolds them first" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\n"
+    let e = doc_of(text)
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 1, col: 13 })
+    e.type_in("9", ext_of())
+    let _ = e.settle()
+    let _ = e.run(.Undo, ext_of())
+    let _ = e.settle()
+    e.toggle_fold(0)
+    assert e.docs[0].folded == [0]
+    let _ = e.run(.Redo, ext_of())
+    let _ = e.settle()
+    assert e.docs[0].folded.is_empty()
+    assert e.docs[0].buf.lines[1] == "    let x = 19"
+}
+
+test "undo and redo that only touch visible lines keep unrelated folds closed" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\nlet top = 1\n"
+    let e = doc_of(text)
+    e.toggle_fold(0)
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 4, col: 11 })
+    e.type_in("0", ext_of())
+    let _ = e.settle()
+    assert e.docs[0].folded == [0]
+    let _ = e.run(.Undo, ext_of())
+    let _ = e.settle()
+    assert e.docs[0].folded == [0]
+    assert e.docs[0].buf.lines[4] == "let top = 1"
+    let _ = e.run(.Redo, ext_of())
+    let _ = e.settle()
+    assert e.docs[0].folded == [0]
+    assert e.docs[0].buf.lines[4] == "let top = 10"
+}
+
+test "copying a selection across a fold includes its hidden lines" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\nlet end = 0\n"
+    let e = doc_of(text)
+    e.toggle_fold(0)
+    e.docs[0].buf.carets = [textbuf.Caret { anchor: textbuf.Pos { line: 0, col: 0 }, head: textbuf.Pos { line: 4, col: 11 }, goal: 11 }]
+    let copied = e.run(.Copy, ext_of()) ?? ""
+    assert copied.contains("let x = 1")
+    assert copied.contains("let y = 2")
+    assert e.docs[0].folded == [0]
+}
+
+test "cutting a selection across a fold unfolds it and includes its hidden lines" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\nlet end = 0\n"
+    let e = doc_of(text)
+    e.toggle_fold(0)
+    e.docs[0].buf.carets = [textbuf.Caret { anchor: textbuf.Pos { line: 0, col: 0 }, head: textbuf.Pos { line: 4, col: 11 }, goal: 11 }]
+    let cut = e.run(.Cut, ext_of()) ?? ""
+    let _ = e.settle()
+    assert cut.contains("let x = 1")
+    assert cut.contains("let y = 2")
+    assert e.docs[0].folded.is_empty()
+    assert !e.docs[0].buf.to_text().contains("let x = 1")
+}
+
+test "deleting a selection across a fold unfolds it and removes its hidden lines" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\nlet end = 0\n"
+    let e = doc_of(text)
+    e.toggle_fold(0)
+    e.docs[0].buf.carets = [textbuf.Caret { anchor: textbuf.Pos { line: 0, col: 0 }, head: textbuf.Pos { line: 4, col: 11 }, goal: 11 }]
+    let _ = e.key(.Backspace, ui.Mods {}, ext_of())
+    let _ = e.settle()
+    assert e.docs[0].folded.is_empty()
+    assert !e.docs[0].buf.to_text().contains("let x = 1")
+}
+
+test "commenting or moving lines across a fold unfolds it first" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\nlet end = 0\n"
+    let e = doc_of(text)
+    e.toggle_fold(0)
+    e.docs[0].buf.carets = [textbuf.Caret { anchor: textbuf.Pos { line: 0, col: 0 }, head: textbuf.Pos { line: 4, col: 3 }, goal: 3 }]
+    let _ = e.run(.Comment, ext_of())
+    let _ = e.settle()
+    assert e.docs[0].folded.is_empty()
+
+    let e2 = doc_of(text)
+    e2.toggle_fold(0)
+    e2.docs[0].buf.set_caret(textbuf.Pos { line: 0, col: 0 })
+    let _ = e2.run(.LineDown, ext_of())
+    let _ = e2.settle()
+    assert e2.docs[0].folded.is_empty()
+}
+
+test "folds shift with edits above them and drop invalid folded starts" {
+    let folded: Vec<u64> = [2, 10, 20]
+    shift_folds(mut folded, 5, 30, 34)
+    assert folded == [2, 14, 24]
+    shift_folds(mut folded, 10, 34, 28)
+    assert folded == [2, 18]
+}
+
+test "reload keeps folds whose first line text is unchanged and drops changed ones" {
+    let text = "fn a() {\n    let x = 1\n}\nfn b() {\n    let y = 2\n}\n"
+    let d = Doc.open("/p/main.blood", text)
+    let e = Editor {}
+    e.add(move d)
+    e.toggle_fold(0)
+    e.toggle_fold(3)
+    assert e.docs[0].folded == [0, 3]
+    let next = "fn a() {\n    let x = 99\n}\nfn c() {\n    let y = 2\n}\n"
+    e.docs[0].reload(next)
+    assert e.docs[0].folded == [0]
+}
+
+test "reload moves caret to a visible line if it would be hidden" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\n"
+    let d = Doc.open("/p/main.blood", text)
+    let e = Editor {}
+    e.add(move d)
+    e.toggle_fold(0)
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 2, col: 4 })
+    e.docs[0].reload(text)
+    assert !is_hidden(e.docs[0].buf.main().head.line, e.docs[0].hidden)
+    assert e.docs[0].buf.main().head.line == 0
+}
+
+test "pages and the box below them do not fold" {
+    let d = Doc.open("show:1:p", "fn a() {\n    let x = 1\n}\n")
+    d.page = [page.Block { kind: "text" }]
+    d.buf.dirty_from = .Some(0)
+    d.refresh()
+    assert !d.can_fold()
+    assert d.folds.is_empty()
+    assert d.folded.is_empty()
+    assert d.hidden.is_empty()
+    d.field = .Some(hemogen_plugin.Field { hint: "Ask", run: "x.send" })
+    d.buf.dirty_from = .Some(0)
+    d.refresh()
+    assert !d.can_fold()
+    assert d.folds.is_empty()
+}
+
+// ---- commands and indicators ----
+
+test "fold.here toggles only the innermost scope at the cursor" {
+    let text = "fn outer() {\n    if true {\n        let x = 1\n    }\n}\n"
+    let e = doc_of(text)
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 2, col: 8 })
+    e.fold(.Here)
+    assert e.docs[0].folded == [1]
+    assert !is_hidden(1, e.docs[0].hidden)
+    assert is_hidden(2, e.docs[0].hidden)
+    e.fold(.Here)
+    assert e.docs[0].folded.is_empty()
+}
+
+test "fold.inside folds or unfolds the scope and everything inside it" {
+    let text = "fn outer() {\n    if true {\n        let x = 1\n    }\n}\nfn other() {\n    let y = 2\n}\n"
+    let e = doc_of(text)
+    e.docs[0].buf.set_caret(textbuf.Pos { line: 0, col: 0 })
+    e.fold(.Inside)
+    assert e.docs[0].folded == [0, 1]
+    e.fold(.Inside)
+    assert e.docs[0].folded.is_empty()
+}
+
+test "fold.all folds every scope, then unfolds all when every scope is already folded" {
+    let text = "fn a() {\n    let x = 1\n}\nfn b() {\n    let y = 2\n}\n"
+    let e = doc_of(text)
+    e.fold(.All)
+    assert e.docs[0].folded == [0, 3]
+    e.fold(.All)
+    assert e.docs[0].folded.is_empty()
+}
+
+test "folding above the window keeps the visible code from jumping" {
+    let text = "fn top() {\n    let a = 1\n    let b = 2\n    let c = 3\n}\nfn mid() {\n    let d = 4\n}\nfn low() {\n    let e = 5\n}\n"
+    let e = doc_of(text)
+    e.docs[0].top = 6.0
+    let anchor = row_to_line(e.docs[0].top.to_u64(), e.docs[0].hidden)
+    assert anchor == 6
+    e.toggle_fold(0)
+    assert row_to_line(e.docs[0].top.to_u64(), e.docs[0].hidden) == anchor
+    assert e.docs[0].top == 2.0
+}
+
+test "fold mark formats singular and plural hidden line counts" {
+    assert fold_mark_text(1) == "... 1 line"
+    assert fold_mark_text(12) == "... 12 lines"
+}
+
+test "problem on a hidden line reports its tone on the folded line" {
+    let probs = [
+        hemogen_plugin.Mark { line: 3, tone: "warn", text: "w" }
+        hemogen_plugin.Mark { line: 4, tone: "bad", text: "e" }
+    ]
+    assert hidden_problem_tone(probs, 1, 5) == .Some("bad")
+    assert hidden_problem_tone(probs, 1, 2) == .Some("warn")
+    assert hidden_problem_tone(probs, 5, 9) is .None
+}
+
+test "failed test on a hidden line reports failure over passing tests" {
+    let verdicts: Vec<(u64, u64, bool)> = [(2, 4, true), (5, 7, false)]
+    assert hidden_test_verdict(verdicts, 0, 8) == .Some(false)
+    assert hidden_test_verdict(verdicts, 0, 4) == .Some(true)
+    assert hidden_test_verdict(verdicts, 8, 12) is .None
+}

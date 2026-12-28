@@ -49,7 +49,7 @@ test "code offers what fits the name and the definition under the pointer" {
         let a = App.open("/p", "p")
         let _ = a.open_file("/p/a.blood")
         a.right_on(.Code { line: 5, cell: 13 })
-        assert a.offered() == ["Go to definition", "Find usages", "Rename total", "- Run this test", "- Cut", "Copy", "Paste", "- Comment or uncomment", "Select all"]
+        assert a.offered() == ["Go to definition", "Find usages", "Rename total", "- Run this test", "- Cut", "Copy", "Paste", "- Comment or uncomment", "Select all", "- Fold or unfold", "Fold here and inside", "Fold all"]
         assert a.desk.editor.docs[0].buf.main().head == textbuf.Pos { line: 5, col: 13 }
         // The keyboard works in it too, and skips nothing here.
         let asks: Vec<Ask> = []
