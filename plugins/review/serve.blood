@@ -124,6 +124,7 @@ fn State.look(mut s: State) -> bool needs { std.sys.Fs, std.sys.Process } {
         s.changes = move next
         s.raw = read_pieces(s.home, s.list[i], s.changes)
         s.pieces = bundle(s.raw)
+        s.screen.reach = read_access(s.home, s.list[i], s.raw)
         return true
     }
     false

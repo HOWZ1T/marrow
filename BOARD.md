@@ -14,7 +14,6 @@ Nothing right now.
 
 How each one works is in [docs/agent-review.md](docs/agent-review.md).
 
-- [ ] **New access first.** Review starts with what the change can now reach: files, network, other programs.
 - [ ] **Fix it yourself.** Edit a proposal in the review, and the agent is told what you changed.
 - [ ] **Contract first.** The agent proposes signatures, access and test names. You approve those before it writes code.
 - [ ] **Finish.** A summary, a commit of the accepted pieces, and going back to before any round.
@@ -67,6 +66,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **New access first.** A review opens with what the change can newly reach: files, the network, other programs, and packages
+  it adds or lets go further. Scripts and C code are named, since their reach can't be told. `done/new-access`
 - [x] **Counterexample cards.** Marrow tries tests on far more inputs than they do themselves. One that fails becomes a card with
   its values and a Replay button, and every later version has to get past it. `done/counterexamples`
 - [x] **Check gate.** Marrow runs the checks and tests on an agent's version itself after each round, tells what's new from what

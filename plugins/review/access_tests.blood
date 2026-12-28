@@ -1,0 +1,59 @@
+namespace marrow.review
+
+priv fn set_of(list: Vec<str>) -> Set<str> {
+    let s: Set<str> = Set.new()
+    for x in list { let _ = s.insert(x.clone()) }
+    s
+}
+
+priv fn piece(name: str, was: str, now: str) -> Piece { Piece { id: "a.blood#fn a $name", path: "a.blood", name: name.clone(), icon: "fn", what: .Changed, line: 1, was: was.clone(), now: now.clone() } }
+
+test "what code names after needs and provide, and nothing in comments or strings" {
+    let code = "/// needs { std.sys.Net }\nfn save(p: str) -> () needs { std.sys.Fs, Store } fails { std.sys.IoError } {\n    let s = \"provide { std.sys.SystemProcess }\"\n    provide { std.sys.Clock = std.sys.Clock.Fixed, SimEnv(1, 2) } { go() }\n}\nbundle Real = { std.sys.Net.Live }"
+    assert named_in_code(code) == ["std.sys.Fs", "Store", "std.sys.Clock", "std.sys.Clock.Fixed", "SimEnv", "std.sys.Net.Live"]
+    assert named_in_code("fn needs_more() { provided { } }").is_empty() && named_in_code("extern service C { fn x() }") == ["extern service"]
+}
+
+test "which of those reach the machine" {
+    let ours = set_of(["shop", "shop.store"])
+    assert reach_of("std.sys.Fs", ours) == FILES && reach_of("std.sys.SystemFs", ours) == FILES && reach_of("std.sys.MemFs", ours) == "" && reach_of("std.sys.Fs.Empty", ours) == ""
+    assert reach_of("std.sys.Net.Live", ours) == NET && reach_of("std.sys.Process.Test", ours) == "" && reach_of("std.sys.Process", ours) == PROGRAMS && reach_of("std.sys.Clock.Live", ours) == ""
+    assert reach_of("std.os.Libc", ours) == DEEP && reach_of("std.Unsafe", ours) == DEEP && reach_of("std.sys.Host", ours) == ALL
+    assert reach_of("shop.store.Store", ours) == "" && reach_of("Store", ours) == "" && reach_of("pty.PtySys", ours) == "the service pty.PtySys"
+}
+
+test "only what's new counts, packages first and tests last" {
+    let all: Vec<Piece> = [
+        Piece { icon: "test", ..piece("a file", "", "test \"a file\" { provide { std.sys.SystemFs } { } }") }
+        piece("load", "fn load() needs { std.sys.Fs } {}", "fn load() needs { std.sys.Fs } { 1 }")
+        piece("save", "fn save() {}", "fn save() needs { std.sys.Fs } {}")
+        piece("send", "fn send() needs { std.sys.Fs } {}", "fn send() needs { std.sys.Fs, std.sys.Net, std.sys.Process } {}")
+        Piece { id: "package.blood#file", path: "package.blood", ..piece("package.blood", "Package {\n    name: \"a\"\n    caps: [.Fs]\n}", "Package {\n    name: \"a\"\n    caps: [.Fs, .Net]\n}") }
+        Piece { id: "run.sh#file", path: "run.sh", ..piece("run.sh", "", "rm -r x") }
+    ]
+    let r = find_access(all, set_of(["a"]), set_of([FILES]))
+    assert r.list.map({ x => x.name.clone() }) == ["package.blood", "send", "save", "a file"]
+    assert r.list[1].what == [NET, PROGRAMS] && r.list[1].first == [NET, PROGRAMS] && r.list[2].first.is_empty() && r.apart.len() == 1
+    let out: Vec<page.Block> = []
+    show_access(r, mut out)
+    let text = page.plain(out[0].spans)
+    assert text.contains("package.blood may reach the network") && text.contains("send reaches the network and other programs, new to the whole project") && text.contains("test a file reaches files on the disk") && text.ends_with("since they aren't Blood: run.sh")
+    out = []
+    show_access(find_access([piece("load", "", "fn load() {}")], set_of(["a"]), set_of([])), mut out)
+    assert out[0].kind == "step"
+    out = []
+    show_access(Reaches {}, mut out)
+    assert out.is_empty()
+}
+
+test "packages that are added or let go further" {
+    let was = "/// Dep { name: \"no\" }\nPackage {\n    name: \"shop\"\n    caps: [.Fs, .Net]\n    deps: [\n        Dep { name: \"csv\", source: .Blood }\n        Dep { name: \"look\", source: .Path { path: \"../look\" } }\n    ]\n}\n"
+    let now = was.replace("Dep { name: \"csv\", source: .Blood }", "Dep { name: \"csv\", source: .Blood, caps: [.Fs] }\n        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process] }\n        Dep { name: \"zip\", source: .Git { url: \"https://x.y/z.git\", rev: \"1\" }, allow_ffi: true }\n        Dep { name: \"mine\", source: .Path { path: \"../mine\" } }")
+    assert pack_reach(was, now) == ["lets the package csv reach files on the disk", "adds the package http, which may reach files on the disk, the network and other programs", "adds the package zip, which may reach anything, through its C code"]
+    assert pack_reach(was, was).is_empty() && pack_reach(was, was.replace("[.Fs, .Net]", "[]")).is_empty()
+    // Taking the limit away is the widest there is.
+    assert pack_reach(was, was.replace("    caps: [.Fs, .Net]\n", "")) == ["may reach everything on the machine"]
+    assert pack_reach(was.replace("    caps: [.Fs, .Net]\n", ""), was).is_empty()
+    assert pack_reach("", "Package {\n    name: \"x\"\n    caps: []\n    ffi: Ffi { c_sources: [\"x.c\"] }\n}") == ["compiles C code, which can reach anything"]
+    assert pack_reach("Workspace {\n    members: [\"a\"]\n}", "Workspace {\n    members: [\"a\"]\n    toolchain: \"0.0.23\"\n}") == ["uses Blood 0.0.23"]
+}

@@ -23,6 +23,8 @@ pub struct Screen {
     pub trying: str = ""
     /// What Marrow found when it ran the checks and tests itself, and how far that is.
     pub gate: Gate = Gate {}
+    /// What the change can reach that the code couldn't before.
+    pub reach: Reaches = Reaches {}
     pub gating: Gating = .Off
     /// Inputs that made a test fail, and the one that's being replayed.
     pub kept: Vec<Kept> = []
@@ -130,6 +132,7 @@ pub fn page_of(p: Proposal, all: Vec<Piece>, looks: Vec<Look>, s: Screen) -> Vec
     if !s.done.is_empty() { bar.push(link("Undo the last one", "review.undo", "")) }
     out.push(page.Block { kind: "actions", buttons: move bar })
     if s.trying.contains("\n") { out.push(trying("these changes")) }
+    show_access(s.reach, mut out)
     show_gate(s, p, mut out)
     show_notes_bar(s, mut out)
     if s.asked is .Some(a) && shown_for(all, a.picks) is .None { show_asked(a, s, mut out) }

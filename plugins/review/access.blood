@@ -1,0 +1,374 @@
+/// What a change can reach that the code couldn't before. Blood makes every function say so: `needs` names what it uses,
+/// `provide` hands out the real thing, and a package's `caps` say how far it may go. This compares those words before and
+/// after. It runs nothing, and it knows nothing of code in other languages, which it says.
+namespace marrow.review
+
+/// One definition or package, and what it can newly reach.
+pub struct Reach {
+    /// The piece's id and name.
+    pub id: str
+    pub name: str
+    pub path: str
+    /// In words: "files on the disk".
+    pub what: Vec<str>
+    /// Those of them that nothing in the project could reach before.
+    pub first: Vec<str> = []
+    /// It's a test, which only you and Marrow run.
+    pub trial: bool = false
+}
+
+pub struct Reaches {
+    pub list: Vec<Reach> = []
+    /// Changed files whose reach can't be told: C code, scripts and settings that run things.
+    pub apart: Vec<Reach> = []
+    /// There's Blood code in the change at all.
+    pub blood: bool = false
+}
+
+// ---- words ----
+
+/// The text without comments, and with nothing in its strings, so that neither can pass for code.
+fn bare(text: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    let within = false
+    while i < text.len() {
+        let c = text.byte(i)
+        if within {
+            if c == '\\' && i + 1 < text.len() {
+                i += 2
+                continue
+            }
+            if c == '"' || c == '\n' { within = false }
+            if c == '\n' || c == '"' { out.push(text[i..(i + 1)]) }
+        } else if c == '"' {
+            within = true
+            out.push("\"")
+        } else if c == '/' && i + 1 < text.len() && text.byte(i + 1) == '/' {
+            while i < text.len() && text.byte(i) != '\n' { i += 1 }
+            continue
+        } else {
+            let from = i
+            // Whole characters, whatever their length.
+            i += 1
+            while i < text.len() && text.byte(i) >= 128 && text.byte(i) < 192 { i += 1 }
+            out.push(text[from..i])
+            continue
+        }
+        i += 1
+    }
+    out
+}
+
+/// What's in the brackets that open at `at`.
+priv fn inside(text: str, at: u64) -> str {
+    let deep: u64 = 0
+    for i in at..text.len() {
+        let c = text.byte(i)
+        if c == '{' || c == '[' || c == '(' { deep += 1 }
+        if c == '}' || c == ']' || c == ')' {
+            deep -= 1
+            if deep == 0 { return text[(at + 1)..i].clone() }
+        }
+    }
+    text[(at + 1)..text.len()].clone()
+}
+
+/// Where a word stands by itself, from `from` on.
+priv fn word_at(text: str, word: str, from: u64) -> Option<u64> {
+    let at = from
+    loop {
+        let i = at + (text[at..text.len()].find(word) ?? return .None)
+        let end = i + word.len()
+        if (i == 0 || !is_word(text.byte(i - 1))) && (end >= text.len() || !is_word(text.byte(end))) { return .Some(i) }
+        at = end
+    }
+}
+
+/// The services and layers that code names after `needs` and `provide`, and `extern service` for one it has of its own.
+pub fn named_in_code(code: str) -> Vec<str> {
+    let text = bare(code)
+    let out: Vec<str> = []
+    for word in ["needs", "provide", "bundle"] {
+        let from: u64 = 0
+        while word_at(text, word, from) is .Some(i) {
+            from = i + word.len()
+            let k = from
+            while k < text.len() && (text.byte(k) == ' ' || text.byte(k) == '\n' || text.byte(k) == '\r' || text.byte(k) == '\t') { k += 1 }
+            // `bundle Real = { .. }` has a name in between.
+            if word == "bundle" { k = from + (text[from..text.len()].find("{") ?? break) }
+            if k >= text.len() || text.byte(k) != '{' { continue }
+            for p in inside(text, k).split(",") {
+                // `S = L` names both, and a layer can take something in brackets.
+                for q in p.split("=") {
+                    let name = q.trim()
+                    if (try name.find("(")).ok() is .Some(b) { name = name[0..b].trim() }
+                    // What a layer takes, cut at its commas, isn't a name.
+                    if is_path(name) && !out.contains(name) { out.push(move name) }
+                }
+            }
+        }
+    }
+    if text.contains("extern service") || text.contains("extern \"") { out.push("extern service") }
+    out
+}
+
+priv fn is_path(name: str) -> bool {
+    if name.is_empty() || name.byte(0) >= '0' && name.byte(0) <= '9' { return false }
+    for i in 0..name.len() { if !is_word(name.byte(i)) && name.byte(i) != '.' { return false } }
+    true
+}
+
+const FILES: str = "files on the disk"
+const NET: str = "the network"
+const PROGRAMS: str = "other programs"
+const ENV: str = "environment variables"
+const DEEP: str = "the system itself, past Blood's checks"
+const ALL: str = "everything on the machine"
+
+/// What a service or layer lets code reach. Nothing for those that stay inside the program, and for the project's own.
+fn reach_of(name: str, ours: Set<str>) -> str {
+    if name == "extern service" { return DEEP }
+    let parts = name.split(".")
+    if parts.len() < 2 { return "" }
+    if parts[0] != "std" {
+        let space: str = ""
+        for i in 0..(parts.len() - 1) {
+            if ours.contains(if space.is_empty() { parts[i].clone() } else { "$space.${parts[i]}" }) { return "" }
+            space = if space.is_empty() { parts[i].clone() } else { "$space.${parts[i]}" }
+        }
+        return "the service $name"
+    }
+    // Stand-ins for tests, by the end of their name.
+    let last = parts[parts.len() - 1].clone()
+    for calm in ["Test", "Fixed", "Null", "Empty", "Memory", "Capture", "Denied", "BrokenPipe", "Full", "TestControl", "CaptureControl", "MemFs", "SimFs", "Snapshot"] { if last == calm { return "" } }
+    if parts[1] == "Unsafe" { return DEEP }
+    if parts[1] == "os" { return if last == "Libc" { DEEP } else { "" } }
+    if parts[1] != "sys" || parts.len() < 3 { return "" }
+    match parts[2] {
+        "Fs" | "FsSys" | "SystemFs" => FILES
+        "Net" | "Dns" | "Unix" | "NetSys" | "SystemNet" => NET
+        "Process" | "ProcessSys" | "SystemProcess" | "Signals" => PROGRAMS
+        "Env" | "EnvSys" | "SystemEnv" => ENV
+        "Caps" | "HostTelemetry" => DEEP
+        "Host" => ALL
+        _ => ""
+    }
+}
+
+priv fn reaches_in(code: str, ours: Set<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in named_in_code(code) {
+        let r = reach_of(n, ours)
+        if !r.is_empty() && !out.contains(r) { out.push(move r) }
+    }
+    out
+}
+
+// ---- packages ----
+
+/// What a package file says of access: its own `caps`, and its packages with theirs.
+struct Pack { caps: Vec<str>, deps: Vec<Needs>, c: bool, tools: str }
+struct Needs { name: str, caps: Vec<str>, c: bool, local: bool }
+
+/// The words in `caps: [.Fs, .Net]`. Without `caps` a package may do anything.
+priv fn caps_in(text: str) -> Vec<str> {
+    let i = word_at(text, "caps", 0) ?? return ["*"]
+    let at = i + (text[i..text.len()].find("[") ?? return ["*"])
+    let out: Vec<str> = []
+    for c in inside(text, at).split(",") {
+        let t = c.trim().replace(".", "")
+        if !t.is_empty() { out.push(move t) }
+    }
+    out
+}
+
+fn read_pack(text: str) -> Pack {
+    let whole = text
+    let plain = bare(text)
+    let deps: Vec<Needs> = []
+    let rest: str = ""
+    let from: u64 = 0
+    // Names are strings, so they're read from the text as it is. The two have the same `Dep`s in the same order.
+    let names = dep_names(whole)
+    let k: u64 = 0
+    loop {
+        let i: Option<u64> = .None
+        for w in ["Dep", "Grant"] { if word_at(plain, w, from) is .Some(x) && (i is .None || i is .Some(y) && x < y) { i = .Some(x) } }
+        let at = i ?? break
+        let open = at + (plain[at..plain.len()].find("{") ?? break)
+        let body = inside(plain, open)
+        rest.push(plain[from..at])
+        from = open + body.len() + 2
+        if from > plain.len() { from = plain.len() }
+        if plain[at..(at + 3)] == "Dep" {
+            let name = if k < names.len() { names[k].clone() } else { "?" }
+            k += 1
+            deps.push(Needs { name: move name, caps: if word_at(body, "caps", 0) is .Some(_) { caps_in(body) } else { [] }, c: body.replace(" ", "").contains("allow_ffi:true"), local: body.contains(".Path") || word_at(body, "source", 0) is .None })
+        }
+    }
+    rest.push(plain[from..plain.len()])
+    let tools: str = ""
+    for l in whole.split("\n") { if l.trim().starts_with("toolchain:") { tools = l.trim().replace("toolchain:", "").replace("\"", "").replace(",", "").trim() } }
+    Pack { caps: caps_in(rest), deps: move deps, c: word_at(rest, "ffi", 0) is .Some(_), tools: move tools }
+}
+
+/// The names in the `Dep`s of a package file, in order.
+priv fn dep_names(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    // Comments go, strings stay.
+    let code: str = ""
+    for l in text.split("\n") { if !l.trim().starts_with("//") {
+        code.push(l)
+        code.push("\n")
+    } }
+    let from: u64 = 0
+    while word_at(code, "Dep", from) is .Some(i) {
+        let open = i + (code[i..code.len()].find("{") ?? break)
+        let body = inside(code, open)
+        from = open + 1
+        let n = word_at(body, "name", 0) ?? {
+            out.push("?")
+            continue
+        }
+        let a = body[n..body.len()].find("\"") ?? {
+            out.push("?")
+            continue
+        }
+        let tail = body[(n + a + 1)..body.len()].clone()
+        out.push(tail[0..(tail.find("\"") ?? tail.len())].clone())
+    }
+    out
+}
+
+priv fn cap_words(caps: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in caps {
+        let w = match c { "Fs" => FILES, "Net" => NET, "Process" => PROGRAMS, "Env" => ENV, "Db" => "databases", "*" => ALL, _ => "" }
+        if !w.is_empty() { out.push(w.clone()) }
+    }
+    out
+}
+
+/// The words in `now` that aren't in `was`.
+priv fn more(was: Vec<str>, now: Vec<str>) -> Vec<str> { if was.contains(ALL) { [] } else { now.filter { w => !was.contains(w) } } }
+
+/// What a changed package file newly allows, in words that go after its name.
+pub fn pack_reach(was: str, now: str) -> Vec<str> {
+    let a = read_pack(was)
+    let b = read_pack(now)
+    let out: Vec<str> = []
+    // A package file that's new says what its package may do, and one without any limit had none before either.
+    let wider = if was.trim().is_empty() { cap_words(b.caps) } else { more(cap_words(a.caps), cap_words(b.caps)) }
+    if !wider.is_empty() { out.push("may reach ${in_a_row(wider)}") }
+    if b.c && !a.c { out.push("compiles C code, which can reach anything") }
+    if !a.tools.is_empty() && a.tools != b.tools || a.tools.is_empty() && !b.tools.is_empty() && !was.trim().is_empty() { out.push("uses Blood ${if b.tools.is_empty() { "in whatever version is installed" } else { b.tools.clone() }}") }
+    for d in b.deps {
+        let old: Option<Needs> = .None
+        for o in a.deps { if o.name == d.name { old = .Some(o.clone()) } }
+        let had = if old is .Some(o) { cap_words(o.caps) } else { [] }
+        let news = more(had, cap_words(d.caps))
+        let c = d.c && !(old is .Some(o) && o.c)
+        // A package of the project's own says what it may do in its own file.
+        if d.local && old is .None && !c { continue }
+        let reach = if news.is_empty() { "" } else { in_a_row(news) }
+        if c { reach = if reach.is_empty() { "anything, through its C code" } else { "$reach, and anything else through its C code" } }
+        if old is .None { out.push("adds the package ${d.name}${if reach.is_empty() { "" } else { ", which may reach $reach" }}") }
+        else if !reach.is_empty() { out.push("lets the package ${d.name} reach $reach") }
+    }
+    out
+}
+
+pub fn in_a_row(list: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0..list.len() { out.push(if i == 0 { list[i].clone() } else if i + 1 == list.len() { " and ${list[i]}" } else { ", ${list[i]}" }) }
+    out
+}
+
+// ---- the change ----
+
+fn is_pack(path: str) -> bool { leaf(path) == "package.blood" || leaf(path) == "workspace.blood" }
+
+/// Whether a file that isn't Blood can do something by itself, or when someone runs it.
+fn runs_by_itself(path: str) -> bool {
+    let name = std.text.lower(leaf(path))
+    for e in [".c", ".h", ".cc", ".cpp", ".m", ".mm", ".s", ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".lua", ".rs", ".go", ".exe", ".dll", ".so", ".dylib"] { if name.ends_with(e) { return true } }
+    name == "makefile" || name == "justfile" || name == "dockerfile" || name == "package.json" || path.starts_with(".github/") || path.starts_with(".vscode/") || path.contains(".githooks/") || path.contains(".husky/")
+}
+
+/// What the change newly reaches. `before` says whether the project's code had that already, and `ours` are its namespaces.
+pub fn find_access(all: Vec<Piece>, ours: Set<str>, had: Set<str>) -> Reaches {
+    let out = Reaches {}
+    for p in all {
+        if p.what is .Removed | .Undone { continue }
+        if is_pack(p.path) {
+            let what = pack_reach(p.was, p.now)
+            if !what.is_empty() { out.list.push(Reach { id: p.id.clone(), name: p.path.clone(), path: p.path.clone(), what: move what }) }
+            continue
+        }
+        if !p.path.ends_with(".blood") {
+            if runs_by_itself(p.path) { out.apart.push(Reach { id: p.id.clone(), name: p.path.clone(), path: p.path.clone(), what: [] }) }
+            continue
+        }
+        out.blood = true
+        let old = reaches_in(p.was, ours)
+        let what = reaches_in(p.now, ours).filter { w => !old.contains(w) }
+        if what.is_empty() { continue }
+        let first = what.filter { w => !had.contains(w) }
+        out.list.push(Reach { id: p.id.clone(), name: p.name.clone(), path: p.path.clone(), what: move what, first, trial: p.icon == "test" })
+    }
+    // Packages and what's new to the whole project come first, and tests last.
+    out.list.sort_by { a, b => weight(a).cmp(weight(b)) }
+    out
+}
+
+priv fn weight(r: Reach) -> u64 { if r.trial { 3 } else if is_pack(r.path) { 0 } else if !r.first.is_empty() { 1 } else { 2 } }
+
+/// The same, with what the project had before read from the start's files.
+pub fn read_access(home: str, p: Proposal, all: Vec<Piece>) -> Reaches needs { std.sys.Fs } {
+    let ours: Set<str> = Set.new()
+    let had: Set<str> = Set.new()
+    let base = "$home/${p.id}/base"
+    let texts: Vec<str> = []
+    for f in mirror.files(base) { if f.path.ends_with(".blood") { texts.push(std.sys.Fs.read_text("$base/${f.path}") ?? "") } }
+    for t in texts { let _ = ours.insert(space_in(t)) }
+    // The agent's own new services are the project's too: what they reach shows where they're made.
+    for q in all { if q.path.ends_with(".blood") { let _ = ours.insert(space_in(q.now)) } }
+    let _ = ours.remove("")
+    for t in texts { for w in reaches_in(t, ours) { let _ = had.insert(w.clone()) } }
+    find_access(all, ours, had)
+}
+
+priv fn space_in(text: str) -> str {
+    for l in text.split("\n") { if l.starts_with("namespace ") { return l.replace("namespace ", "").replace(";", "").trim() } }
+    ""
+}
+
+/// The part of the page about it, before anything else about the code.
+fn show_access(r: Reaches, mut out: Vec<page.Block>) {
+    let spans: Vec<page.Span> = []
+    if !r.list.is_empty() {
+        spans.push(page.Span { text: "This change can reach more than before", bold: true })
+        for i in 0..r.list.len() {
+            if i == 12 {
+                spans.push(say("\nand ${r.list.len() - i} more"))
+                break
+            }
+            let x: view Reach = r.list[i]
+            spans.push(say("\n"))
+            spans.push(page.Span { text: if x.trial { "test ${x.name}" } else { x.name.clone() }, code: true, run: "review.show", arg: x.id.clone() })
+            let new = if x.first.is_empty() || x.trial { "" } else if x.first.len() == x.what.len() { ", new to the whole project" } else { ". New to the whole project: ${in_a_row(x.first)}" }
+            spans.push(say(if is_pack(x.path) { " ${in_a_row(x.what)}" } else { " reaches ${in_a_row(x.what)}$new" }))
+        }
+    }
+    if !r.apart.is_empty() {
+        spans.push(say(if spans.is_empty() { "" } else { "\n" }))
+        spans.push(say("Marrow can't tell what these reach, since they aren't Blood: "))
+        for i in 0..r.apart.len() {
+            if i > 0 { spans.push(say(", ")) }
+            spans.push(page.Span { text: r.apart[i].path.clone(), code: true, run: "review.show", arg: r.apart[i].id.clone() })
+        }
+    }
+    if !spans.is_empty() { out.push(page.Block { kind: "note", id: "access", tone: "warn", spans: move spans }) }
+    else if r.blood { out.push(page.Block { kind: "step", mark: "check", spans: [say("No new access to files, the network, other programs or the environment")] }) }
+}
