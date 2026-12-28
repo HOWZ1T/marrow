@@ -16,6 +16,9 @@ pub struct Doc {
     read_only: bool = false
     /// A box to type in, below the page. What's typed is in `buf`.
     field: Option<hemogen_plugin.Field> = .None
+    /// Where the box's text is scrolled to, and whether it stays there although the caret is elsewhere.
+    box_top: f32 = 0.0
+    box_free: bool = false
     /// Something is going on in it.
     live: bool = false
     /// It stays at its end as it grows, unless you scroll up.
@@ -89,6 +92,8 @@ fn Doc.fill_box(mut d: Doc) {
     d.buf = textbuf.Buffer.from_text(f.text)
     let end = d.buf.end_pos()
     d.buf.set_caret(end)
+    d.box_top = 0.0
+    d.box_free = false
 }
 
 /// Whether there's a box to type in.
@@ -135,6 +140,8 @@ fn motion(key: ui.KeyIn, mods: ui.Mods, rows: u64) -> Option<textbuf.Motion> {
 
 /// A key for the box below a page. Enter answers with the command to run on what was typed.
 fn box_key(mut d: Doc, key: ui.KeyIn, mods: ui.Mods, ext: Extent) -> Option<Msg> {
+    d.box_top = ext.box_top
+    d.box_free = false
     let f = d.field.clone() ?? return .None
     match key {
         .Enter if !mods.shift => {

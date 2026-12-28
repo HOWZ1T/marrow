@@ -359,7 +359,7 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
 
 /// Scroll whatever a shift is about: the front tab when it has no name, the terminal, or a panel.
 fn App.shift(mut a: App, to: look.Shift) {
-    if to.what.is_empty() { a.desk.editor.shift(to) } else if to.what == "terminal" { a.desk.terms.shift(to) } else { a.desk.panels.shift(to) }
+    if to.what.is_empty() || to.what == pageview.BOX_NAME { a.desk.editor.shift(to) } else if to.what == "terminal" { a.desk.terms.shift(to) } else { a.desk.panels.shift(to) }
 }
 
 pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs } {
@@ -380,7 +380,9 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             if m is .Press { .. } | .BoxPress { .. } | .Touch | .Tab(_) { a.take_keys() }
             // Ctrl and a press on a name goes to its definition.
             let look_up = m is .Press { clicks: 1, mods, gutter: false, .. } && mods.cmd && !mods.shift && !mods.opt
+            let sized = m is .BoxSized | .BoxGrip(true)
             a.desk.editor.update(move m)
+            if sized { a.set_setting("box=${a.desk.editor.box_tall.to_u64()}", mut asks) }
             if look_up {
                 a.desk.editor.update(.Release)
                 a.seek(.Definition)

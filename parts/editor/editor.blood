@@ -13,6 +13,8 @@ pub struct Extent {
     /// Where the caret goes from its row to the ones beside it, in the box below a page.
     above: textbuf.Pos = textbuf.Pos { line: 0, col: 0 }
     below: textbuf.Pos = textbuf.Pos { line: 0, col: 0 }
+    /// Where the box's text is scrolled to.
+    box_top: f32 = 0.0
     /// Where the line below the cursor begins to show, in the window.
     x: f32 = 0.0
     y: f32 = 0.0
@@ -48,6 +50,9 @@ pub struct Editor {
     /// Marks on lines, and buttons beside the tabs, that plugins put there.
     pub marks: Vec<Tag> = []
     pub tools: Vec<Tools> = []
+    /// How tall the box below a page was made, or 0 for as tall as its text needs, and that it's being dragged.
+    pub box_tall: f32 = 0.0
+    pub sizing: bool = false
 }
 
 pub enum Msg {
@@ -61,8 +66,12 @@ pub enum Msg {
     PickFrom(pageview.Pick)
     PickTo { last: str, to: f32, top: f32 }
     /// The mouse in the box below a page.
-    BoxPress { at: textbuf.Pos, clicks: u32, mods: ui.Mods }
-    BoxDrag(textbuf.Pos)
+    BoxPress { at: textbuf.Pos, clicks: u32, mods: ui.Mods, top: f32 }
+    BoxDrag { at: textbuf.Pos, top: f32 }
+    /// The strip above the box was pressed, is being dragged, or was let go. Two presses make the box fit its text again.
+    BoxGrip(bool)
+    BoxTall(f32)
+    BoxSized
     /// Scroll the front tab by lines and cells, no further than `end` and `wide`.
     Wheel { dx: f32, dy: f32, end: f32, wide: f32 }
     Scroll(look.ScrollMsg)
@@ -153,6 +162,7 @@ pub fn Editor.update(mut e: Editor, move msg: Msg) {
     match move msg {
         .Release => {
             e.selecting = false
+            e.sizing = false
             e.pick = .None
         }
         .PickFrom(k) => e.pick = .Some(move k)
@@ -178,15 +188,26 @@ pub fn Editor.update(mut e: Editor, move msg: Msg) {
             e.docs[i].buf.drag_to(p)
             reveal(mut e.docs[i], ext)
         }
-        .BoxPress { at, clicks, mods } => {
+        .BoxPress { at, clicks, mods, top } => {
             let i = e.active
+            // What's in sight stays there.
+            e.docs[i].box_top = top
+            e.docs[i].box_free = true
             e.selecting = clicks < 2
             if clicks >= 3 { e.docs[i].buf.select_line(at.line) } else if clicks == 2 { e.docs[i].buf.select_word(at) } else if mods.shift { e.docs[i].buf.drag_to(at) } else { e.docs[i].buf.set_caret(at) }
         }
-        .BoxDrag(at) => {
+        .BoxDrag { at, top } => {
             let i = e.active
+            e.docs[i].box_top = top
+            e.docs[i].box_free = false
             e.docs[i].buf.drag_to(at)
         }
+        .BoxGrip(twice) => {
+            e.sizing = !twice
+            if twice { e.box_tall = 0.0 }
+        }
+        .BoxTall(tall) => if e.sizing { e.box_tall = tall }
+        .BoxSized => e.sizing = false
         .Wheel { dx, dy, end, wide } => {
             let i = e.active
             e.docs[i].top = look.clamp_f(e.docs[i].top + dy, 0.0, end)
@@ -215,6 +236,11 @@ pub fn Editor.hold(mut e: Editor, top: f32) {
 /// Scroll the front tab.
 pub fn Editor.shift(mut e: Editor, to: look.Shift) {
     if !e.has_doc() { return }
+    if to.what == pageview.BOX_NAME {
+        e.docs[e.active].box_top = to.from(e.docs[e.active].box_top)
+        e.docs[e.active].box_free = true
+        return
+    }
     e.docs[e.active].top = to.from(e.docs[e.active].top)
     e.docs[e.active].goal = if e.docs[e.active].follows && e.docs[e.active].top >= FAR { "@end" } else { "" }
     e.docs[e.active].left = to.across(e.docs[e.active].left)
@@ -266,6 +292,8 @@ pub fn Editor.type_in(mut e: Editor, text: str, ext: Extent) {
     if !e.has_doc() || e.docs[e.active].locked() { return }
     if e.docs[e.active].has_box() {
         // Prose, so no brackets close by themselves.
+        e.docs[e.active].box_top = ext.box_top
+        e.docs[e.active].box_free = false
         e.docs[e.active].buf.insert(text, true)
         e.docs[e.active].buf.mark_saved()
         return
@@ -284,6 +312,7 @@ pub fn Editor.paste(mut e: Editor, text: str) -> bool {
     e.docs[e.active].buf.insert(text, false)
     e.docs[e.active].refresh()
     if e.docs[e.active].has_box() {
+        e.docs[e.active].box_free = false
         e.docs[e.active].buf.mark_saved()
         return false
     }
@@ -318,7 +347,10 @@ pub fn Editor.run(mut e: Editor, cmd: Edit, ext: Extent) -> Option<str> {
         .LineUp => e.docs[i].buf.move_lines(false)
         .LineDown => e.docs[i].buf.move_lines(true)
     }
-    if e.docs[i].has_box() { e.docs[i].buf.mark_saved() } else { reveal(mut e.docs[i], ext) }
+    if e.docs[i].has_box() {
+        e.docs[i].box_free = false
+        e.docs[i].buf.mark_saved()
+    } else { reveal(mut e.docs[i], ext) }
     clip
 }
 
@@ -427,6 +459,8 @@ pub fn Editor.take(mut e: Editor, owner: u64, act: hemogen_plugin.Act) -> bool {
             for k in 0..e.docs.len() {
                 if e.docs[k].path != path { continue }
                 e.docs[k].buf = textbuf.Buffer.from_text("")
+                e.docs[k].box_top = 0.0
+                e.docs[k].box_free = false
                 return true
             }
             return false
@@ -482,7 +516,11 @@ priv fn Editor.show(mut e: Editor, owner: u64, act: hemogen_plugin.Act, front: b
             if d.goal.is_empty() || (d.follows && !front) { d.goal = e.docs[k].goal.clone() }
             // What's typed stays while it's the same box.
             let same = if e.docs[k].field is .Some(a) && d.field is .Some(b) { a.run == b.run } else { false }
-            if same { d.buf = e.docs[k].buf.clone() } else { d.fill_box() }
+            if same {
+                d.buf = e.docs[k].buf.clone()
+                d.box_top = e.docs[k].box_top
+                d.box_free = e.docs[k].box_free
+            } else { d.fill_box() }
             e.docs[k] = move d
             if front { e.active = k }
             return

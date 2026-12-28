@@ -43,6 +43,8 @@ review: see [Several projects](agent-review.md#several-projects).
 
 ## Talking with it
 
+- The box at the foot of the tab takes as much text as you like: `Shift+Enter` starts a new line, and longer text scrolls. Drag the
+  line above it to make it taller, for every such box and the next time too. Two presses on that line fit it to its text again.
 - Each step shows as a line. One with an arrow folds out to show the change or the output.
 - Press the line under the title for the agent's own settings, such as its model and what it may do without asking. Hemogen
   starts it with whatever the agent uses by itself.

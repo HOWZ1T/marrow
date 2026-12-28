@@ -137,9 +137,12 @@ pub fn Bar.y(b: Bar, top: f32) -> f32 { if b.end > 0.0 { clamp_f(top / b.end, 0.
 pub fn Bar.top(b: Bar, y: f32) -> f32 { if b.height > b.long { clamp_f(y / (b.height - b.long), 0.0, 1.0) * b.end } else { 0.0 } }
 
 /// Paint this before anything in the same node that's a node itself, or it isn't drawn.
-pub fn Bar.paint<M>(b: Bar, top: f32, held: bool, p: Palette, mut v: ui.View<M>) {
+pub fn Bar.paint<M>(b: Bar, top: f32, held: bool, p: Palette, mut v: ui.View<M>) { b.paint_at(0.0, top, held, p, mut v) }
+
+/// The same for something that starts `y0` below the top of its node.
+pub fn Bar.paint_at<M>(b: Bar, y0: f32, top: f32, held: bool, p: Palette, mut v: ui.View<M>) {
     if b.end <= 0.0 { return }
-    round(mut v, b.width - 9.0, b.y(top) + 1.0, 6.0, b.long - 2.0, if held { p.muted } else { ui.Color.over_srgb(p.line, p.faint, 0.45) }, 3.0)
+    round(mut v, b.width - 9.0, y0 + b.y(top) + 1.0, 6.0, b.long - 2.0, if held { p.muted } else { ui.Color.over_srgb(p.line, p.faint, 0.45) }, 3.0)
 }
 
 /// Something that scrolls, as its input handler needs to know it.

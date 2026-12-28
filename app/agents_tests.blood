@@ -163,7 +163,7 @@ test "a press in the box or on its page takes the keyboard back from a terminal"
         assert a.in_terminal()
         put(mut a, "ls")
         assert typed(a).is_empty()
-        update(mut a, .Edit(.BoxPress { at: textbuf.Pos { line: 0, col: 0 }, clicks: 1, mods: ui.Mods {} }), mut asks)
+        update(mut a, .Edit(.BoxPress { at: textbuf.Pos { line: 0, col: 0 }, clicks: 1, mods: ui.Mods {}, top: 0.0 }), mut asks)
         put(mut a, "Fix it")
         assert typed(a) == "Fix it"
         // The page above the box, where there's nothing to press.
@@ -184,5 +184,62 @@ test "a press in the box or on its page takes the keyboard back from a terminal"
         away(mut a)
         a.take(0, tab("refresh"), mut asks)
         assert a.in_terminal()
+    }
+}
+
+/// The window with a box in front, and a few rows of text in it.
+priv fn box_rig(rows: u64) -> Rig needs { std.sys.Fs } {
+    let r = Rig.open("fn main() {}")
+    r.held.app.config = "/cfg"
+    r.held.app.desk.plugins = [Plugin { name: "x", run: ["x"], live: true }]
+    let asks: Vec<Ask> = []
+    r.held.app.take(0, tab("show"), mut asks)
+    let text: str = "row 0"
+    for i in 1..rows { text.push("\nrow $i") }
+    r.held.app.paste(text)
+    r.scene.invalidate()
+    r.frame()
+    r
+}
+
+priv fn box_of(r: Rig) -> editor.Doc { r.held.app.desk.editor.docs[r.held.app.desk.editor.active].clone() }
+
+test "the box grows with its text, then scrolls, and typing brings the caret back" {
+    provide { std.sys.MemFs } {
+        let r = box_rig(40)
+        let at = r.scene.rect_of(code_id()) ?? ui.Rect.zero()
+        let (x, y) = (at.x + 60.0, at.y + at.h - 70.0)
+        r.send(.Wheel { x, y, dx: 0.0, dy: -2000.0 })
+        assert box_of(r).box_top == 0.0 && box_of(r).box_free
+        // The first press there is on what's in sight, and nothing jumps.
+        r.send(.Down { x, y: at.y + at.h - 60.0 })
+        r.send(.Up { x, y: at.y + at.h - 60.0 })
+        let line = box_of(r).buf.main().head.line
+        assert line < 9 && box_of(r).box_top == 0.0
+        // The wheel above the box leaves it alone.
+        r.send(.Wheel { x, y: at.y + 30.0, dx: 0.0, dy: 200.0 })
+        assert box_of(r).box_top == 0.0
+        r.send(.Wheel { x, y, dx: 0.0, dy: 2000.0 })
+        assert box_of(r).box_top > 400.0
+        r.send(.Commit { text: "x" })
+        assert !box_of(r).box_free && box_of(r).buf.lines[line].contains("x")
+    }
+}
+
+test "the strip above the box makes it taller, that's kept, and two presses fit it to its text" {
+    provide { std.sys.MemFs } {
+        let r = box_rig(1)
+        let at = r.scene.rect_of(code_id()) ?? ui.Rect.zero()
+        let low = at.y + at.h
+        // Two rows, the controls and the strip.
+        let edge = low - (2.0 * 21.0 + 9.0 + 4.0 + 32.0 + 6.0)
+        r.send(.Down { x: at.x + 200.0, y: edge + 3.0 })
+        r.send(.Move { x: at.x + 200.0, y: low - 300.0 })
+        r.send(.Up { x: at.x + 200.0, y: low - 300.0 })
+        let tall = r.held.app.desk.editor.box_tall
+        assert tall > 295.0 && tall < 310.0 && !r.held.app.desk.editor.sizing
+        assert (std.sys.Fs.read_text("/cfg/settings.json") ?? "").contains("\"box\": ${tall.to_u64()}")
+        r.held.app.desk.editor.update(.BoxGrip(true))
+        assert r.held.app.desk.editor.box_tall == 0.0
     }
 }

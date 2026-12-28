@@ -97,6 +97,7 @@ const DESKS: [(str, str, str); 6] = [
 
 /// Gather every command and key: the IDE's, one to show each panel, then the plugins'.
 pub fn App.wire(mut a: App) {
+    a.desk.editor.box_tall = a.settings.box.to_f32()
     let out: Vec<commands.Command> = []
     for b in built() { out.push(commands.Command { id: b.id.clone(), label: b.label.clone(), keys: b.keys.clone() }) }
     for p in a.desk.panels.list {

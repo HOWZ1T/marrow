@@ -279,7 +279,7 @@ fn box_buttons(f: hemogen_plugin.Field) -> Vec<page.Span> {
 fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width: f32, height: f32, base_ext: Extent, mut v: ui.View<Msg>) {
     let base = v.style(ui.Style { bg: .Some(p.paper()), pressed_bg: .Some(p.paper()), hover_bg: .Some(p.paper()), clip_children: true, radii: p.corners(false) })
     let d: view Doc = e.docs[e.active]
-    let foot: Option<pageview.Box> = if d.field is .Some(f) { .Some(pageview.lay_box(d.buf, box_buttons(f), width, height, mut v)) } else { .None }
+    let foot: Option<pageview.Box> = if d.field is .Some(f) { .Some(pageview.lay_box(d.buf, pageview.Stance { tall: e.box_tall, top: d.box_top, free: d.box_free }, box_buttons(f), width, height, mut v)) } else { .None }
     let room = if foot is .Some(b) { height - b.height } else { height }
     let l = pageview.lay_page(d.path, d.page, d.top, d.goal, p, width, room, mut v)
     let bar = look.Bar.of(width, room, l.end)
@@ -291,17 +291,34 @@ fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width
             s.paint("", p, mut v)
             if e.pick is .Some(k) { pageview.paint_page(k.show(d.page, l.hits, l.top), l, p, mut v) } else { pageview.paint_page(d.page, l, p, mut v) }
         }
-        if foot is .Some(b) { v.stack("box", ui.Box { style: clip, ..ui.Box.fixed(width, b.height) }) { mut v => pageview.paint_box(b, d.buf, if d.field is .Some(f) { f.hint } else { "" }, d.field is .Some(g) && g.busy, near.keys, p, mut v) } }
+        if foot is .Some(b) { v.stack("box", ui.Box { style: clip, ..ui.Box.fixed(width, b.height) }) { mut v => pageview.paint_box(b, d.buf, if d.field is .Some(f) { f.hint } else { "" }, d.field is .Some(g) && g.busy, near.keys, s.holds(pageview.BOX_NAME), p, mut v) } }
     }
     let ext = Extent { tall: room, top: l.top, end: l.end, ..base_ext }
     if foot is .Some(b) {
         let (up, down) = b.beside(d.buf)
         ext.above = up
         ext.below = down
+        ext.box_top = b.top
     }
     let owner = d.owner
     v.on_input({ move i =>
-        if s.hear(i, look.Scroll { what: "", bar, top: l.top, unit: 1.0 }) is .Some(m) { return .Send(Msg.Scroll(at_end(move m, d.follows, l.end))) }
+        if foot is .Some(b) {
+            if e.sizing {
+                match i.kind {
+                    .Move => return .Send(Msg.BoxTall(height - i.y + pageview.BOX_GRIP / 2.0))
+                    .Up { button: _ } | .Cancel => return .Send(Msg.BoxSized)
+                    _ => {}
+                }
+            }
+            if i.kind is .Down { button: .Left, clicks } && b.on_grip(i.y) { return .Send(Msg.BoxGrip(clicks >= 2)) }
+            // The box's text scrolls by itself. What isn't about that is the page's.
+            let over = i.y >= b.top_edge()
+            if over || s.holds(pageview.BOX_NAME) || s.pan is .Some(_) {
+                if s.hear(ui.InputEvent { kind: i.kind.clone(), x: i.x, y: i.y - b.words_top(), rect: i.rect, mods: i.mods, time_ns: i.time_ns }, b.scroll()) is .Some(m) { return .Send(Msg.Scroll(move m)) }
+            }
+            if over && b.end > 0.0 && i.kind is .Wheel { dx: _, dy, precise: _ } { return .Send(Msg.Scroll(.To { what: pageview.BOX_NAME, top: look.clamp_f(b.top + dy, 0.0, b.end) })) }
+        }
+        if !(foot is .Some(b) && i.y >= b.top_edge() && i.kind is .Down { .. }) && s.hear(i, look.Scroll { what: "", bar, top: l.top, unit: 1.0 }) is .Some(m) { return .Send(Msg.Scroll(at_end(move m, d.follows, l.end))) }
         if e.pick is .Some(k) {
             match i.kind {
                 .Move => {
@@ -317,11 +334,11 @@ fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width
         }
         if foot is .Some(b) {
             match i.kind {
-                .Down { button, clicks } if button is .Left && i.y >= b.top() => {
+                .Down { button, clicks } if button is .Left && i.y >= b.top_edge() => {
                     if b.button_at(i.x, i.y) is .Some(m) { return if m is .Run { run: "@send", .. } { .Send(Msg.Send) } else { .Send(press_on(m, owner, l.top, 0.0, d.follows)) } }
-                    return if b.place(d.buf, i.x, i.y) is .Some(at) { .Send(Msg.BoxPress { at, clicks, mods: i.mods }) } else { .Send(Msg.Touch) }
+                    return .Send(Msg.BoxPress { at: b.place(d.buf, i.x, i.y), clicks, mods: i.mods, top: b.top })
                 }
-                .Move if e.selecting => return if b.place(d.buf, i.x, std.num.max(i.y, b.top())) is .Some(at) { .Send(Msg.BoxDrag(at)) } else { .Take }
+                .Move if e.selecting => return .Send(Msg.BoxDrag { at: b.place(d.buf, i.x, i.y), top: b.top })
                 .Up { button: _ } | .Cancel => return .Send(Msg.Release)
                 _ => {}
             }

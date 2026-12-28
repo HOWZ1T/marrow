@@ -38,6 +38,8 @@ pub struct Settings {
     pub glass: Option<u64> = .None
     /// Whether the blood behind the glass moves.
     pub flow: bool = true
+    /// How tall the box for writing to an agent is, in points. 0 fits it to its text.
+    pub box: u64 = 0
     /// The set of shortcuts in use, by name. Empty means the one in `keys`.
     pub profile: str = ""
     pub profiles: Map<str, Map<str, str>> = Map.new()

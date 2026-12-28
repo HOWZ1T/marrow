@@ -6,7 +6,9 @@ in the same commit that finishes it. That commit gets a tag, so any feature is a
 
 ## In progress
 
-Nothing right now.
+- [ ] **Model, effort and permission mode.** Pick them in the box you write in, in New agent, and as defaults in Settings.
+- [ ] **Tool groups.** Steps between two things an agent says take one line, so that the conversation reads as one.
+- [ ] **Usage.** Plan limits, how full the conversation is, and what a task cost.
 
 ## Todo
 
@@ -45,6 +47,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **A better box for writing to agents.** It's the lower part of the tab now, as wide as the tab, and no longer floats over it. Long text
+  scrolls, and dragging the line above it makes room for more. `done/agent-box`
 - [x] **Gemini.** Pick Gemini as the agent, beside Claude Code and Codex. It runs in Google's Antigravity CLI: Hemogen says how to install
   it, opens the sign-in, shows its plan and the subagents it starts, and sends it what you say while it works. `done/gemini`
 - [x] **A new name.** Marrow is Hemogen now: the program, its wordmark, the settings folder, the plugin library and the docs. Settings,

@@ -135,6 +135,8 @@ fn App.set_setting(mut a: App, text: str, mut asks: Vec<Ask>) needs { std.sys.Fs
         let level = words.number(value) ?? return
         if level > 100 { return }
         a.settings.glass = .Some(level)
+    } else if name == "box" {
+        a.settings.box = words.number(value) ?? return
     } else if name == "autosave" {
         a.settings.autosave = value == "on"
     } else if name.starts_with("panel.") {
