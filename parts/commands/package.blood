@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "fuzzy", source: .Blood }
         Dep { name: "look", source: .Path { path: "../look" } }
+        Dep { name: "textbuf", source: .Path { path: "../../libs/textbuf" } }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "words", source: .Path { path: "../words" } }
     ]

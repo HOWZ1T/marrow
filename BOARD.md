@@ -25,7 +25,7 @@ Nothing right now.
 
 - [ ] **Folding.** Fold any scope away: a function, a block, a test, a type or a run of comments. An arrow beside its first line,
   a mark where lines are hidden, and shortcuts to fold one, everything inside it, or the whole file.
-- [ ] **Rename across files**, checked by the compiler.
+- [ ] **Rename fields and variants.** Blood's language server doesn't follow those, so it takes the compiler's complaints to find them.
 - [ ] **New, rename, move and delete files**, from the file tree and the File menu.
 - [ ] **Docs where you need them.** A function's doc comment shown as formatted text: when you point at its name, and in place
   of the raw comment lines above it if you like.
@@ -57,6 +57,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Rename across files.** `F2` gives a function, type, constant, method or local name another name everywhere it's used. The
+  project is checked right after, and one command takes it all back. `done/rename`
 - [x] **Go to definition and find usages.** `F12` or `Ctrl` and a press goes to where a name is defined, in any file, and `Shift+F12` lists
   every place that uses it. `Alt+Left` goes back. Definitions of Blood's own open to read. `done/go-to`
 - [x] **Finish.** A page that sums a proposal up, a commit of only what you accepted, even when your own changes are in the same files,

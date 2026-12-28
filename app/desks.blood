@@ -46,6 +46,9 @@ pub struct Desk {
     /// Places to go back to, and forward.
     back: Vec<Mark> = []
     ahead: Vec<Mark> = []
+    /// The last rename, to take back, and a check that something asked for between frames.
+    renamed: Option<Renaming> = .None
+    recheck: bool = false
 
     /// The first check has been asked for.
     started: bool = false
@@ -93,6 +96,7 @@ pub fn App.bring(mut a: App, id: u64) needs { std.sys.Fs } {
     a.home = .None
     a.menu = .None
     a.finder = .None
+    a.prompt = .None
     if id == a.front { return }
     a.desk.panels.typing = ""
     a.desk.armed = ""

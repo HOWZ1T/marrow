@@ -32,7 +32,8 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
   its own symbol, and a test's symbol shows how it last went.
 - **Code** in the middle: highlighting, several cursors, undo, find, comment, move lines.
 - **Follow names.** `F12`, or `Ctrl` and a press, goes from a name to its definition, in any file, and `Alt+Left` goes back.
-  `Shift+F12` lists every place that uses it. A definition of Blood's own opens to read.
+  `Shift+F12` lists every place that uses it. A definition of Blood's own opens to read. `F2` gives a name another name in every
+  file that uses it, checks the project, and can take it all back. Fields and variants can't be renamed yet.
 - **Checks on save.** `blood check` runs in the background, then `blood test`. Errors show beside the
   line, and each test gets a green or orange mark.
 - **Git**: changes, diffs, staging, commits, pull and push, with bars beside changed lines.
@@ -104,6 +105,7 @@ It starts on your projects. To skip that, give it a folder: `marrow path/to/proj
 | Ctrl+S, F5 | Save and check now, check without saving |
 | F8 | Go to the next problem |
 | F12, Shift+F12 | Go to the definition of the name at the cursor, or find its usages |
+| F2 | Rename what's at the cursor, everywhere |
 | Alt+Left, Alt+Right | Go back, or forward again |
 | Alt+F, Alt+E and so on | Open a menu |
 | Shift and the wheel | Scroll sideways |

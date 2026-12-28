@@ -1,0 +1,145 @@
+/// Giving a definition or a local name another name, everywhere it's used, and taking that back.
+///
+/// `seek.blood` finds the places. This changes them: in files that are open as an edit there, and in the others on disk.
+/// What every file held before is kept, so that all of it can go back at once.
+namespace marrow
+
+/// What a rename changed: each file with its text before and after.
+pub struct Renaming {
+    was: str
+    now: str
+    files: Vec<(str, str, str)>
+    /// The check that follows it hasn't been heard yet.
+    fresh: bool = true
+}
+
+/// Ask for the new name of what's at the cursor.
+fn App.ask_name(mut a: App) needs { std.sys.Fs } {
+    if !a.can("edit.rename") {
+        a.desk.note = "Put the cursor on a name in Blood code first"
+        return
+    }
+    let d: view editor.Doc = a.desk.editor.docs[a.desk.editor.active]
+    let head = d.buf.main().head
+    let list = naming.read(d.buf.lines)
+    let word = if naming.at(list, head.line, head.col) is .Some(i) && !naming.is_keyword(list[i].text) { list[i].text.clone() } else { "" }
+    if word.is_empty() {
+        a.desk.note = "There's no name at the cursor"
+        return
+    }
+    a.prompt = .Some(commands.Prompt.new("Rename $word everywhere it's used", "A new name", word, word.len(), "edit.rename-to", ""))
+}
+
+/// Every place is known, so change them.
+fn App.rename_all(mut a: App, s: Seek) needs { std.sys.Fs } {
+    let r = Renaming { was: s.word.text.clone(), now: s.name.clone(), files: [] }
+    let paths: Vec<str> = []
+    for m in s.maybe { if !paths.contains(m.path) { paths.push(m.path.clone()) } }
+    for path in paths {
+        if !path.starts_with("${a.desk.project.root}/") { return a.give_up("${words.leaf(path)} isn't in this project, so ${r.was} keeps its name") }
+        let before = a.text_of(path) ?? return a.give_up("Can't read ${words.leaf(path)}, so nothing was renamed")
+        let lines = textbuf.split_lines(before)
+        let spots: Vec<naming.Word> = []
+        for m in s.maybe { if m.path == path { spots.push(m.word.clone()) } }
+        // Something changed the file while this was looking.
+        for w in spots { if w.line >= lines.len() || w.to() > lines[w.line].len() || lines[w.line][w.from..w.to()] != w.text { return a.give_up("${words.leaf(path)} changed meanwhile, so nothing was renamed. Try again.") } }
+        r.files.push((path.clone(), before.clone(), std.text.join(naming.renamed(lines, spots, r.now), if before.contains("\r\n") { "\r\n" } else { "\n" })))
+    }
+    if r.files.is_empty() { return a.give_up("There's nothing called ${r.was} to rename") }
+    let stuck = a.put_files(r.files.map { f => (f.0.clone(), f.2.clone()) })
+    if !stuck.is_empty() {
+        let _ = a.put_files(r.files.map { f => (f.0.clone(), f.1.clone()) })
+        return a.give_up("Can't write to ${words.leaf(stuck)}, so nothing was renamed")
+    }
+    a.desk.note = "Renamed ${r.was} to ${r.now} in ${if r.files.len() == 1 { "1 file" } else { "${r.files.len()} files" }}"
+    a.desk.renamed = .Some(r)
+    a.desk.recheck = true
+}
+
+/// Give each file its new text, as an edit where it's open. Returns the one that can't be written, or nothing.
+fn App.put_files(mut a: App, list: Vec<(str, str)>) -> str needs { std.sys.Fs } {
+    for (path, text) in list {
+        let ok = (try std.sys.write_text(path, text)).is_ok()
+        if !ok { return path.clone() }
+        for i in 0..a.desk.editor.docs.len() {
+            if a.desk.editor.docs[i].path != path || a.desk.editor.docs[i].read_only { continue }
+            change_lines(mut a.desk.editor.docs[i], text)
+            a.desk.editor.docs[i].disk = text.clone()
+            a.desk.editor.docs[i].buf.mark_saved()
+        }
+        a.tell_all("saved", path)
+    }
+    ""
+}
+
+/// Replace what differs with one edit, so that undo takes it back whole. The cursors stay on their lines.
+fn change_lines(mut d: editor.Doc, text: str) {
+    let new = textbuf.split_lines(text)
+    let (n, m) = (d.buf.lines.len(), new.len())
+    let first: u64 = 0
+    while first < n && first < m && d.buf.lines[first] == new[first] { first += 1 }
+    if first == n && first == m { return }
+    let end: u64 = 0
+    while end < n - first && end < m - first && d.buf.lines[n - 1 - end] == new[m - 1 - end] { end += 1 }
+    let carets = d.buf.carets.clone()
+    let (from, to) = if n - end > first && m - end > first { (textbuf.Pos { line: first, col: 0 }, textbuf.Pos { line: n - end - 1, col: d.buf.lines[n - end - 1].len() }) } else { (textbuf.Pos { line: 0, col: 0 }, d.buf.end_pos()) }
+    let part = if n - end > first && m - end > first { new[first..(m - end)].to_vec() } else { new.clone() }
+    d.buf.replace_range(from, to, std.text.join(part, "\n"))
+    for i in 0..carets.len() { carets[i] = textbuf.Caret { anchor: d.buf.clamp(carets[i].anchor), head: d.buf.clamp(carets[i].head), goal: carets[i].goal } }
+    d.buf.carets = move carets
+    d.refresh()
+}
+
+/// Take the last rename back, in every file that's still as it left it.
+fn App.undo_rename(mut a: App) needs { std.sys.Fs } {
+    let r = std.mem.take(mut a.desk.renamed) ?? {
+        a.desk.note = "There's no rename to undo"
+        return
+    }
+    let _ = a.save_all()
+    for f in r.files {
+        if a.text_of(f.0) != .Some(f.2.clone()) {
+            a.desk.note = "${words.leaf(f.0)} has changed since. Rename ${r.now} back to ${r.was} instead."
+            a.desk.renamed = .Some(r.clone())
+            return
+        }
+    }
+    let stuck = a.put_files(r.files.map { f => (f.0.clone(), f.1.clone()) })
+    a.desk.note = if stuck.is_empty() { "${r.now} is called ${r.was} again" } else { "Can't write to ${words.leaf(stuck)}" }
+    a.desk.recheck = true
+}
+
+/// A check is over. If it was the one after a rename and finds something, say what can be done about it.
+pub fn App.judge_rename(mut a: App) {
+    let .Some(r) = std.mem.take(mut a.desk.renamed) else { return }
+    if r.fresh && !a.desk.project.problems.is_empty() { a.desk.note = "Since ${r.was} is called ${r.now}, the project has problems. Edit, Undo the last rename takes it back." }
+    r.fresh = false
+    a.desk.renamed = .Some(move r)
+}
+
+// ---- the prompt ----
+
+/// Pass a message to the open prompt, and act on what was typed. It stays open while that can't be done.
+fn App.on_prompt(mut a: App, move m: commands.PromptMsg, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    let .Some(p) = std.mem.take(mut a.prompt) else { return }
+    match p.update(move m) {
+        .None => a.prompt = .Some(move p)
+        .Some(.Closed) => {}
+        .Some(.Done(text)) => {
+            p.why = a.prompted(p.run, p.arg, text, mut asks)
+            if !p.why.is_empty() { a.prompt = .Some(move p) }
+        }
+    }
+}
+
+/// Do what a prompt was for. Returns why that can't be, or nothing.
+fn App.prompted(mut a: App, run: str, arg: str, text: str, mut asks: Vec<Ask>) -> str needs { std.sys.Fs } {
+    match run {
+        "edit.rename-to" => {
+            let why = naming.trouble_with(text)
+            if why.is_empty() { a.seek_as(.Rename, text) }
+            why
+        }
+        _ => ""
+    }
+}

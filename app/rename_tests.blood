@@ -1,0 +1,62 @@
+namespace marrow
+
+/// Open the prompt at a place and type a name in it.
+priv fn App.rename_at(mut a: App, line: u64, col: u64, name: str) needs { std.sys.Fs } {
+    a.desk.editor.go(line, col)
+    let asks: Vec<Ask> = []
+    a.act("edit.rename", "", .None, mut asks, Extent {})
+    if a.prompt is .None { return }
+    update(mut a, .Prompt(.Text { text: name.clone() }), mut asks)
+    update(mut a, .Prompt(.Key { key: .Enter, mods: ui.Mods {} }), mut asks)
+}
+
+test "a function gets another name in every file, and has the old one back at once" {
+    provide { std.sys.MemFs } {
+        let a = line_shop()?
+        let _ = a.open_file("/p/use.blood")
+        let _ = a.open_file("/p/line.blood")
+        let (one, two) = (LINE, USE)
+        a.rename_at(6, 8, "2x")
+        // That's no name, so it goes on asking.
+        assert a.prompt is .Some(p) && p.why == "A name can't start with a digit" && p.buf.to_text() == "2x"
+        a.prompt = .None
+        a.rename_at(6, 8, "price_of")
+        assert a.prompt is .None && a.desk.hunt is .Some(_)
+        a.hunted("{\"callers\":[{\"name\":\"shop.cost_of_two\",\"kind\":\"fn\",\"file\":\"use.blood\",\"line\":3}]}")
+        assert a.desk.note == "Renamed cost to price_of in 2 files" && a.desk.recheck
+        assert std.sys.Fs.read_text("/p/use.blood")? == two.replace("cost(", "price_of(") && std.sys.Fs.read_text("/p/line.blood")? == one.replace("cost(", "price_of(")
+        assert a.desk.editor.docs[1].buf.to_text() == two.replace("cost(", "price_of(") && !a.desk.editor.docs[1].buf.is_dirty()
+        // Undo in one file is one step.
+        assert a.desk.editor.docs[1].buf.undo_step() && a.desk.editor.docs[1].buf.to_text() == two
+        assert a.desk.editor.docs[1].buf.redo_step()
+        a.at_run(0, 0, "edit.rename-undo")
+        assert std.sys.Fs.read_text("/p/use.blood")? == two && std.sys.Fs.read_text("/p/line.blood")? == one && a.desk.editor.docs[1].buf.to_text() == two
+        assert a.desk.renamed is .None
+    }
+}
+
+test "a rename that can't be sure of every use doesn't begin" {
+    provide { std.sys.MemFs } {
+        let a = line_shop()?
+        // With problems in the project, blood doesn't say who uses it.
+        a.rename_at(6, 8, "price_of")
+        a.hunted("{\"ok\":false}")
+        assert a.desk.note.ends_with("Fix those first.") && a.desk.renamed is .None
+        // A field.
+        a.rename_at(8, 18, "sum")
+        a.hear("", 0, 0)
+        assert a.desk.note.starts_with("Marrow can't rename fields") && std.sys.Fs.read_text("/p/line.blood")? == LINE
+        // A local name is all in one place.
+        a.rename_at(8, 5, "sum")
+        a.hear("/p/line.blood", 7, 8)
+        a.hear("/p/line.blood", 7, 8)
+        assert std.sys.Fs.read_text("/p/line.blood")? == LINE.replace("base", "sum")
+        // And with the check after it comes word when something's wrong.
+        a.desk.project.problems = [project.Problem { message: "no" }]
+        a.judge_rename()
+        assert a.desk.note.starts_with("Since base is called sum")
+        a.desk.note = ""
+        a.judge_rename()
+        assert a.desk.note.is_empty()
+    }
+}

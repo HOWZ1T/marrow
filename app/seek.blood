@@ -7,7 +7,7 @@
 namespace marrow
 
 @derive(Copy, Eq)
-pub enum Want { Definition, Usages }
+pub enum Want { Definition, Usages, Rename }
 
 /// A question for the language server about the name at a place. The answer comes with the same `id`.
 pub struct Question { id: u64, path: str, line: u64, col: u64 }
@@ -24,6 +24,8 @@ pub enum Stage { Defining, Showing, Calling, Sifting }
 /// A search that's going on.
 pub struct Seek {
     want: Want
+    /// The new name, for a rename.
+    name: str = ""
     stage: Stage = .Defining
     path: str
     word: naming.Word
@@ -45,7 +47,9 @@ pub struct Mark { path: str, line: u64, col: u64 }
 const PATIENCE: u64 = 90
 
 /// How the IDE's own commands for this are called, with their keys.
-const SEEKING: [(str, str, str); 4] = [
+const SEEKING: [(str, str, str); 6] = [
+    ("edit.rename", "Rename what's at the cursor", "F2")
+    ("edit.rename-undo", "Undo the last rename", "")
     ("go.definition", "Go to definition", "F12")
     ("go.usages", "Find usages", "Shift+F12")
     ("go.back", "Go back", "Alt+Left")
@@ -57,6 +61,8 @@ fn App.seek_act(mut a: App, run: str) -> bool needs { std.sys.Fs } {
     match run {
         "go.definition" => a.seek(.Definition)
         "go.usages" => a.seek(.Usages)
+        "edit.rename" => a.ask_name()
+        "edit.rename-undo" => a.undo_rename()
         "go.back" => a.step_back(false)
         "go.forward" => a.step_back(true)
         _ => return false
@@ -70,8 +76,10 @@ fn App.text_of(a: App, path: str) -> Option<str> needs { std.sys.Fs } {
     (try std.sys.Fs.read_text(path)).ok()
 }
 
+fn App.seek(mut a: App, want: Want) needs { std.sys.Fs } { a.seek_as(want, "") }
+
 /// Look up the name at the cursor.
-fn App.seek(mut a: App, want: Want) needs { std.sys.Fs } {
+fn App.seek_as(mut a: App, want: Want, name: str) needs { std.sys.Fs } {
     if !a.desk.editor.has_doc() || a.desk.editor.on_page() || a.desk.editor.docs[a.desk.editor.active].read_only || a.desk.editor.docs[a.desk.editor.active].lang != "blood" {
         a.desk.note = "Put the cursor on a name in Blood code first"
         return
@@ -88,7 +96,7 @@ fn App.seek(mut a: App, want: Want) needs { std.sys.Fs } {
         a.desk.note = "${words[i].text} is a word of Blood's own"
         return
     }
-    let s = Seek { want, path: d.path.clone(), word: words[i].clone(), full: naming.path_to(words, i), since: a.beats }
+    let s = Seek { want, name: name.clone(), path: d.path.clone(), word: words[i].clone(), full: naming.path_to(words, i), since: a.beats }
     if naming.defined_by(d.defs, d.buf.lines, words[i]) is .Some(k) {
         // At a definition, the question can only be who uses it.
         s.want = if want is .Definition { .Usages } else { want }
@@ -179,7 +187,7 @@ fn App.found(mut a: App, t: Target) needs { std.sys.Fs } {
 
 fn App.found_member(mut a: App, t: Target) needs { std.sys.Fs } {
     let s = a.desk.seek.clone() ?? return
-    if s.want is .Definition { a.arrive(t.path, t.line, t.col) } else { a.by_name(t) }
+    if s.want is .Definition { a.arrive(t.path, t.line, t.col) } else if s.want is .Rename { a.give_up("Marrow can't rename fields and variants yet. Find usages lists where ${s.word.text} is.") } else { a.by_name(t) }
 }
 
 /// The server doesn't know. Go by the name, in the whole project.
@@ -204,6 +212,7 @@ fn App.guess(mut a: App) needs { std.sys.Fs } {
         for d in outline.read(lines) { if d.line == g.line && d.name == g.name { return a.find_callers(target_at(path, d, naming.Word { text: s.word.text.clone(), line: g.line, from: g.col })) } }
     }
     if all.len() > 1 {
+        if s.want is .Rename { return a.give_up("Blood doesn't say which ${s.word.text} this is, so it keeps its name") }
         if s.want is .Usages { return a.by_name(Target { path: s.path.clone(), line: s.word.line, col: s.word.from, name: s.word.text.clone() }) }
         a.desk.seek = .None
         a.desk.note = ""
@@ -272,6 +281,7 @@ pub fn App.hunted(mut a: App, report: str) needs { std.sys.Fs } {
             for (from, to) in spans { for w in naming.candidates(words, t.name, t.method, from, to) { add_maybe(mut list, path, w) } }
         }
     } else {
+        if s.want is .Rename { return a.give_up("Blood can only say who uses ${s.word.text} once the project checks without problems. Fix those first.") }
         // It only answers when the project checks. Then every file may have some.
         a.everywhere(t.name, t.method, mut list)
     }
@@ -360,7 +370,7 @@ fn App.finish(mut a: App) needs { std.sys.Fs } {
     let .Some(s) = std.mem.take(mut a.desk.seek) else { return }
     s.maybe.retain { m => m.sure == .Some(true) }
     s.maybe.sort_by { x, y => x.path.cmp(y.path).then(x.word.line.cmp(y.word.line)).then(x.word.from.cmp(y.word.from)) }
-    a.show_usages(s)
+    if s.want is .Rename { a.rename_all(s) } else { a.show_usages(s) }
 }
 
 /// List the places in the Usages panel, by file.

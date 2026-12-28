@@ -23,6 +23,7 @@ pub enum Msg {
     CloseAt(u64)
     Menu(commands.MenuMsg)
     Find(commands.FinderMsg)
+    Prompt(commands.PromptMsg)
     /// Run a command by name. `owner` is the plugin whose panel it came from.
     Act { run: str, arg: str, confirm: str, owner: Option<u64> }
     /// A press on a page in a tab. With `top`, the page stays scrolled there.
@@ -80,6 +81,7 @@ pub struct App {
 
     menu: Option<commands.MenuAt> = .None
     finder: Option<commands.Finder> = .None
+    prompt: Option<commands.Prompt> = .None
     /// The last cut or copy, for when there's no window to ask.
     clip: str = ""
     /// The window is the one in front.
@@ -247,6 +249,11 @@ fn App.take_keys(mut a: App) {
 fn count_of(n: u64) -> str { if n > 0 { "$n" } else { "" } }
 
 fn type_into(mut a: App, text: str, ext: Extent) {
+    if std.mem.take(mut a.prompt) is .Some(p) {
+        let _ = p.update(.Text { text: text.clone() })
+        a.prompt = .Some(move p)
+        return
+    }
     if std.mem.take(mut a.finder) is .Some(f) {
         // Typing never picks anything, so nothing comes back.
         let _ = f.update(.Text { text: text.clone() })
@@ -271,7 +278,7 @@ fn type_into(mut a: App, text: str, ext: Extent) {
 
 /// Text from the clipboard, wherever typing currently goes.
 pub fn App.paste(mut a: App, text: str) {
-    if (a.finder is .Some(_)) || (a.home is .Some(_)) || (a.desk.panels.typing_at() is .Some(_)) {
+    if (a.finder is .Some(_)) || (a.prompt is .Some(_)) || (a.home is .Some(_)) || (a.desk.panels.typing_at() is .Some(_)) {
         type_into(mut a, textbuf.split_lines(text)[0], Extent {})
     } else if a.in_terminal() { a.paste_terminal(text) } else if a.desk.editor.paste(text) { a.desk.armed = "" }
 }
@@ -286,6 +293,15 @@ fn press_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, ext: Extent, mut asks: Ve
     }
     if a.menu is .Some(_) {
         a.on_menu(.Key { key, mods }, mut asks, ext)
+        return
+    }
+    if a.prompt is .Some(p) {
+        // The clipboard works in there too.
+        let run = commands.find_binding(a.desk.binds, key, mods) ?? ""
+        if run == "edit.paste" { asks.push(.ReadClip) } else if run == "edit.copy" || run == "edit.cut" {
+            asks.push(.WriteClip(p.buf.copy_text()))
+            if run == "edit.cut" { a.on_prompt(.Key { key: .Backspace, mods: ui.Mods {} }, mut asks) }
+        } else { a.on_prompt(.Key { key, mods }, mut asks) }
         return
     }
     if a.finder is .Some(_) {
@@ -347,6 +363,7 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             }
         }
         .Menu(m) => a.on_menu(move m, mut asks, Extent {})
+        .Prompt(m) => a.on_prompt(move m, mut asks)
         .Find(m) => a.on_finder(move m, mut asks, Extent {})
         .Scroll(m) => if a.scroller.update(move m) is .Some(to) { a.shift(to) }
         .Panels(.Resize { split: .Side, to }) => a.desk.panels.update(.Resize { split: .Side, to: to - a.side_x() })

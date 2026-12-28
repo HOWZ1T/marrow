@@ -1,0 +1,155 @@
+/// A line to type over the window: a name for something, with a word on what's wrong with it. What it's for is up to whoever
+/// opens it.
+namespace commands
+
+pub struct Prompt {
+    /// What's asked, such as `Rename total`.
+    pub title: str
+    /// Said in place of what's typed when that's empty.
+    pub hint: str = ""
+    pub buf: textbuf.Buffer
+    /// What it's for, and what about.
+    pub run: str
+    pub arg: str = ""
+    /// Why the last try didn't work.
+    pub why: str = ""
+    priv dragging: bool = false
+}
+
+pub enum PromptMsg {
+    Key { key: ui.KeyIn, mods: ui.Mods }
+    Text { text: str }
+    /// The mouse in the text, by column.
+    Press { col: u64, clicks: u32, mods: ui.Mods }
+    Drag(u64)
+    Up
+    Dismiss
+}
+
+/// How it ended, when it did.
+pub enum Prompted { Done(str), Closed }
+
+/// Open it on some text, of which the first `picked` bytes are selected, so that typing replaces those.
+pub fn Prompt.new(title: str, hint: str, text: str, picked: u64, run: str, arg: str) -> Prompt {
+    let buf = textbuf.Buffer.from_text(text)
+    buf.carets = [textbuf.Caret { anchor: textbuf.Pos { line: 0, col: 0 }, head: textbuf.Pos { line: 0, col: picked }, goal: picked }]
+    Prompt { title: title.clone(), hint: hint.clone(), buf: move buf, run: run.clone(), arg: arg.clone() }
+}
+
+/// Take in one message. An answer means it's done, with what was typed or without.
+pub fn Prompt.update(mut p: Prompt, move msg: PromptMsg) -> Option<Prompted> {
+    match move msg {
+        .Dismiss => return .Some(Prompted.Closed)
+        .Text { text } => {
+            p.why = ""
+            // One line, whatever's pasted.
+            p.buf.insert(textbuf.split_lines(text)[0], true)
+        }
+        .Press { col, clicks, mods } => {
+            let at = textbuf.Pos { line: 0, col }
+            p.dragging = clicks < 2
+            if clicks > 2 { p.buf.select_all() } else if clicks == 2 { p.buf.select_word(at) } else if mods.shift { p.buf.drag_to(at) } else { p.buf.set_caret(at) }
+        }
+        .Drag(col) => if p.dragging { p.buf.drag_to(textbuf.Pos { line: 0, col }) }
+        .Up => p.dragging = false
+        .Key { key, mods } => match key {
+            .Escape => return .Some(Prompted.Closed)
+            .Enter => return .Some(Prompted.Done(p.buf.to_text().trim()))
+            .Left => p.buf.go(if mods.cmd { .WordLeft } else { .Left }, mods.shift)
+            .Right => p.buf.go(if mods.cmd { .WordRight } else { .Right }, mods.shift)
+            .Home | .Up => p.buf.go(.LineStart, mods.shift)
+            .End | .Down => p.buf.go(.LineEnd, mods.shift)
+            .Backspace => {
+                p.why = ""
+                p.buf.erase(if mods.cmd { .WordLeft } else { .Left })
+            }
+            .Delete => {
+                p.why = ""
+                p.buf.erase(if mods.cmd { .WordRight } else { .Right })
+            }
+            .Space => p.buf.insert(" ", true)
+            .Char { ch } if mods.cmd && (ch == 'a' || ch == 'A') => p.buf.select_all()
+            _ => {}
+        }
+    }
+    .None
+}
+
+const PROMPT_FONT: f32 = 14.0
+const PROMPT_LINE: f32 = 34.0
+
+/// Where it is, and how large.
+pub fn Prompt.place(p: Prompt, width: f32) -> ui.Rect {
+    let w: f32 = if width < 560.0 { width - 40.0 } else { 520.0 }
+    ui.Rect.new((width - w) / 2.0, 64.0, w, 12.0 + 26.0 + PROMPT_LINE + 8.0 + (if p.why.is_empty() { 0.0 } else { 26.0 }))
+}
+
+/// How far along the line a column is.
+fn across(ends: Vec<(u64, f32)>, col: u64) -> f32 {
+    let x: f32 = 0.0
+    for e in ends { if e.0 <= col { x = e.1 } }
+    x
+}
+
+pub fn Prompt.draw(q: Prompt, p: look.Palette, width: f32, mut v: ui.View<PromptMsg>) {
+    let place = q.place(width)
+    let (w, tall) = (place.w, place.h)
+    let solid = p
+    let p = solid.on_sheet(.Popup)
+    let veil = v.style(ui.Style { overlay: true })
+    let box = v.style(ui.Style { overlay: true, bg: .Some(solid.raised), border: .Some(p.line), border_w: if p.sees { 0.0 } else { 1.0 }, radius: if p.sees { look.ROUND } else { 10.0 }, shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: if p.sees && !p.light { 0.55 } else { 0.32 }, clip_children: true })
+    let font = ui.Font { line_height: 20.0, trim_line_height: false, ..look.face(PROMPT_FONT) }
+    let text: str = q.buf.lines[0].clone()
+    // How far along the line each letter starts.
+    let ends: Vec<(u64, f32)> = [(0, 0.0)]
+    let at: u64 = 0
+    while at < text.len() {
+        at += std.text.decode_char(text, at).len
+        ends.push((at, v.measure_text(text[0..at], look.face(PROMPT_FONT))))
+    }
+    let c = q.buf.main()
+    let room = w - 44.0
+    // Keep the caret in sight.
+    let shift = std.num.max(across(ends, c.head.col) - room + 8.0, 0.0)
+    let (from, to, caret) = (across(ends, c.start().col) - shift, across(ends, c.end().col) - shift, across(ends, c.head.col) - shift)
+    let field = v.style(ui.Style { bg: .Some(p.code_bg), border: .Some(p.accent), border_w: 1.0, radius: 6.0, clip_children: true })
+    let title = look.ink(mut v, p.muted, look.face(12.5))
+    let bad = look.ink(mut v, p.bad, look.face(12.5))
+    v.col("veil", ui.Box { w: .Fill, h: .Fill, style: veil, pad: ui.Insets { left: place.x, top: place.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("prompt", ui.Box { style: box, ..ui.Box.fixed(w, tall) }) { mut v =>
+            if p.sees { look.draw_sheet(solid, .Popup, place, look.ROUND, false, mut v) }
+            v.col("in", ui.Box { pad: ui.Insets.xy(12.0, 10.0), ..ui.Box.fixed(w, tall) }) { mut v =>
+                v.row("title", ui.Box { h: .Fixed { pt: 24.0 } }) { mut v => v.text("t", q.title, title) }
+                v.stack("line", ui.Box { style: field, ..ui.Box.fixed(w - 24.0, PROMPT_LINE) }) { mut v =>
+                    if to > from { look.round(mut v, 10.0 + std.num.max(from, 0.0), 7.0, to - std.num.max(from, 0.0), PROMPT_LINE - 14.0, p.select, 3.0) }
+                    if text.is_empty() { look.put(mut v, q.hint, 10.0, 7.0, room, 20.0, p.faint, font) } else { look.put(mut v, text, 10.0 - shift, 7.0, ends[ends.len() - 1].1 + 10.0, 20.0, p.text, font) }
+                    look.fill(mut v, 10.0 + caret - 0.5, 8.0, 1.5, PROMPT_LINE - 16.0, p.accent)
+                }
+                v.on_input({ move e =>
+                    let x = e.x - 10.0 + shift
+                    let col: u64 = 0
+                    for i in 1..ends.len() { if x > (ends[i - 1].1 + ends[i].1) / 2.0 { col = ends[i].0 } }
+                    match e.kind {
+                        .Down { button: .Left, clicks } => .Send(PromptMsg.Press { col, clicks, mods: e.mods })
+                        .Move => if q.dragging { .Send(PromptMsg.Drag(col)) } else { .Pass }
+                        .Up { .. } | .Cancel => .Send(PromptMsg.Up)
+                        _ => .Pass
+                    }
+                })
+                if !q.why.is_empty() { v.row("why", ui.Box { h: .Fixed { pt: 26.0 }, align: .End }) { mut v => v.text("t", q.why, bad) } }
+            }
+            if p.sees { look.draw_rim(p, w, tall, look.ROUND, mut v) }
+        }
+        // A press inside the box isn't a press outside it.
+        v.on_input({ move e => if e.kind is .Down { .. } { .Take } else { .Pass } })
+    }
+    v.on_input({ move e =>
+        match e.kind {
+            .Key { key, repeat: _ } => .Send(PromptMsg.Key { key, mods: e.mods })
+            .Text { text } => .Send(PromptMsg.Text { text: text.clone() })
+            .Down { .. } => .Send(PromptMsg.Dismiss)
+            .Wheel { .. } => .Take
+            _ => .Pass
+        }
+    })
+}

@@ -30,6 +30,7 @@ fn App.terminal_id(a: App) -> ui.Id {
 /// so an open finder has to listen for itself.
 pub fn focus_id(a: App) -> ui.Id {
     if a.menu is .Some(_) { return ui.key("root").child("menus").child("menu-veil") }
+    if a.prompt is .Some(_) { return ui.key("root").child("prompt").child("veil") }
     if a.finder is .Some(_) { return ui.key("root").child("finder").child("veil") }
     if a.home is .Some(_) { ui.key("root").child("under").child("start").child("home") } else if a.in_terminal() { a.terminal_id() } else { code_id() }
 }
@@ -126,6 +127,7 @@ fn panes(a: App, mut v: ui.View<Msg>) -> Vec<glass.Pane> {
     let (w, h) = (v.width(), v.height())
     let out: Vec<glass.Pane> = []
     for f in a.flats(w, h) { if f.radius > 0.0 { out.push(glass.Pane { dense: f.sheet is .Code, ..pane_at(f.at, f.radius, false) }) } }
+    if a.prompt is .Some(f) { out.push(pane_at(f.place(w), look.ROUND, true)) }
     if a.finder is .Some(f) { out.push(pane_at(f.place(w), look.ROUND, true)) }
     if a.menu is .Some(at) { out.push(pane_at(commands.menu_place(a.menus(), at, w, mut v), 9.0, true)) }
     out
@@ -347,6 +349,7 @@ fn draw_menus(a: App, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
 
 /// What opens over the rest: a list to pick from, or a menu.
 fn draw_over(a: App, p: look.Palette, w: f32, mut v: ui.View<Msg>) {
+    if a.prompt is .Some(q) { v.scope("prompt", |move m: commands.PromptMsg| -> Msg { .Prompt(move m) }, { mut v => q.draw(p, w, mut v) }) }
     if a.finder is .Some(f) { v.scope("finder", |move m: commands.FinderMsg| -> Msg { .Find(move m) }, { mut v => f.draw(p, w, mut v) }) }
     if a.menu is .Some(at) {
         let list = a.menus()

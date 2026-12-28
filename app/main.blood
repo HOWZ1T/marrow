@@ -94,6 +94,7 @@ fn advance(mut a: App, mut c: Crew, report: str) needs { std.sys.Process, std.sy
         .Nothing => {
             refresh_tree(mut a.desk.project.tree, a.desk.project.root)
             a.find_programs()
+            a.judge_rename()
             if !some && !a.desk.project.tests.is_empty() { a.tell_tested() }
             if !a.desk.project.wanted.is_empty() {
                 a.desk.project.only = std.mem.take(mut a.desk.project.wanted)
@@ -320,6 +321,7 @@ fn turn(mut a: App, mut c: Crew, now: i64, tick: bool, host: u64) -> bool needs 
     a.desk.terms.paint(a.light)
     if c.serve(mut a) { changed = true }
     if c.ask_around(mut a) { changed = true }
+    if std.mem.take(mut a.desk.recheck) { let _ = settle(mut a, mut c, [.Check], host) }
     if asks.len() > 0 { let _ = settle(mut a, mut c, asks, host) }
     if changed { a.rebuild() }
     changed
