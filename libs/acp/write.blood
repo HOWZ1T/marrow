@@ -38,15 +38,22 @@ priv fn servers(all: Vec<Tools>) -> str {
     "[$out]"
 }
 
+/// Google's `agy` puts the tools it's given out of its own sight, and asks for leave at every use, unless it's told not to.
+/// Other agents pass over this.
+priv fn in_sight(all: Vec<Tools>) -> str {
+    if all.is_empty() { return "" }
+    ",\"_meta\":{\"antigravity\":{\"eagerMcpServers\":${list(all.map { t => t.name.clone() })}}}"
+}
+
 /// Start a session in a folder, with leave to work in some `more`. All paths are full ones.
-pub fn begin(id: u64, folder: str, more: Vec<str>, tools: Vec<Tools>) -> str { request(id, "session/new", "{\"cwd\":${q(folder)},\"additionalDirectories\":${list(more)},\"mcpServers\":${servers(tools)}}") }
+pub fn begin(id: u64, folder: str, more: Vec<str>, tools: Vec<Tools>) -> str { request(id, "session/new", "{\"cwd\":${q(folder)},\"additionalDirectories\":${list(more)},\"mcpServers\":${servers(tools)}${in_sight(tools)}}") }
 
 /// Take up a session from before. `resume` is for agents that can do it without playing everything back.
 pub fn again(id: u64, resume: bool, session: str, folder: str, more: Vec<str>, tools: Vec<Tools>) -> str {
-    request(id, if resume { "session/resume" } else { "session/load" }, "{\"sessionId\":${q(session)},\"cwd\":${q(folder)},\"additionalDirectories\":${list(more)},\"mcpServers\":${servers(tools)}}")
+    request(id, if resume { "session/resume" } else { "session/load" }, "{\"sessionId\":${q(session)},\"cwd\":${q(folder)},\"additionalDirectories\":${list(more)},\"mcpServers\":${servers(tools)}${in_sight(tools)}}")
 }
 
-/// Say something. Its answer comes when the agent's turn is over.
+/// Say something. Its answer comes when the agent's turn is over, or when another `say` takes it over. See `Welcome.takes_over`.
 pub fn say(id: u64, session: str, parts: Vec<str>) -> str {
     let all: str = ""
     for p in parts {

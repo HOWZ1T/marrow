@@ -45,6 +45,8 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Gemini.** Pick Gemini as the agent, beside Claude Code and Codex. It runs in Google's Antigravity CLI: Hemogen says how to install
+  it, opens the sign-in, shows its plan and the subagents it starts, and sends it what you say while it works. `done/gemini`
 - [x] **A new name.** Marrow is Hemogen now: the program, its wordmark, the settings folder, the plugin library and the docs. Settings,
   shortcuts, plugins and agents' work come along the first time it starts. `done/hemogen`
 - [x] **Tasks across projects.** One task that covers several projects, such as a library and the program that uses it. The agent

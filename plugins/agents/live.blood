@@ -13,7 +13,10 @@ pub enum Phase {
 }
 
 /// What a request of ours was for.
-enum Asked { Hello, Begin, Again, Say, Steer, Set, SignIn }
+///
+/// `Past` was a `Say` until another took the turn over.
+@derive(Copy, Eq)
+enum Asked { Hello, Begin, Again, Say, Past, Steer, Set, SignIn }
 
 /// Something the agent waits for you to decide.
 pub struct Wait {
@@ -46,6 +49,7 @@ pub struct Agent {
     asked: Map<u64, Asked> = Map.new()
     next: u64 = 1
     resumes: bool = false
+    loads: bool = false
     /// It's playing back what's in the record already.
     replays: bool = false
     /// You pressed Stop, and it hasn't yet.
@@ -69,6 +73,13 @@ pub struct Agent {
     /// It takes in words while it works, and those on their way to it, in order.
     steers: bool = false
     sending: Vec<str> = []
+    /// It takes them in as an ordinary message, though not while it waits for you. The first `hurry` of the queue go as soon
+    /// as it can hear them.
+    takes_over: bool = false
+    hurry: u64 = 0
+    /// Steps that only wrote its plan, and those that start subagents once they've worked.
+    lists: Vec<str> = []
+    launches: Vec<(str, Vec<acp.Start>)> = []
     /// It's being stopped so that it gets what you want to say now.
     cutting: bool = false
 }
@@ -148,6 +159,7 @@ fn folder_above(copy: str, more: Vec<Place>) -> str {
 fn Agent.speak(mut a: Agent, now: i64) {
     if !(a.phase is .Idle) || a.queue.is_empty() || a.rec.talks[0].id.is_empty() { return }
     let first = !(a.rec.talks[0].items.any { i => i.kind == "you" })
+    a.hurry = 0
     let parts: Vec<str> = []
     for q in std.mem.take(mut a.queue) {
         a.rec.talks[0].items.push(Item { kind: "you", text: q.clone() })
@@ -186,7 +198,7 @@ fn Agent.hear(mut a: Agent, line: str, now: i64) -> bool {
         .Permission { id, session, step, options } => {
             // The step may have been told of before, with more to it than this says.
             let k = a.rec.find(session) ?? 0
-            a.rec.talks[k].step(step)
+            a.did(k, step, now)
             let it: Option<Item> = .None
             for i in a.rec.talks[k].items { if i.kind == "step" && i.id == step.id { it = .Some(i.clone()) } }
             a.ask(k, Wait { id, session, step: move it, options }, now)
@@ -217,6 +229,22 @@ fn Agent.settle(mut a: Agent, id: str) {
     if (a.waits.any { w => w.session == who }) { return }
     let k = a.rec.find(who) ?? 0
     if a.rec.talks[k].state == "asks" { a.rec.talks[k].state = "running" }
+    a.hurried()
+}
+
+/// Send the next of what should go in right away, now that something changed.
+fn Agent.hurried(mut a: Agent) {
+    if a.hurry == 0 || a.queue.is_empty() || !(a.phase is .Working) || !a.waits.is_empty() || !a.sending.is_empty() || a.stopping { return }
+    a.hurry -= 1
+    a.now(0, 0)
+}
+
+/// The turn that another is taking over, by its number.
+fn Agent.past(a: Agent) -> Option<u64> { a.waiting(.Past) }
+
+fn Agent.waiting(a: Agent, what: Asked) -> Option<u64> {
+    for id in a.asked.keys() { if (a.asked.get(id) ?? .Set) == what { return .Some(id) } }
+    .None
 }
 
 fn Agent.answered(mut a: Agent, what: Asked, v: std.json.Value, now: i64) {
@@ -225,13 +253,14 @@ fn Agent.answered(mut a: Agent, what: Asked, v: std.json.Value, now: i64) {
             let w = acp.read_welcome(v)
             a.ways = w.ways.clone()
             a.resumes = w.resumes
+            a.loads = w.loads
             a.steers = w.steers
-            let old = a.rec.talks[0].id.clone()
-            if !old.is_empty() && (w.resumes || w.loads) {
-                a.replays = !w.resumes
-                let id = a.number(.Again)
-                a.out.push(acp.again(id, w.resumes, old, a.rec.copy, a.folders(), a.offered()))
-            } else { a.begin() }
+            a.takes_over = w.takes_over
+            a.take_up()
+        }
+        .Past => {
+            a.steered(true, now)
+            a.hurried()
         }
         .Steer => a.steered(acp.text_at(v, "outcome") != "promptRequired", now)
         .Begin => {
@@ -239,7 +268,13 @@ fn Agent.answered(mut a: Agent, what: Asked, v: std.json.Value, now: i64) {
             a.ready(v, now)
         }
         .Again => a.ready(v, now)
-        .Say => a.rest(acp.text_at(v, "stopReason"), now)
+        .Say => {
+            if a.past() is .Some(old) {
+                let _ = a.asked.remove(old)
+                a.steered(true, now)
+            }
+            a.rest(acp.text_at(v, "stopReason"), now)
+        }
         .Set => {
             let next = acp.read_settings(v)
             if !next.is_empty() { a.settings = move next }
@@ -248,9 +283,18 @@ fn Agent.answered(mut a: Agent, what: Asked, v: std.json.Value, now: i64) {
             a.locked = false
             a.trouble = ""
             a.phase = .Starting
-            a.begin()
+            a.take_up()
         }
     }
+}
+
+/// Go on with the conversation there was, or begin one.
+fn Agent.take_up(mut a: Agent) {
+    let old = a.rec.talks[0].id.clone()
+    if old.is_empty() || !(a.resumes || a.loads) { return a.begin() }
+    a.replays = !a.resumes
+    let id = a.number(.Again)
+    a.out.push(acp.again(id, a.resumes, old, a.rec.copy, a.folders(), a.offered()))
 }
 
 fn Agent.begin(mut a: Agent) {
@@ -264,8 +308,26 @@ fn Agent.now(mut a: Agent, k: u64, at: i64) {
     if k >= a.queue.len() { return }
     if !(a.phase is .Working) { return a.speak(at) }
     let text = a.queue[k].clone()
+    if a.takes_over && (!a.waits.is_empty() || !a.sending.is_empty() || a.stopping) {
+        // It would turn this down, so it goes first when it can.
+        if k < a.hurry { return }
+        let _ = try a.queue.remove(k)
+        let _ = try a.queue.insert(a.hurry, move text)
+        a.hurry += 1
+        a.dirty = true
+        return
+    }
     let _ = try a.queue.remove(k)
     a.dirty = true
+    if a.takes_over {
+        let parts: Vec<str> = [text.clone()]
+        if !a.aside.is_empty() { parts.push(a.aside.clone()) }
+        a.sending.push(move text)
+        if a.waiting(.Say) is .Some(old) { let _ = a.asked.insert(old, .Past) }
+        let id = a.number(.Say)
+        a.out.push(acp.say(id, a.rec.talks[0].id, parts))
+        return
+    }
     if a.steers {
         let parts: Vec<str> = [text.clone()]
         if !a.aside.is_empty() { parts.push(a.aside.clone()) }
@@ -332,6 +394,8 @@ fn Agent.rest(mut a: Agent, why: str, now: i64) {
     a.rested = now
     a.waits = []
     a.rec.talks[0].close(if why == "cancelled" { "stopped" } else { "idle" }, now)
+    // Its turn isn't over before theirs are.
+    if why != "cancelled" { for i in 1..a.rec.talks.len() { if a.rec.talks[i].quiet && a.rec.talks[i].state == "running" { a.rec.talks[i].close("idle", now) } } }
     if why == "cancelled" {
         if !a.cutting { a.note("You stopped it") }
         // Its subagents stop with it.
@@ -357,6 +421,14 @@ fn Agent.refused(mut a: Agent, what: Asked, code: i64, message: str, now: i64) {
         // It said that it could, and can't. From now on it's stopped for it.
         a.steers = false
         a.steered(false, now)
+        return
+    }
+    if what is .Past { return a.answered(.Past, .Null, now) }
+    if what is .Say && a.past() is .Some(old) {
+        // It began to wait for something just then. The turn is still the one before, and this goes in when that's settled.
+        let _ = a.asked.insert(old, .Say)
+        a.steered(false, now)
+        a.hurry += 1
         return
     }
     if what is .Again && code != NEEDS_SIGN_IN {
@@ -405,7 +477,11 @@ fn Agent.updated(mut a: Agent, session: str, what: acp.Update, now: i64) -> bool
             a.rec.talks[k].add("thinks", id, text)
             return false
         }
-        .Step(s) => a.rec.talks[k].step(s)
+        .Step(s) => {
+            a.did(k, s, now)
+            // It may have turned something down while it still had your answer to take in.
+            if k == 0 { a.hurried() }
+        }
         .Plan(list) => if k == 0 { a.rec.plan = list.map { t => Todo { text: t.text.clone(), status: t.status.clone() } } }
         .Child(c) => a.child(session, c, now)
         .Message { id, from, to, text, more } => {
@@ -424,6 +500,48 @@ fn Agent.updated(mut a: Agent, session: str, what: acp.Update, now: i64) -> bool
 }
 
 fn Talk.grow(mut t: Talk, id: str, text: str) { for i in 0..t.items.len() { if t.items[i].kind == "told" && t.items[i].id == id { t.items[i].text.push(text) } } }
+
+/// A step in a conversation, or what's new about one. Some agents start subagents and write their plan that way.
+fn Agent.did(mut a: Agent, k: u64, s: acp.Step, now: i64) {
+    if s.plan is .Some(list) {
+        if k == 0 { a.rec.plan = list.map { t => Todo { text: t.text.clone(), status: t.status.clone() } } }
+        a.lists.push(s.id.clone())
+        return
+    }
+    if a.lists.contains(s.id) { return }
+    a.rec.talks[k].step(s)
+    if !s.starts.is_empty() {
+        a.launches.retain { l => l.0 != s.id }
+        a.launches.push((s.id.clone(), s.starts.clone()))
+    }
+    let starts: Vec<acp.Start> = []
+    for l in a.launches { if l.0 == s.id { starts = l.1.clone() } }
+    if starts.is_empty() { return }
+    let kids: Vec<str> = []
+    if s.status is .Some(how) && (how == "completed" || how == "failed") {
+        a.launches.retain { l => l.0 != s.id }
+        // One that you or the agent's settings turned down never ran.
+        if how == "completed" { for i in 0..starts.len() {
+            let id = "${s.id}#$i"
+            if a.rec.find(id) is .None {
+                let one = Talk { id: id.clone(), parent: a.rec.talks[k].id.clone(), name: named(starts[i]), task: one_line(starts[i].task), state: "running", from: now, quiet: true }
+                one.items.push(Item { kind: "told", text: cut(starts[i].task) })
+                one.items.push(Item { kind: "note", text: "${a.name()} doesn't say what its subagents do, or when one is done. What this one finds goes to the conversation that started it." })
+                a.rec.talks.push(move one)
+            }
+            kids.push(move id)
+        } }
+    }
+    let what: str = "Start "
+    for i in 0..starts.len() { what.push("${if i > 0 { ", " } else { "" }}${named(starts[i])}") }
+    for i in 0..a.rec.talks[k].items.len() {
+        if a.rec.talks[k].items[i].kind != "step" || a.rec.talks[k].items[i].id != s.id { continue }
+        a.rec.talks[k].items[i].text = what.clone()
+        if !kids.is_empty() { a.rec.talks[k].items[i].kids = kids.clone() }
+    }
+}
+
+fn named(s: acp.Start) -> str { if s.name.is_empty() { "Subagent" } else { one_line(s.name) } }
 
 /// News of a subagent.
 fn Agent.child(mut a: Agent, parent: str, c: acp.Child, now: i64) {
@@ -460,6 +578,7 @@ fn Agent.gone(mut a: Agent, words: str, now: i64) {
     a.cutting = false
     // What was on its way may never have got there.
     for t in std.mem.take(mut a.sending) { a.queue.push(t.clone()) }
+    a.hurry = 0
     if was is .Off { return }
     a.wrap()
     for i in 0..a.rec.talks.len() { if a.rec.talks[i].state != "idle" { a.rec.talks[i].close("stopped", now) } }

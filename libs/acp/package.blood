@@ -1,7 +1,7 @@
 /// `acp`: the client's side of the Agent Client Protocol, which editors and coding agents speak to each other.
 Package {
     name: "acp"
-    version: "0.1.0"
+    version: "0.2.0"
     caps: []
     deps: []
 }

@@ -45,7 +45,7 @@ It starts on your projects. To skip that, give it a folder: `hemogen path/to/pro
 - **Git**: changes, diffs, staging, commits, pull and push, with bars beside changed lines.
 - **Markdown.** Three buttons at the top right of a Markdown file switch between editing, editing beside a
   preview that follows as you type, and the preview alone. `Ctrl+Shift+V` shows and hides the preview. Links, tables, task lists and highlighted code work. Pictures show as links for now.
-- **Agents.** `Ctrl+Shift+A` or **New agent** in the **Agents** panel: write the task, pick Claude Code, Codex or another
+- **Agents.** `Ctrl+Shift+A` or **New agent** in the **Agents** panel: write the task, pick Claude Code, Codex, Gemini or another
   agent, and the projects it may work in. It works in a copy, in a tab beside your code where you see what it does, reply,
   answer its questions and stop it. The **Agents** panel shows every agent and its subagents in all open projects, what each is
   doing and for how long. Whatever is going on moves: a ring turns beside it, a light runs along the box, and a bar shows how

@@ -59,3 +59,38 @@ test "an agent says whether it can be spoken to while it works" {
     assert read_welcome(std.json.Value.parse("{\"agentCapabilities\":{\"_meta\":{\"steering\":{\"supported\":true}}}}")?).steers
     assert !read_welcome(std.json.Value.parse("{\"agentCapabilities\":{}}")?).steers
 }
+
+priv fn step_of(update: str) -> Step {
+    let got = read("{\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{$update}}}")
+    if got is .Update { session: _, what: .Step(s) } { s } else { Step {} }
+}
+
+test "Google's agy: what it can do, and which of Google's programs it is" {
+    let own = "{\"agentInfo\":{\"name\":\"Antigravity ACP Server\",\"version\":\"1.5.23\"},\"authMethods\":[{\"id\":\"oauth-personal\",\"name\":\"Continue with Google\"},{\"id\":\"gemini-api-key\",\"name\":\"Key\"}]}"
+    let w = read_welcome(std.json.Value.parse(own)?)
+    assert w.takes_over && !w.steers && w.ways.len() == 1 && w.ways[0].id == "oauth-personal"
+    assert !read_welcome(std.json.Value.parse(own.replace("1.5.23", "1.4.9"))?).takes_over && read_welcome(std.json.Value.parse(own.replace("1.5.23", "2.0.0"))?).takes_over
+    // The other one gives a number like it, and turns down what it says it can.
+    assert !read_welcome(std.json.Value.parse(own.replace("Antigravity ACP Server", "antigravity-acp"))?).takes_over
+}
+
+test "Google's agy: its plan, its subagents and the tools it was given are calls of its own tools" {
+    let plan = step_of("\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"p\",\"title\":\"Run update_steps\",\"kind\":\"other\",\"rawInput\":{\"steps\":[{\"title\":\"One\",\"status\":\"done\"},{\"title\":\"Two\",\"status\":\"in_progress\"},{\"title\":\"Three\",\"status\":\"failed\"}]}")
+    assert plan.plan is .Some(l) && l.len() == 3 && l[0].status == "completed" && l[1].status == "in_progress" && l[2].status == "pending"
+    let one = step_of("\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"a\",\"title\":\"Run invoke_subagent\",\"rawInput\":{\"Role\":\"Tester\",\"Prompt\":\"Look\",\"TypeName\":\"x\"}")
+    assert one.starts.len() == 1 && one.starts[0].name == "Tester" && one.starts[0].task == "Look"
+    let two = step_of("\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"a\",\"title\":\"Run invoke_subagent?\",\"rawInput\":{\"Subagents\":[{\"Role\":\"A\",\"Prompt\":\"1\"},{\"Role\":\"B\",\"Prompt\":\"2\"}]}")
+    assert two.starts.len() == 2 && two.starts[1].name == "B"
+    let tool = step_of("\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"a\",\"title\":\"MCP Tool check\",\"kind\":\"execute\",\"rawInput\":{\"ServerName\":\"hemogen\",\"ToolName\":\"check\",\"Arguments\":{}}")
+    assert tool.title == .Some("mcp__hemogen__check") && tool.kind == .Some("other")
+    let run = step_of("\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"a\",\"title\":\"run_command\",\"rawInput\":{\"CommandLine\":\"blood test\"}")
+    assert run.title == .Some("blood test")
+    // Steps of others keep their own words.
+    let other = step_of("\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"a\",\"title\":\"Edit a\",\"rawInput\":{\"steps\":[{\"title\":\"x\"}]}")
+    assert other.title == .Some("Edit a") && other.plan is .None && other.starts.is_empty()
+}
+
+test "the tools an agent gets are named as ones to keep in sight" {
+    let v = std.json.Value.parse(begin(1, "/p", [], [Tools { name: "t", run: "/t" }]))?
+    assert at(v, "params._meta.antigravity.eagerMcpServers").encode() == "[\"t\"]" && !begin(1, "/p", [], []).contains("_meta")
+}

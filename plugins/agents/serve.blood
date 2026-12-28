@@ -357,6 +357,7 @@ fn State.obey(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.Act> 
             if k >= s.list[i].queue.len() { return [] }
             let text = s.list[i].queue[k].clone()
             let _ = try s.list[i].queue.remove(k)
+            if k < s.list[i].hurry { s.list[i].hurry -= 1 }
             s.keep(i)
             s.after(i, mut out)
             out.push(hemogen_plugin.Act { verb: "run", run: "clip.copy", arg: for_you(text) })

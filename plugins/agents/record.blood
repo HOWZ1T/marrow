@@ -44,6 +44,8 @@ pub struct Talk {
     pub from: i64 = 0
     pub until: i64 = 0
     pub stops: bool = false
+    /// The agent doesn't tell what this one does, or when it's done.
+    pub quiet: bool = false
     pub items: Vec<Item> = []
 }
 
@@ -87,10 +89,11 @@ fn Talk.add(mut t: Talk, kind: str, id: str, text: str) {
     t.items.push(Item { kind: kind.clone(), id: id.clone(), text: text.clone() })
 }
 
-/// What a step with one of Hemogen's tools does, in words. Agents name them their own way, such as `mcp__hemogen__check` or
+/// What a step with one of Hemogen's tools does, in words. Agents name them their own way, such as `mcp__hemogen__check`,
+/// `mcp_hemogen_check` or
 /// `hemogen.check`. Old conversations have them by the name it had before, `marrow`.
 fn own_tool(title: str) -> Option<str> {
-    let words = title.replace("__", " ").replace(".", " ").replace("/", " ").replace(":", " ").replace("(", " ").split(" ")
+    let words = title.replace("__", " ").replace("mcp_hemogen_", "hemogen ").replace("?", "").replace(".", " ").replace("/", " ").replace(":", " ").replace("(", " ").split(" ")
     let k: u64 = 0
     while k < words.len() && words[k] != "hemogen" && words[k] != "marrow" { k += 1 }
     if k + 1 >= words.len() { return .None }
@@ -143,6 +146,7 @@ fn Talk.busy_with(t: Talk) -> Option<u64> {
 
 /// What it's doing now, in a few words.
 fn Talk.doing(t: Talk) -> str {
+    if t.quiet { return "At work" }
     if t.busy_with() is .Some(k) { return one_line(t.items[k].text) }
     if t.items.is_empty() { return "Starting" }
     match t.items[t.items.len() - 1].kind { "says" => "Writing", _ => "Thinking" }
@@ -200,7 +204,7 @@ fn span(seconds: i64) -> str {
     "${s / 3600}h ${s / 60 % 60}m"
 }
 
-fn done_in(t: Talk) -> str { if t.until <= t.from { "Done" } else { "Done in ${span(t.until - t.from)}" } }
+fn done_in(t: Talk) -> str { if t.until <= t.from || t.quiet { "Done" } else { "Done in ${span(t.until - t.from)}" } }
 
 fn Record.find(r: Record, session: str) -> Option<u64> {
     for i in 0..r.talks.len() { if r.talks[i].id == session { return .Some(i) } }

@@ -4,7 +4,8 @@ namespace hemogen.agents
 pub struct Kind {
     pub name: str
     pub run: Vec<str>
-    /// A command that installs it, and one that signs in.
+    /// What has to be installed for it, the command that does that, and one that signs in.
+    pub needs: str = ""
     pub install: str = ""
     pub sign_in: str = ""
     /// Where it is, or empty when it isn't installed.
@@ -16,9 +17,12 @@ struct Chosen { agents: Map<str, str> = Map.new() }
 
 /// The ones Hemogen knows, then the user's own from `settings.json`. One of the user's with the same name replaces it.
 fn kinds(config: str) -> Vec<Kind> needs { std.sys.Fs, std.sys.Env } {
+    let windows = std.os.target() is .Windows
+    let small = "needs a small program that connects it to editors. It installs with npm, which comes with Node.js:"
     let out: Vec<Kind> = [
-        Kind { name: "Claude Code", run: ["claude-agent-acp"], install: "npm install -g @agentclientprotocol/claude-agent-acp", sign_in: "claude auth login" }
-        Kind { name: "Codex", run: ["codex-acp"], install: "npm install -g @agentclientprotocol/codex-acp", sign_in: "codex login" }
+        Kind { name: "Claude Code", run: ["claude-agent-acp"], needs: "Claude Code $small", install: "npm install -g @agentclientprotocol/claude-agent-acp", sign_in: "claude auth login" }
+        Kind { name: "Codex", run: ["codex-acp"], needs: "Codex $small", install: "npm install -g @agentclientprotocol/codex-acp", sign_in: "codex login" }
+        Kind { name: "Gemini", run: ["agy", "acp"], needs: "Gemini runs in Google's Antigravity CLI, which works with a personal Google account. Google's own script installs it:", install: from_google(windows), sign_in: "agy acp --login" }
     ]
     let text = std.sys.Fs.read_text("$config/settings.json") ?? ""
     if (try std.json.decode<Chosen>(text)).ok() is .Some(c) {
@@ -34,12 +38,27 @@ fn kinds(config: str) -> Vec<Kind> needs { std.sys.Fs, std.sys.Env } {
             out.push(Kind { name: name.clone(), run: move run })
         }
     }
-    let windows = std.os.target() is .Windows
-    let dirs = (std.sys.Env.var("PATH") ?? "").replace("\\", "/")
-    // Where npm puts programs, which isn't on the PATH of a Hemogen that started before Node.js was installed.
-    if windows && std.sys.Env.var("APPDATA") is .Some(d) { dirs.push(";${d.replace("\\", "/")}/npm") }
+    let dirs = places(folder_in("PATH"), windows, folder_in("HOME"), folder_in("APPDATA"), folder_in("LOCALAPPDATA"))
     for i in 0..out.len() { out[i].found = where_is(out[i].run[0], dirs, windows) }
     out
+}
+
+priv fn folder_in(name: str) -> str needs { std.sys.Env } { (std.sys.Env.var(name) ?? "").replace("\\", "/") }
+
+/// Where to look for programs. A Hemogen that started before one was installed doesn't have that one's folder on its PATH, so
+/// npm's and Google's come after it.
+fn places(path: str, windows: bool, home: str, roaming: str, local: str) -> str {
+    let out = path.clone()
+    if windows {
+        if !roaming.is_empty() { out.push(";$roaming/npm") }
+        if !local.is_empty() { out.push(";$local/agy/bin") }
+    } else if !home.is_empty() { out.push(":$home/.local/bin") }
+    out
+}
+
+/// Google's command that installs `agy`, written so that any shell takes it.
+fn from_google(windows: bool) -> str {
+    if windows { "powershell -NoProfile -Command \"irm https://antigravity.google/cli/install.ps1 | iex\"" } else { "curl -fsSL https://antigravity.google/cli/install.sh | bash" }
 }
 
 /// Look for a program along the PATH, as a shell would.

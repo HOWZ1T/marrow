@@ -185,7 +185,7 @@ test "a program is found along the PATH, the way each system does it" {
 }
 
 test "steps with Hemogen's own tools say what they do, and an agent gets the tools for all its copies" {
-    assert own_tool("mcp__hemogen__check") == .Some("Check the project") && own_tool("hemogen.answer_note({...})") == .Some("Answer a note")
+    assert own_tool("mcp__hemogen__check") == .Some("Check the project") && own_tool("hemogen.answer_note({...})") == .Some("Answer a note") && own_tool("Run mcp_hemogen_answer_note?") == .Some("Answer a note")
     assert own_tool("Edit hemogen.blood") is .None && own_tool("mcp__other__check") is .None && own_tool("hemogen") is .None
     let a = fresh()
     assert a.offered().is_empty()
@@ -255,4 +255,123 @@ test "an agent that can't take it is stopped, and goes on with it" {
     c.now(0, 20)
     c.gone("", 21)
     assert c.queue.contains("First") && c.sending.is_empty()
+}
+
+/// One like Google's `agy`, in its first turn, with the third request open.
+priv fn google() -> Agent {
+    let a = fresh()
+    let _ = a.hear("{\"id\":1,\"result\":{\"agentInfo\":{\"name\":\"Antigravity ACP Server\",\"version\":\"1.5.30\"},\"agentCapabilities\":{\"loadSession\":true,\"sessionCapabilities\":{\"resume\":{}}},\"authMethods\":[{\"id\":\"oauth-personal\",\"name\":\"Continue with Google\"}]}}", 10)
+    let _ = a.hear("{\"id\":2,\"result\":{\"sessionId\":\"s\"}}", 11)
+    let _ = sent(mut a)
+    a
+}
+
+const ENDS: str = "\"result\":{\"stopReason\":\"end_turn\"}"
+const LEAVE: str = "{\"id\":\"p1\",\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"s\",\"toolCall\":{\"toolCallId\":\"t\",\"title\":\"blood test\"},\"options\":[{\"optionId\":\"y\",\"name\":\"Allow\",\"kind\":\"allow_once\"}]}}"
+
+test "with Gemini, send now takes the turn over and doesn't end it" {
+    let a = google()
+    a.queue = ["First", "Second"]
+    a.now(1, 20)
+    assert a.queue == ["First"] && a.sending == ["Second"] && a.out[0].contains("Second")
+    assert sent(mut a) == ["session/prompt"]
+    let _ = a.hear("{\"id\":3,$ENDS}", 21)
+    assert a.phase is .Working && a.sending.is_empty() && a.queue == ["First"] && a.out.is_empty()
+    let n = a.rec.talks[0].items.len()
+    assert a.rec.talks[0].items[n - 1].text == "Second" && a.rec.talks[0].items[n - 1].tool == "now"
+    // The end of the last one is the end of the turn, and what waited for that goes out.
+    let _ = a.hear("{\"id\":4,$ENDS}", 30)
+    assert sent(mut a) == ["session/prompt"] && a.queue.is_empty() && a.phase is .Working
+    let _ = a.hear("{\"id\":5,$ENDS}", 31)
+    assert a.phase is .Idle && a.asked.is_empty()
+}
+
+test "with Gemini, send now waits while a question is open, and keeps the order you pressed" {
+    let a = google()
+    let _ = a.hear(LEAVE, 12)
+    a.queue = ["One", "Two", "Three"]
+    a.now(1, 13)
+    a.now(2, 13)
+    a.now(0, 13)
+    assert a.out.is_empty() && a.queue == ["Two", "Three", "One"] && a.hurry == 2
+    a.permit("\"p1\"", "y")
+    assert sent(mut a).len() == 2 && a.sending == ["Two"] && a.queue == ["Three", "One"]
+    let _ = a.hear("{\"id\":3,$ENDS}", 14)
+    assert a.sending == ["Three"] && a.hurry == 0 && a.phase is .Working
+    let _ = a.hear("{\"id\":4,$ENDS}", 15)
+    assert a.sending.is_empty() && a.queue == ["One"] && a.phase is .Working
+}
+
+test "with Gemini, a message that crossed a question is kept and the turn goes on" {
+    let a = google()
+    a.queue = ["Mind the tabs"]
+    a.now(0, 12)
+    let _ = a.hear(LEAVE, 12)
+    let _ = a.hear("{\"id\":4,\"error\":{\"code\":-32603,\"message\":\"Can't add this prompt\"}}", 12)
+    assert a.phase is .Working && a.trouble.is_empty() && a.queue == ["Mind the tabs"] && a.sending.is_empty()
+    let _ = sent(mut a)
+    a.permit("\"p1\"", "y")
+    assert a.sending == ["Mind the tabs"] && a.takes_over
+    // It hadn't taken in the answer yet, so this goes again at its next step.
+    let _ = a.hear("{\"id\":5,\"error\":{\"code\":-32603,\"message\":\"Can't add this prompt\"}}", 13)
+    assert a.queue == ["Mind the tabs"] && a.hurry == 1
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"t\",\"status\":\"completed\""), 13)
+    assert a.sending == ["Mind the tabs"] && a.hurry == 0
+    let _ = a.hear("{\"id\":3,$ENDS}", 14)
+    let _ = a.hear("{\"id\":6,$ENDS}", 15)
+    assert a.phase is .Idle && a.queue.is_empty()
+    // Stopping doesn't let anything in either, and it goes with the next turn.
+    let b = google()
+    let id = b.rec.talks[0].id.clone()
+    let _ = b.stop(id)
+    b.queue = ["Then this"]
+    b.now(0, 12)
+    assert sent(mut b) == ["session/cancel"]
+    let _ = b.hear("{\"id\":3,\"result\":{\"stopReason\":\"cancelled\"}}", 13)
+    assert sent(mut b) == ["session/prompt"] && b.hurry == 0
+}
+
+test "Gemini's plan and subagents show as such, and a refused subagent never was" {
+    let a = google()
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"p\",\"title\":\"Run update_steps\",\"status\":\"in_progress\",\"rawInput\":{\"steps\":[{\"title\":\"One\",\"status\":\"done\"}]}"), 12)
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"p\",\"status\":\"completed\""), 12)
+    assert a.rec.plan.len() == 1 && a.rec.plan[0].status == "completed" && !(a.rec.talks[0].items.any { i => i.kind == "step" })
+    let start = "\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"k\",\"title\":\"Run invoke_subagent\",\"status\":\"pending\",\"rawInput\":{\"Role\":\"Tester\",\"Prompt\":\"Look at the tests\"}"
+    let _ = a.hear(news("s", start), 13)
+    assert a.rec.talks.len() == 1
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"k\",\"status\":\"completed\""), 13)
+    let n = a.rec.talks[0].items.len()
+    assert a.rec.talks[0].items[n - 1].text == "Start Tester" && a.rec.talks[0].items[n - 1].kids == ["k#0"]
+    assert a.rec.talks[1].name == "Tester" && a.rec.talks[1].task == "Look at the tests" && a.rec.talks[1].state == "running" && a.rec.talks[1].parent == "s"
+    let _ = a.hear(news("s", start.replace("\"k\"", "\"j\"")), 14)
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"j\",\"status\":\"failed\""), 14)
+    assert a.rec.talks.len() == 2 && a.launches.is_empty()
+    assert !page_of(a, 1, Look { open: Set.new() }, 20).is_empty()
+    let _ = a.hear("{\"id\":3,$ENDS}", 40)
+    assert a.rec.talks[1].state == "idle" && done_in(a.rec.talks[1]) == "Done"
+}
+
+test "signing in goes on with the conversation there was" {
+    let a = Agent { rec: Record { id: "1-x", kind: "Gemini", copy: "/c/p", talks: [Talk { id: "old", items: [Item { kind: "you", text: "Before" }] }] }, queue: ["More"] }
+    a.wake(10)
+    let _ = a.hear("{\"id\":1,\"result\":{\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}", 10)
+    let _ = a.hear("{\"id\":2,\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}", 10)
+    assert a.locked
+    let _ = sent(mut a)
+    let _ = a.number(.SignIn)
+    let _ = a.hear("{\"id\":3,\"result\":{}}", 60)
+    assert !a.locked && a.out.len() == 1 && a.out[0].contains("session/resume") && a.out[0].contains("\"old\"")
+}
+
+test "Gemini is found where Google puts it, even before that's on the PATH" {
+    provide { std.sys.MemFs } {
+        for d in ["/me/.local/bin", "/local/agy/bin"] { let _ = try std.sys.Fs.make_dir_all(d) }
+        let _ = try std.sys.write_text("/me/.local/bin/agy", "")
+        let _ = try std.sys.write_text("/local/agy/bin/agy.exe", "")
+        assert where_is("agy", places("/bin", false, "/me", "", ""), false) == "/me/.local/bin/agy"
+        assert where_is("agy", places("/bin", true, "/me", "/roaming", "/local"), true) == "/local/agy/bin/agy.exe"
+        assert where_is("agy", places("/bin", true, "/me", "", ""), true).is_empty()
+    }
+    // Any of the shells a terminal may open takes it: no dollar signs, and the pipe is in quotes.
+    assert from_google(true).starts_with("powershell ") && from_google(true).ends_with("| iex\"") && !from_google(true).contains("$$")
 }

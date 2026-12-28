@@ -13,8 +13,16 @@ npm install -g @agentclientprotocol/claude-agent-acp    # Claude Code
 npm install -g @agentclientprotocol/codex-acp           # Codex
 ```
 
+Gemini runs in Google's [Antigravity CLI](https://antigravity.google/docs/cli/acp/), `agy`, which speaks it by itself. It needs
+version 1.5 or newer. In PowerShell:
+
+```sh
+irm https://antigravity.google/cli/install.ps1 | iex
+```
+
 **New agent** says when one is missing, and can run the command for you in a terminal. The agent uses its own account. If you
-aren't signed in, its tab says so and offers to open the sign-in.
+aren't signed in, its tab says so and offers to open the sign-in. For Gemini that's **Sign in: Continue with Google**, which works
+with a personal account. Google's older Gemini CLI no longer does. Signing in with a Gemini API key isn't offered here.
 
 Any other agent that speaks the protocol goes in `settings.json`, with a name and its command:
 
@@ -39,8 +47,9 @@ review: see [Several projects](agent-review.md#several-projects).
 - Press the line under the title for the agent's own settings, such as its model and what it may do without asking. Hemogen
   starts it with whatever the agent uses by itself.
 - What you send while it works waits until its turn is over. **Send now** beside a waiting message, or `Ctrl+Shift+Enter`, gives it
-  to the agent right away: it takes that in at its next step and works on. Claude Code and Codex can both do this. An agent that
-  can't is stopped, and goes on with what you said. **Take it back** removes one and copies it.
+  to the agent right away: it takes that in at its next step and works on. Claude Code, Codex and Gemini can all do this. While
+  Gemini waits for your answer to something, it gets the message right after that. An agent that can't is stopped, and goes on
+  with what you said. **Take it back** removes one and copies it.
 - When it asks for leave to do something, or asks a question, the choices are in its tab. A question from a subagent
   shows in both tabs.
 - **Stop** ends the turn, and you can still reply. If it doesn't stop, **End it now** ends the program.
@@ -88,4 +97,6 @@ Use the full path of `hemogen.exe` in place of the second `hemogen` if it isn't 
 - The copy keeps an agent's edits away from your files, but it isn't a locked room. A command the agent runs can do whatever
   you can do. That's what its own permission setting is for.
 - You can't write to a subagent. Only the agent that started it can. You can stop one if the agent allows it.
-- What Hemogen shows of subagents comes from the agent. One that doesn't report them shows each as a step.
+- What Hemogen shows of subagents comes from the agent. Gemini only says that it starts one and with what task, so its subagents
+  are listed without their steps, and count as at work until the turn is over. One that doesn't report them at all shows each as
+  a step.

@@ -17,3 +17,6 @@ match acp.read(line) {
 
 `send` and `show` are yours. What it doesn't know comes as `Other`, so a newer agent doesn't break an older client.
 Answer that with `acp.cannot`.
+
+Google's `agy` tells of its plan and its subagents in a way of its own. They come as `Step.plan` and `Step.starts`. It also
+takes in words during a turn as an ordinary `say`: see `Welcome.takes_over`.

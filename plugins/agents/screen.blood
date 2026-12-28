@@ -142,9 +142,9 @@ fn page_of(a: Agent, k: u64, look: Look, now: i64) -> Vec<page.Block> {
         for i in 0..a.queue.len() {
             if a.phase is .Starting && !a.locked { break }
             let buttons: Vec<page.Span> = []
-            if a.phase is .Working && !a.cutting { buttons.push(page.Span { text: "Send now", bold: true, run: "agents.now", arg: "$id/$i" }) }
+            if a.phase is .Working && !a.cutting && i >= a.hurry { buttons.push(page.Span { text: "Send now", bold: true, run: "agents.now", arg: "$id/$i" }) }
             buttons.push(page.Span { text: "Take it back", run: "agents.unsay", arg: "$id/$i" })
-            let when = if a.cutting { "It's stopping to hear this" } else if a.phase is .Off { "Not sent yet" } else { "It gets this when it's done with this turn" }
+            let when = if i < a.hurry && !a.stopping { if a.waits.is_empty() { "It gets this at its next step" } else { "It gets this as soon as it has your answer" } } else if a.cutting { "It's stopping to hear this" } else if a.phase is .Off { "Not sent yet" } else { "It gets this when it's done with this turn" }
             out.push(page.Block { kind: "note", tone: "accent", spans: [say(for_you(a.queue[i])), page.Span { text: "\n$when", italic: true }], buttons: move buttons })
         }
         if !a.trouble.is_empty() { trouble_of(a, mut out) }
@@ -230,7 +230,7 @@ fn item_of(a: Agent, k: u64, i: u64, look: Look, mut out: Vec<page.Block>) {
             for c in it.kids {
                 let n = a.rec.find(c) ?? continue
                 let s: view Talk = a.rec.talks[n]
-                let said = if s.state == "running" { "${a.tidy(s.doing())}  \u{b7}  ${s.items.len()} steps" } else if s.state == "asks" { "Needs you" } else { done_in(s) }
+                let said = if s.state == "running" { "${a.tidy(s.doing())}${if s.quiet { "" } else { "  \u{b7}  ${s.items.len()} steps" }}" } else if s.state == "asks" { "Needs you" } else { done_in(s) }
                 out.push(page.Block { kind: "step", live: s.state == "running" || s.state == "asks", mark: if s.state == "asks" { "ask" } else { "branch" }, tone: if s.state == "running" { "call" } else if s.state == "asks" { "warn" } else { "" }, spans: [page.Span { text: s.name.clone(), bold: true }, say("  $said")], run: "agents.open", arg: "${a.rec.id}/$c" })
             }
             if !it.kids.is_empty() { return }
@@ -356,7 +356,7 @@ fn form_page(f: Form) -> Vec<page.Block> {
     if f.chosen() is .Some(i) && f.kinds[i].found.is_empty() {
         let k: view Kind = f.kinds[i]
         if k.install.is_empty() { out.push(page.Block { kind: "text", spans: [say("There's no "), page.Span { text: k.run[0].clone(), code: true }, say(" on your PATH. Check the command under \"agents\" in settings.json.")] }) } else {
-            out.push(page.Block { kind: "text", spans: [say("${k.name} needs a small program that connects it to editors. It installs with npm, which comes with Node.js:")] })
+            out.push(page.Block { kind: "text", spans: [say(k.needs)] })
             out.push(page.Block { kind: "code", text: k.install.clone(), lang: "sh" })
             out.push(page.Block { kind: "actions", buttons: [button("Install it in a terminal", "agents.install", "", true), button("Look again", "agents.look", "", false)] })
         }

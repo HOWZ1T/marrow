@@ -64,7 +64,13 @@ pub struct Step {
     pub line: u64 = 0
     /// What it said, what it changed, and the sessions it started, when the message had any of these.
     pub content: Option<Content> = .None
+    /// The subagents it starts, from an agent that tells of them only here. What they do and when they're done isn't told.
+    pub starts: Vec<Start> = []
+    /// The things to do, from an agent that writes them down with a tool.
+    pub plan: Option<Vec<Todo>> = .None
 }
+
+pub struct Start { pub name: str, pub task: str }
 
 pub struct Content { pub text: str = "", pub changes: Vec<Change> = [], pub sessions: Vec<str> = [] }
 
@@ -171,6 +177,9 @@ pub struct Welcome {
     pub loads: bool
     /// It takes in words while it works. See `steer`.
     pub steers: bool = false
+    /// It takes in words while it works as an ordinary `say`. The one that was open is answered at once, and the turn goes on
+    /// under the new one. It turns that down while it waits for an answer from the user.
+    pub takes_over: bool = false
     /// Ways to sign in that it can carry out itself.
     pub ways: Vec<Choice> = []
 }
@@ -182,7 +191,16 @@ pub fn read_welcome(v: std.json.Value) -> Welcome {
         if text_at(m, "type") == "terminal" || text_at(m, "id").contains("api-key") { continue }
         ways.push(Choice { id: text_at(m, "id"), name: text_at(m, "name"), about: text_at(m, "description") })
     }
-    Welcome { name: text_at(v, "agentInfo.title"), resumes: at(v, "agentCapabilities.sessionCapabilities.resume").is_object(), loads: at(v, "agentCapabilities.loadSession").as_bool() ?? false, steers: at(v, "_meta.steering.supported").as_bool() ?? at(v, "agentCapabilities._meta.steering.supported").as_bool() ?? false, ways: move ways }
+    Welcome { name: text_at(v, "agentInfo.title"), resumes: at(v, "agentCapabilities.sessionCapabilities.resume").is_object(), loads: at(v, "agentCapabilities.loadSession").as_bool() ?? false, steers: at(v, "_meta.steering.supported").as_bool() ?? at(v, "agentCapabilities._meta.steering.supported").as_bool() ?? false, takes_over: takes_over(v), ways: move ways }
+}
+
+/// Google's `agy` has done it since 1.5. It doesn't say so, and Google's other program, `antigravity-acp`, can't.
+priv fn takes_over(v: std.json.Value) -> bool {
+    if text_at(v, "agentInfo.name") != "Antigravity ACP Server" { return false }
+    let parts = text_at(v, "agentInfo.version").split(".")
+    if parts.len() < 2 { return false }
+    let big = (try std.num.parse_u64(parts[0])).ok() ?? 0
+    big > 1 || (big == 1 && ((try std.num.parse_u64(parts[1])).ok() ?? 0) >= 5)
 }
 
 /// What went wrong, with the detail agents tend to put in `data`.
@@ -268,7 +286,31 @@ priv fn read_step(u: std.json.Value) -> Step {
         }
         out.content = .Some(move got)
     }
+    read_tool(u, mut out)
     out
+}
+
+/// Whether a step is a call of one of the agent's own tools. Not every version gives the name.
+priv fn calls(u: std.json.Value, tool: str) -> bool {
+    let title = text_at(u, "title")
+    text_at(u, "name") == tool || title == tool || title == "Run $tool" || title == "Run $tool?" || title == "Running $tool"
+}
+
+/// Google's `agy` tells of its subagents, its list of things to do and the tools it was given as calls of tools of its own.
+priv fn read_tool(u: std.json.Value, mut out: Step) {
+    let given = at(u, "rawInput")
+    if !given.is_object() { return }
+    if calls(u, "update_steps") {
+        let list = items(given, "steps")
+        if !list.is_empty() { out.plan = .Some(list.map { s => Todo { text: text_at(s, "title"), status: match text_at(s, "status") { "done" | "skipped" => "completed", "in_progress" => "in_progress", _ => "pending" } } }) }
+    } else if calls(u, "invoke_subagent") || calls(u, "start_subagent") {
+        let all = items(given, "Subagents")
+        if all.is_empty() { all.push(given.clone()) }
+        for s in all { if !text_at(s, "Prompt").is_empty() { out.starts.push(Start { name: text_at(s, "Role"), task: text_at(s, "Prompt") }) } }
+    } else if !text_at(given, "ServerName").is_empty() && (calls(u, "call_mcp_tool") || text_at(u, "title").starts_with("MCP Tool")) {
+        out.title = .Some("mcp__${text_at(given, "ServerName")}__${text_at(given, "ToolName")}")
+        out.kind = .Some("other")
+    } else if calls(u, "run_command") && !text_at(given, "CommandLine").is_empty() { out.title = .Some(text_at(given, "CommandLine")) }
 }
 
 /// Put what an update says into a step.
@@ -281,6 +323,8 @@ pub fn Step.merge(mut s: Step, u: Step) {
         s.line = u.line
     }
     if u.content is .Some(_) { s.content = u.content.clone() }
+    if !u.starts.is_empty() { s.starts = u.starts.clone() }
+    if u.plan is .Some(_) { s.plan = u.plan.clone() }
 }
 
 /// The settings in an answer that starts a session, or in an update.
