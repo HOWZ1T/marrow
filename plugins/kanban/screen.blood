@@ -104,6 +104,7 @@ pub fn panel_of(b: Board) -> hemogen_plugin.Act {
         buttons: [
             hemogen_plugin.Button { label: "Board", run: "kanban.open", tip: "Open the multi-column Kanban board" }
             hemogen_plugin.Button { label: "Channels", run: "kanban.channels", tip: "Customize board channels" }
+            hemogen_plugin.Button { label: "Hide", run: "kanban.toggle", tip: "Hide the Kanban panel" }
         ]
     }
 }
@@ -165,6 +166,7 @@ pub fn board_page(b: Board, filter_priority: str, filter_tag: str, notice: str) 
             level: 2
             spans: [say("Kanban board")]
             buttons: [
+                btn("Toggle panel", "kanban.toggle", "", false)
                 btn("Customize channels", "kanban.channels", "", false)
             ]
         }

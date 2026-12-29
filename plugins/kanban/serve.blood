@@ -12,6 +12,7 @@ pub struct State {
     pub board: Board = Board {}
     /// Current Unix time in seconds.
     pub now: i64 = 0
+    pub panel_open: bool = false
     pub board_open: bool = false
     pub channels_open: bool = false
     /// Channel id targeted by the board tab's quick-add input box.
@@ -42,9 +43,17 @@ pub fn serve() needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
 
 priv fn commands() -> Vec<hemogen_plugin.Act> {
     [
-        hemogen_plugin.Act { verb: "command", id: "kanban.open", title: "Open Kanban board", keys: "Ctrl+Shift+K", menu: "Kanban" }
-        hemogen_plugin.Act { verb: "command", id: "kanban.channels", title: "Customize Kanban channels", menu: "Kanban" }
+        hemogen_plugin.Act { verb: "command", id: "kanban.open", title: "Kanban: Open board", menu: "Kanban" }
+        hemogen_plugin.Act { verb: "command", id: "kanban.toggle", title: "Kanban: Show or hide panel", menu: "Kanban" }
+        hemogen_plugin.Act { verb: "command", id: "kanban.channels", title: "Kanban: Customize channels", menu: "Kanban" }
     ]
+}
+
+priv fn status_of(b: Board) -> hemogen_plugin.Act {
+    let open: u64 = 0
+    for c in b.channels { if !c.done { open += b.in_channel(c.id).len() } }
+    let text = if open > 0 { "Kanban · $open" } else { "Kanban" }
+    hemogen_plugin.Act { verb: "status", id: "kanban", text, run: "kanban.toggle", tip: "Show or hide the Kanban panel" }
 }
 
 priv fn note(text: str) -> hemogen_plugin.Act { hemogen_plugin.Act { verb: "note", text: text.clone() } }
@@ -93,7 +102,8 @@ priv fn State.item_tab(s: State, id: u64, verb: str) -> Option<hemogen_plugin.Ac
 }
 
 priv fn State.redraw_all(s: State, mut out: Vec<hemogen_plugin.Act>) {
-    out.push(panel_of(s.board))
+    out.push(status_of(s.board))
+    if s.panel_open { out.push(panel_of(s.board)) }
     if s.board_open { out.push(s.board_tab("refresh")) }
     if s.channels_open { out.push(s.channels_tab("refresh")) }
     for id in s.open_items {
@@ -146,7 +156,7 @@ pub fn State.hear(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.A
             if s.board.take_ops(s.folder) { let _ = save(s.folder, s.board) }
             let out = commands()
             out.push(hemogen_plugin.Act { verb: "tick" })
-            out.push(panel_of(s.board))
+            out.push(status_of(s.board))
             out
         }
         "tick" | "focus" => {
@@ -245,6 +255,16 @@ priv fn State.obey(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.
         "kanban.open" => {
             s.board_open = true
             out.push(s.board_tab("show"))
+        }
+        "kanban.toggle" => {
+            if s.panel_open {
+                s.panel_open = false
+                out.push(hemogen_plugin.Act { verb: "remove", id: "kanban" })
+            } else {
+                s.panel_open = true
+                out.push(panel_of(s.board))
+                out.push(hemogen_plugin.Act { verb: "run", run: "show.kanban" })
+            }
         }
         "kanban.channels" => {
             s.channels_open = true

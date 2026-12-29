@@ -188,8 +188,17 @@ test "plugin serve loop handles create, move with done-gate rejection, toggle cr
     provide { std.sys.MemFs } {
         let s = State { now: 100 }
         let start_acts = s.hear(hemogen_plugin.Event { on: "start", home: "/cfg/kanban", root: "/work/app" })
-        assert (start_acts.any { a => a.verb == "panel" && a.id == "kanban" })
-        assert (start_acts.any { a => a.verb == "command" && a.id == "kanban.open" })
+        // Panel stays hidden by default until toggled, and commands leave default shortcuts unbound to avoid conflicts.
+        assert !(start_acts.any { a => a.verb == "panel" && a.id == "kanban" })
+        assert (start_acts.any { a => a.verb == "status" && a.id == "kanban" && a.run == "kanban.toggle" })
+        assert (start_acts.any { a => a.verb == "command" && a.id == "kanban.open" && a.keys.is_empty() })
+        assert (start_acts.any { a => a.verb == "command" && a.id == "kanban.toggle" && a.keys.is_empty() })
+
+        // Toggling shows the panel, and toggling again removes it from the right slot.
+        let shown = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.toggle" })
+        assert s.panel_open && (shown.any { a => a.verb == "panel" && a.id == "kanban" })
+        let hidden = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.toggle" })
+        assert !s.panel_open && (hidden.any { a => a.verb == "remove" && a.id == "kanban" })
 
         let _ = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.open" })
         let _ = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.quick-add", arg: "Ship v1\nFull details" })
