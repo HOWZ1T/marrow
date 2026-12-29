@@ -229,6 +229,17 @@ fn State.tick(mut s: State) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs, std.s
         i += 1
     }
     s.stale = false
+    if s.ticks % 5 == 0 && (s.list.any { a => a.rec.grants is .None }) {
+        let m = recall(s.home)
+        for j in 0..s.list.len() {
+            if s.list[j].rec.grants is .Some(_) { continue }
+            let fresh = m.of(s.list[j].rec.kind).grants
+            if fresh != s.list[j].grants {
+                s.list[j].set_grants(fresh)
+                s.after(j, mut out)
+            }
+        }
+    }
     s.pace(mut out)
     s.watch_usage(mut out)
     if s.probe is .Some(p) && (p.phase is .Idle | .Off) && s.now - p.rested > 90 { s.end_probe(mut out) }
@@ -430,12 +441,36 @@ fn State.obey(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.Act> 
         "agents.permit" | "agents.pick" | "agents.answer" | "agents.skip" => {
             let i = s.find(id) ?? return []
             match e.run {
-                "agents.permit" if parts.len() > 2 => s.list[i].permit(what, parts[2])
+                "agents.permit" if parts.len() > 2 => {
+                    let remembered = s.list[i].grant_for_option(what, parts[2])
+                    s.list[i].permit(what, parts[2])
+                    if remembered is .Some(g) { s.remember_grant(i, .Some(g), mut out) }
+                }
                 "agents.pick" if parts.len() > 3 => s.list[i].pick(what, parts[2], parts[3])
                 "agents.answer" => s.list[i].reply_form(what)
                 _ => s.list[i].skip(what)
             }
             s.after(i, mut out)
+        }
+        "agents.allow-always" => {
+            let i = s.find(id) ?? return []
+            if parts.len() < 3 { return [] }
+            let grant: Option<Grant> = if parts[2] == "all" { .None } else {
+                let .Some(g) = Grant.decode(parts[2]) else { return [] }
+                .Some(g)
+            }
+            s.list[i].permit_always(what, grant.clone())
+            s.remember_grant(i, grant, mut out)
+            s.after(i, mut out)
+        }
+        "agents.grant-task" => {
+            let i = s.find(id) ?? return []
+            let spec = if parts.len() > 2 { parts[2].clone() } else { "" }
+            s.grant_task(i, what, spec, mut out)
+        }
+        "agents.grant-default" => {
+            let spec = if parts.len() > 2 { parts[2].clone() } else { "" }
+            s.grant_default(id, what, spec, mut out)
         }
         "agents.set" => {
             let i = s.find(id) ?? return []
@@ -611,12 +646,13 @@ fn State.start(mut s: State, task: str, mut out: Vec<hemogen_plugin.Act>) needs 
     // What you picked for this task is what you picked last.
     let m = recall(s.home)
     let known = m.of(rec.kind)
+    let grants = known.grants.clone()
     for r in ROLES { if s.form.picks.get_view(r.0) is .Some(want) { let _ = known.last.insert(r.0.clone(), want.to_owned()) } }
     rec.picks = known.wishes(s.form.picks)
     let _ = m.agents.insert(rec.kind.clone(), move known)
     m.keep(s.home)
     s.end_probe(mut out)
-    s.list.insert(0, Agent { rec: move rec, queue: [if s.form.contract { "$task\n\n${hemogen.review.contract_ask()}" } else { task.clone() }], tools: s.me.clone() }) catch { _ => return }
+    s.list.insert(0, Agent { rec: move rec, queue: [if s.form.contract { "$task\n\n${hemogen.review.contract_ask()}" } else { task.clone() }], tools: s.me.clone(), grants: move grants }) catch { _ => return }
     if (try std.sys.Fs.make_dir_all(s.home)).is_ok() { let _ = try std.sys.write_text("${s.home}/last", "${s.form.kind}${if s.form.contract { "\ncontract" } else { "" }}") }
     s.launch(0, mut out)
     s.keep(0)
@@ -635,7 +671,106 @@ fn State.start(mut s: State, task: str, mut out: Vec<hemogen_plugin.Act>) needs 
 
 /// Give an agent that isn't running what it had to choose from, so that you can before it runs.
 fn State.dress(mut s: State, i: u64) needs { std.sys.Fs } {
-    if s.list[i].settings.is_empty() { s.list[i].settings = recall(s.home).of(s.list[i].rec.kind).with(s.list[i].rec.picks) }
+    let known = recall(s.home).of(s.list[i].rec.kind)
+    if s.list[i].settings.is_empty() { s.list[i].settings = known.with(s.list[i].rec.picks) }
+    s.list[i].grants = s.list[i].rec.grants.clone() ?? known.grants.clone()
+}
+
+/// Refresh active grants on all tasks of `kind` that follow the agent type's defaults, settling any newly matched waits.
+fn State.sync_grants(mut s: State, kind: str, grants: Grants, mut out: Vec<hemogen_plugin.Act>) {
+    for i in 0..s.list.len() {
+        if s.list[i].rec.kind != kind || s.list[i].rec.grants is .Some(_) { continue }
+        s.list[i].set_grants(grants.clone())
+        s.after(i, mut out)
+    }
+}
+
+/// Remember a grant (or blanket `all` when `None`) for an agent type in `choices.json`, updating any task override and syncing open tasks.
+fn State.remember_grant(mut s: State, i: u64, grant: Option<Grant>, mut out: Vec<hemogen_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
+    let kind = s.list[i].rec.kind.clone()
+    let m = recall(s.home)
+    let known = m.of(kind)
+    if grant is .Some(g) { known.grants.add(g.clone()) } else { known.grants.all = true }
+    let next = known.grants.clone()
+    let _ = m.agents.insert(kind.clone(), move known)
+    m.keep(s.home)
+    if s.list[i].rec.grants is .Some(old) {
+        let local = old.clone()
+        if grant is .Some(g) { local.add(g.clone()) } else { local.all = true }
+        s.list[i].rec.grants = .Some(local.clone())
+        s.list[i].set_grants(local)
+        s.keep(i)
+        s.after(i, mut out)
+    }
+    s.sync_grants(kind, next, mut out)
+    if s.fixing { out.push(s.show_defaults("refresh")) }
+}
+
+/// Apply a task-level grant action (`all`, `ask`, `remove`, `default`, `save`) from the conversation box or settings.
+fn State.grant_task(mut s: State, i: u64, action: str, spec: str, mut out: Vec<hemogen_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
+    let kind = s.list[i].rec.kind.clone()
+    match action {
+        "all" => {
+            let next = s.list[i].grants.clone()
+            next.all = !next.all
+            s.list[i].rec.grants = .Some(next.clone())
+            s.list[i].set_grants(next)
+            s.keep(i)
+            s.after(i, mut out)
+        }
+        "ask" => {
+            let empty = Grants {}
+            s.list[i].rec.grants = .Some(empty.clone())
+            s.list[i].set_grants(empty)
+            s.keep(i)
+            s.after(i, mut out)
+        }
+        "remove" => if Grant.decode(spec) is .Some(g) {
+            let next = s.list[i].grants.clone()
+            next.remove(g)
+            s.list[i].rec.grants = .Some(next.clone())
+            s.list[i].set_grants(next)
+            s.keep(i)
+            s.after(i, mut out)
+        }
+        "default" => {
+            let next = recall(s.home).of(kind).grants
+            s.list[i].rec.grants = .None
+            s.list[i].set_grants(next)
+            s.keep(i)
+            s.after(i, mut out)
+        }
+        "save" => {
+            let next = s.list[i].grants.clone()
+            let m = recall(s.home)
+            let known = m.of(kind)
+            known.grants = next.clone()
+            let _ = m.agents.insert(kind.clone(), move known)
+            m.keep(s.home)
+            s.list[i].rec.grants = .None
+            s.keep(i)
+            s.sync_grants(kind, next, mut out)
+            if s.fixing { out.push(s.show_defaults("refresh")) }
+        }
+        _ => {}
+    }
+}
+
+/// Apply a default-level grant action (`all`, `remove`, `clear`) for an agent type from Defaults for new tasks.
+fn State.grant_default(mut s: State, kind: str, action: str, spec: str, mut out: Vec<hemogen_plugin.Act>) needs { std.sys.Fs, std.sys.Env } {
+    let m = recall(s.home)
+    let known = m.of(kind)
+    match action {
+        "all" => known.grants.all = !known.grants.all
+        "remove" => if Grant.decode(spec) is .Some(g) { known.grants.remove(g) }
+        "clear" => known.grants = Grants {}
+        _ => return
+    }
+    let next = known.grants.clone()
+    let _ = m.agents.insert(kind.clone(), move known)
+    m.keep(s.home)
+    s.sync_grants(kind, next, mut out)
+    out.push(s.show_defaults("refresh"))
 }
 
 /// Keep what an agent said it has to choose from.

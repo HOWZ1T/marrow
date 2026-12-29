@@ -1,0 +1,223 @@
+/// Remembered always-allow permission grants for an agent: blanket allow-all, or rules by tool kind, MCP server, or tool.
+///
+/// Nothing here touches disk; `choices.blood` and `record.blood` persist these, and `serve.blood` keeps them in sync.
+namespace hemogen.agents
+
+/// One remembered permission grant, matching a tool kind (`edit`, `execute`, ...), a whole MCP server (`hemogen`),
+/// or one named tool (including a specific MCP tool `server/tool`).
+@derive(std.Json, Eq)
+pub struct Grant {
+    /// `kind`, `mcp`, or `tool`.
+    pub kind: str
+    /// What it matches: an ACP tool kind, an MCP server name, or a tool name.
+    pub target: str
+}
+
+/// Permissions an agent may have without asking: everything, or specific tool kinds, MCP servers, and tools.
+@derive(std.Json, Eq)
+pub struct Grants {
+    /// Auto-approve every permission request without asking.
+    pub all: bool = false
+    /// Specific tool kinds, MCP servers, and tools that are always allowed.
+    pub rules: Vec<Grant> = []
+}
+
+/// Strip punctuation and call arguments from a tool token.
+priv fn clean_token(text: str) -> str {
+    let out = text.trim()
+    if (try out.find("(")).ok() is .Some(cut) { out = out[0..cut].clone() }
+    while !out.is_empty() && (out.ends_with("?") || out.ends_with(":") || out.ends_with(",") || out.ends_with(".") || out.ends_with("`") || out.ends_with(")")) { out = out[0..(out.len() - 1)].clone() }
+    while !out.is_empty() && out.starts_with("`") { out = out[1..out.len()].clone() }
+    out.trim()
+}
+
+/// Extract `(server, tool)` when a tool name or title refers to an MCP tool.
+fn mcp_of(name: str) -> Option<(str, str)> {
+    let low = std.text.lower(one_line(name).trim())
+    if low.is_empty() { return .None }
+    for raw in low.split(" ") {
+        let tok = clean_token(raw)
+        if tok.starts_with("mcp__") {
+            let rest = tok[5..tok.len()].clone()
+            let cut = rest.find("__") ?? continue
+            let server = rest[0..cut].clone()
+            let tool = rest[(cut + 2)..rest.len()].clone()
+            if !server.is_empty() && !tool.is_empty() { return .Some((move server, move tool)) }
+        } else if tok.starts_with("mcp_") {
+            let rest = tok[4..tok.len()].clone()
+            let cut = rest.find("_") ?? continue
+            let server = rest[0..cut].clone()
+            let tool = rest[(cut + 1)..rest.len()].clone()
+            if !server.is_empty() && !tool.is_empty() { return .Some((move server, move tool)) }
+        }
+    }
+    let whole = clean_token(low)
+    for prefix in ["hemogen.", "marrow."] {
+        if whole.starts_with(prefix) {
+            let tool = whole[prefix.len()..whole.len()].clone()
+            if !tool.is_empty() && !tool.contains(" ") && !tool.contains(".") && !tool.contains("/") && tool != "blood" && tool != "json" && tool != "md" { return .Some(("hemogen", move tool)) }
+        }
+    }
+    .None
+}
+
+priv fn is_known_kind(k: str) -> bool {
+    match k { "read" | "edit" | "delete" | "move" | "search" | "execute" | "fetch" | "think" | "switch_mode" => true, _ => false }
+}
+
+priv fn raw_call(it: Item) -> str { if !it.call.is_empty() { it.call.clone() } else { it.text.clone() } }
+
+priv fn mcp_for_item(it: Item) -> Option<(str, str)> {
+    if mcp_of(raw_call(it)) is .Some(pair) { return .Some(pair) }
+    if !it.call.is_empty() && it.call != it.text { return mcp_of(it.text) }
+    .None
+}
+
+/// The narrowest grant that matches this step, remembered when the user picks an agent's own `allow_always` option.
+fn primary_grant(it: Item) -> Option<Grant> {
+    if mcp_for_item(it) is .Some((server, tool)) { return .Some(Grant { kind: "tool", target: "$server/$tool" }) }
+    if is_known_kind(it.tool) { return .Some(Grant { kind: "kind", target: it.tool.clone() }) }
+    let name = one_line(raw_call(it)).trim()
+    if !name.is_empty() { return .Some(Grant { kind: "tool", target: move name }) }
+    .None
+}
+
+/// The specific grants to offer on a permission prompt for this step (excluding blanket `all`), from narrowest to broadest.
+fn offered_grants(it: Item) -> Vec<Grant> {
+    if mcp_for_item(it) is .Some((server, tool)) {
+        return [Grant { kind: "tool", target: "$server/$tool" }, Grant { kind: "mcp", target: move server }]
+    }
+    if primary_grant(it) is .Some(g) { return [move g] }
+    []
+}
+
+/// Whether these remembered grants allow this step without asking the user.
+fn Grants.allows(g: Grants, it: Item) -> bool {
+    if g.all { return true }
+    if g.rules.is_empty() { return false }
+    let candidates = offered_grants(it)
+    if !it.call.is_empty() {
+        let exact = one_line(it.call).trim()
+        if !exact.is_empty() { candidates.push(Grant { kind: "tool", target: move exact }) }
+    }
+    for c in candidates { if (g.rules.any { r => r == c }) { return true } }
+    false
+}
+
+/// Add a rule if it isn't already present.
+fn Grants.add(mut g: Grants, rule: Grant) {
+    if rule.kind.is_empty() || rule.target.is_empty() { return }
+    if !(g.rules.any { r => r == rule }) { g.rules.push(rule.clone()) }
+}
+
+/// Remove a matching rule, if present.
+fn Grants.remove(mut g: Grants, rule: Grant) { g.rules.retain { r => r != rule } }
+
+/// Whether no blanket or per-rule grants are active.
+fn Grants.is_empty(g: Grants) -> bool { !g.all && g.rules.is_empty() }
+
+/// Pick the option id to send when auto-approving: `allow_always` if offered, otherwise `allow_once`.
+fn allow_option(options: Vec<acp.Choice>) -> Option<str> {
+    for o in options { if o.kind == "allow_always" && !o.id.is_empty() { return .Some(o.id.clone()) } }
+    for o in options { if o.kind == "allow_once" && !o.id.is_empty() { return .Some(o.id.clone()) } }
+    .None
+}
+
+/// Human-readable label for a grant, for prompts, settings, and defaults.
+fn Grant.label(g: Grant) -> str {
+    match g.kind {
+        "mcp" => "${g.target} MCP"
+        "kind" => match g.target {
+            "read" => "Read files"
+            "edit" => "Edit files"
+            "delete" => "Delete files"
+            "move" => "Move files"
+            "search" => "Search"
+            "execute" => "Run commands"
+            "fetch" => "Web fetch"
+            "think" => "Thinking"
+            "switch_mode" => "Mode changes"
+            _ => g.target.clone()
+        }
+        _ => g.target.clone()
+    }
+}
+
+/// Compact `kind:target` encoding for command arguments.
+fn Grant.encode(g: Grant) -> str { "${g.kind}:${g.target}" }
+
+/// Parse a compact `kind:target` command argument back into a grant.
+fn Grant.decode(text: str) -> Option<Grant> {
+    let cut = text.find(":") ?? return .None
+    let kind = text[0..cut].clone()
+    let target = text[(cut + 1)..text.len()].clone()
+    if (kind != "kind" && kind != "mcp" && kind != "tool") || target.is_empty() { return .None }
+    .Some(Grant { kind, target })
+}
+
+priv fn short_label(text: str) -> str {
+    if text.len() <= 26 { text.clone() } else { "${text[0..text.floor_char_boundary(24)]}\u{2026}" }
+}
+
+/// The box tool button for this task's always-allow permissions.
+fn grant_tool(grants: Grants, overridden: bool, id: str) -> hemogen_plugin.Button {
+    let label = if grants.all { "Always allow all" } else if grants.rules.len() == 1 { short_label("Allow: ${grants.rules[0].label()}") } else if !grants.rules.is_empty() { "Always allow (${grants.rules.len()})" } else { "Ask before tools" }
+    let tip: str = if grants.all { "Always allow: every permission grant is auto-approved" } else if !grants.rules.is_empty() { "Always allow: ${grants.rules.len()} remembered ${if grants.rules.len() == 1 { "rule" } else { "rules" }}" } else { "Permissions: asks before tools that need confirmation" }
+    if overridden { tip.push("\nOverridden for this task") }
+    let choices: Vec<hemogen_plugin.Button> = [
+        hemogen_plugin.Button { label: "Ask before tools", run: "agents.grant-task", arg: "$id\nask\n", on: grants.is_empty(), tip: "Prompt before tools that ask for permission in this task" }
+        hemogen_plugin.Button { label: "Always allow all", run: "agents.grant-task", arg: "$id\nall\n", on: grants.all, tip: "Auto-approve every permission prompt in this task" }
+    ]
+    for r in grants.rules {
+        choices.push(hemogen_plugin.Button { label: "Remove: ${r.label()}", run: "agents.grant-task", arg: "$id\nremove\n${r.encode()}", tip: "Stop auto-approving ${r.label()} in this task" })
+    }
+    if overridden {
+        choices.push(hemogen_plugin.Button { label: "Use agent defaults", run: "agents.grant-task", arg: "$id\ndefault\n", tip: "Follow the agent type's remembered grants again" })
+        choices.push(hemogen_plugin.Button { label: "Save as agent default", run: "agents.grant-task", arg: "$id\nsave\n", tip: "Remember these permissions for every task of this agent" })
+    }
+    hemogen_plugin.Button { label, run: "", tip, tone: if grants.all { "warn" } else { "" }, choices: move choices }
+}
+
+/// The always-allow controls inside an agent conversation's settings foldout.
+fn grants_of(id: str, kind: str, grants: Grants, overridden: bool, mut out: Vec<page.Block>) {
+    let scope = if overridden { "  Overridden for this task" } else if !kind.is_empty() { "  Using $kind defaults" } else { "" }
+    out.push(page.Block { kind: "text", spans: [page.Span { text: "Always allow", bold: true }, say(scope)] })
+    let row: Vec<page.Span> = [
+        button("Ask before tools", "agents.grant-task", "$id\nask\n", grants.is_empty())
+        button("Always allow all", "agents.grant-task", "$id\nall\n", grants.all)
+    ]
+    if overridden {
+        row.push(button("Use agent defaults", "agents.grant-task", "$id\ndefault\n", false))
+        row.push(button("Save as default", "agents.grant-task", "$id\nsave\n", false))
+    }
+    row.push(button("Edit defaults", "agents.defaults", "", false))
+    out.push(page.Block { kind: "actions", buttons: move row })
+    if !grants.rules.is_empty() {
+        let rules: Vec<page.Span> = []
+        for r in grants.rules {
+            let b = button("${r.label()} \u{00d7}", "agents.grant-task", "$id\nremove\n${r.encode()}", false)
+            b.tip = "Stop auto-approving ${r.label()} in this task"
+            rules.push(move b)
+        }
+        out.push(page.Block { kind: "actions", buttons: move rules })
+    }
+}
+
+/// The always-allow controls for one agent type on the Defaults for new tasks page.
+fn default_grants_of(kind: str, grants: Grants, mut out: Vec<page.Block>) {
+    out.push(page.Block { kind: "text", spans: [page.Span { text: "Always allow", bold: true }] })
+    let row: Vec<page.Span> = [
+        button("Ask as needed", "agents.grant-default", "$kind\nclear\n", grants.is_empty())
+        button("Always allow all", "agents.grant-default", "$kind\nall\n", grants.all)
+    ]
+    out.push(page.Block { kind: "actions", buttons: move row })
+    if !grants.rules.is_empty() {
+        let rules: Vec<page.Span> = []
+        for r in grants.rules {
+            let b = button("${r.label()} \u{00d7}", "agents.grant-default", "$kind\nremove\n${r.encode()}", false)
+            b.tip = "Remove always-allow for ${r.label()}"
+            rules.push(move b)
+        }
+        out.push(page.Block { kind: "actions", buttons: move rules })
+    }
+}

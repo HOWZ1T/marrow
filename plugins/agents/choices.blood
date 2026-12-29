@@ -28,6 +28,8 @@ pub struct Known {
     /// By role: what you picked last, and what every new task starts with instead.
     pub last: Map<str, str> = Map.new()
     pub fixed: Map<str, str> = Map.new()
+    /// Permissions always allowed for this agent across tasks and projects.
+    pub grants: Grants = Grants {}
     /// When it was last asked, in seconds since 1970.
     pub seen: i64 = 0
 }
@@ -148,6 +150,7 @@ fn defaults_page(list: Vec<Kind>, m: Memory, asking: str) -> Vec<page.Block> {
                 out.push(page.Block { kind: "text", spans: [say("What it has to choose from isn't known yet.")] })
                 out.push(page.Block { kind: "actions", buttons: [button("Ask it", "agents.ask-around", k.name, false)] })
             }
+            default_grants_of(k.name, known.grants, mut out)
             continue
         }
         for r in ROLES {
@@ -168,6 +171,7 @@ fn defaults_page(list: Vec<Kind>, m: Memory, asking: str) -> Vec<page.Block> {
                 break
             }
         }
+        default_grants_of(k.name, known.grants, mut out)
     }
     if out.len() == 2 { out.push(page.Block { kind: "text", spans: [say("No agent is installed yet. New agent says how to get one.")] }) }
     out

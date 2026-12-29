@@ -91,6 +91,8 @@ pub struct Agent {
     launches: Vec<(str, Vec<acp.Start>)> = []
     /// It's being stopped so that it gets what you want to say now.
     cutting: bool = false
+    /// Active always-allow grants for this agent (either its task override or the agent type's remembered grants).
+    grants: Grants = Grants {}
 }
 
 pub const CLIENT: acp.Client = acp.Client { name: "hemogen", title: "Hemogen", version: "0.2.0" }
@@ -210,6 +212,12 @@ fn Agent.hear(mut a: Agent, line: str, now: i64) -> bool {
             a.did(k, step, now)
             let it: Option<Item> = .None
             for i in a.rec.talks[k].items { if i.kind == "step" && i.id == step.id { it = .Some(i.clone()) } }
+            let check = it.clone() ?? Item { kind: "step", id: step.id.clone(), tool: step.kind.clone() ?? "other", call: step.name.clone() ?? step.title.clone() ?? "", text: step.title.clone() ?? "" }
+            if a.grants.allows(check) && allow_option(options) is .Some(opt) {
+                a.out.push(acp.allow(id, opt))
+                a.dirty = true
+                return true
+            }
             a.ask(k, Wait { id, session, step: move it, options }, now)
         }
         .Question { id, session, text, fields } => {
@@ -719,8 +727,59 @@ fn Agent.stop(mut a: Agent, session: str) -> bool {
 
 /// Choose one of the options of a permission.
 fn Agent.permit(mut a: Agent, id: str, option: str) {
+    let remembered = a.grant_for_option(id, option)
     for w in a.waits { if w.id == id { a.out.push(acp.allow(id, option)) } }
     a.settle(id)
+    if remembered is .Some(g) {
+        a.grants.add(g)
+        a.auto_settle()
+    }
+}
+
+/// Auto-approve any pending permission waits that now match `a.grants` (including subagents).
+fn Agent.auto_settle(mut a: Agent) {
+    let ids: Vec<(str, str)> = []
+    for w in a.waits {
+        let .Some(s) = w.step.clone() else { continue }
+        if !a.grants.allows(s) { continue }
+        if allow_option(w.options) is .Some(opt) { ids.push((w.id.clone(), opt)) }
+    }
+    for pair in ids {
+        a.out.push(acp.allow(pair.0, pair.1))
+        a.settle(pair.0)
+    }
+}
+
+/// The grant to remember when the user picks an agent's own `allow_always` option on wait `id`, if any.
+fn Agent.grant_for_option(a: Agent, id: str, option: str) -> Option<Grant> {
+    for w in a.waits {
+        if w.id != id { continue }
+        if !(w.options.any { o => o.id == option && o.kind == "allow_always" }) { return .None }
+        if w.step is .Some(s) { return primary_grant(s) }
+        return .None
+    }
+    .None
+}
+
+/// Approve wait `id` and add either blanket `all` (`None`) or a specific `Grant` to `a.grants`, settling any other matching waits.
+fn Agent.permit_always(mut a: Agent, id: str, grant: Option<Grant>) {
+    if grant is .Some(g) { a.grants.add(g) } else { a.grants.all = true }
+    let sent = false
+    for w in a.waits {
+        if w.id != id { continue }
+        if allow_option(w.options) is .Some(opt) {
+            a.out.push(acp.allow(id, opt))
+            sent = true
+        }
+    }
+    if sent { a.settle(id) }
+    a.auto_settle()
+}
+
+/// Replace `a.grants` with `grants` and auto-settle any pending permission waits that now match.
+fn Agent.set_grants(mut a: Agent, grants: Grants) {
+    a.grants = grants.clone()
+    a.auto_settle()
 }
 
 /// Pick an answer to one question of a form. When that's all it asked, it goes off.

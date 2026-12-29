@@ -185,7 +185,7 @@ fn status_line(a: Agent, k: u64, look: Look, now: i64) -> page.Block {
     }
     let text: str = ""
     for w in words { text.push(if text.is_empty() { w } else { "  \u{b7}  $w" }) }
-    let more = k == 0 && (a.settings.any { s => role_of(s).is_empty() })
+    let more = k == 0
     // It turns while the agent is at it, and calls when it needs you.
     let asks = t.state == "asks" || (k == 0 && !a.waits.is_empty())
     let live = asks || (t.state == "running" && a.phase is .Working | .Starting)
@@ -207,6 +207,7 @@ fn settings_of(a: Agent, mut out: Vec<page.Block>) {
         out.push(page.Block { kind: "text", spans: [page.Span { text: s.name.clone(), bold: true }, say(if about.is_empty() { "" } else { "  $about" })] })
         out.push(page.Block { kind: "actions", buttons: s.choices.map { c => button(c.name, "agents.set", "${a.rec.id}\n${s.id}\n${c.id}", c.id == s.now) } })
     }
+    grants_of(a.rec.id, a.rec.kind, a.grants, a.rec.grants is .Some(_), mut out)
 }
 
 fn plan_of(a: Agent, look: Look, mut out: Vec<page.Block>) {
@@ -280,10 +281,20 @@ fn wait_of(a: Agent, w: Wait, mut out: Vec<page.Block>) {
         out.push(page.Block { kind: "step", live: true, mark: "ask", tone: "warn", spans: asks(a.tidy(s.text)) })
         detail_of(a, s, mut out)
         let first = true
+        let has_native_always = false
         let row: Vec<page.Span> = []
         for o in w.options {
             row.push(button(o.name, "agents.permit", "${a.rec.id}\n${w.id}\n${o.id}", first && o.kind == "allow_once"))
             if o.kind == "allow_once" { first = false }
+            if o.kind == "allow_always" { has_native_always = true }
+        }
+        if allow_option(w.options) is .Some(_) {
+            let primary = primary_grant(s)
+            for g in offered_grants(s) {
+                if has_native_always && primary is .Some(p) && g == p { continue }
+                row.push(button("Always allow ${g.label()}", "agents.allow-always", "${a.rec.id}\n${w.id}\n${g.encode()}", false))
+            }
+            row.push(button("Always allow all", "agents.allow-always", "${a.rec.id}\n${w.id}\nall", false))
         }
         out.push(page.Block { kind: "actions", buttons: move row })
         return
@@ -333,7 +344,9 @@ fn field_of(a: Agent, told: Told, now: i64) -> hemogen_plugin.Field {
     let hint = if a.wants_words() is .Some(_) { "Your answer" } else if busy { "Add something for when it's done with this" } else { "Reply to ${a.name()}" }
     let more: Vec<hemogen_plugin.Button> = []
     if busy { more.push(hemogen_plugin.Button { label: if a.stopping { "End it now" } else { "Stop" }, run: "agents.stop", arg: a.rec.id.clone() }) }
-    hemogen_plugin.Field { hint, run: "agents.say/${a.rec.id}", label: "Send", busy: busy && a.waits.is_empty(), buttons: move more, tools: tools_of(a.settings, "agents.set", a.rec.id), meters: meters_of(a, told, now) }
+    let tools = tools_of(a.settings, "agents.set", a.rec.id)
+    tools.push(grant_tool(a.grants, a.rec.grants is .Some(_), a.rec.id))
+    hemogen_plugin.Field { hint, run: "agents.say/${a.rec.id}", label: "Send", busy: busy && a.waits.is_empty(), buttons: move more, tools: move tools, meters: meters_of(a, told, now) }
 }
 
 // ---- starting one ----

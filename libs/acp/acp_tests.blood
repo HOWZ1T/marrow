@@ -108,3 +108,19 @@ test "how much of a plan is used up, all of it or the parts that come along" {
     assert one is .Update { session: _, what: .Used { used: 0, size: 0, cost: _, limits: l } } && l.len() == 1 && l[0].minutes == 10_080
     assert minutes_of("PT1H30M") == 90 && minutes_of("P1W") == 10_080 && minutes_of("soon") == 0
 }
+
+test "a step keeps the tool's own name from name, Claude metadata, or MCP input" {
+    let direct = step_of("\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"1\",\"name\":\"Bash\",\"title\":\"blood test\",\"kind\":\"execute\"")
+    assert direct.name == .Some("Bash") && direct.title == .Some("blood test")
+    let claude = step_of("\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"2\",\"title\":\"List issues\",\"_meta\":{\"claudeCode\":{\"toolName\":\"mcp__github__list_issues\"}}")
+    assert claude.name == .Some("mcp__github__list_issues")
+    let mcp = step_of("\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"3\",\"title\":\"MCP Tool check\",\"rawInput\":{\"ServerName\":\"hemogen\",\"ToolName\":\"check\"}")
+    assert mcp.name == .Some("mcp__hemogen__check") && mcp.title == .Some("mcp__hemogen__check")
+    let run = step_of("\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"4\",\"title\":\"Run run_command\",\"rawInput\":{\"CommandLine\":\"blood test\"}")
+    assert run.name == .Some("run_command") && run.title == .Some("blood test")
+    let merged = direct.clone()
+    merged.merge(Step { id: "1", status: .Some("completed") })
+    assert merged.name == .Some("Bash") && merged.status == .Some("completed")
+    merged.merge(Step { id: "1", name: .Some("Shell") })
+    assert merged.name == .Some("Shell")
+}

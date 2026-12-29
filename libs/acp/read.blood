@@ -60,6 +60,8 @@ pub enum Update {
 pub struct Step {
     pub id: str = ""
     pub title: Option<str> = .None
+    /// The tool's own name, such as `mcp__hemogen__check` or `Bash`, when the agent says it.
+    pub name: Option<str> = .None
     /// `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode` or `other`.
     pub kind: Option<str> = .None
     /// `pending`, `in_progress`, `completed` or `failed`.
@@ -338,7 +340,9 @@ priv fn read_child(u: std.json.Value) -> Child {
 }
 
 priv fn read_step(u: std.json.Value) -> Step {
-    let out = Step { id: text_at(u, "toolCallId"), title: maybe(u, "title"), kind: maybe(u, "kind"), status: maybe(u, "status") }
+    let tool_name = text_at(u, "_meta.claudeCode.toolName")
+    if tool_name.is_empty() { tool_name = text_at(u, "name") }
+    let out = Step { id: text_at(u, "toolCallId"), title: maybe(u, "title"), name: if tool_name.is_empty() { .None } else { .Some(move tool_name) }, kind: maybe(u, "kind"), status: maybe(u, "status") }
     let places = items(u, "locations")
     if !places.is_empty() {
         out.path = .Some(text_at(places[0], "path"))
@@ -381,14 +385,20 @@ priv fn read_tool(u: std.json.Value, mut out: Step) {
         if all.is_empty() { all.push(given.clone()) }
         for s in all { if !text_at(s, "Prompt").is_empty() { out.starts.push(Start { name: text_at(s, "Role"), task: text_at(s, "Prompt") }) } }
     } else if !text_at(given, "ServerName").is_empty() && (calls(u, "call_mcp_tool") || text_at(u, "title").starts_with("MCP Tool")) {
-        out.title = .Some("mcp__${text_at(given, "ServerName")}__${text_at(given, "ToolName")}")
+        let mcp = "mcp__${text_at(given, "ServerName")}__${text_at(given, "ToolName")}"
+        out.title = .Some(mcp.clone())
+        out.name = .Some(move mcp)
         out.kind = .Some("other")
-    } else if calls(u, "run_command") && !text_at(given, "CommandLine").is_empty() { out.title = .Some(text_at(given, "CommandLine")) }
+    } else if calls(u, "run_command") && !text_at(given, "CommandLine").is_empty() {
+        if out.name is .None { out.name = .Some("run_command") }
+        out.title = .Some(text_at(given, "CommandLine"))
+    }
 }
 
 /// Put what an update says into a step.
 pub fn Step.merge(mut s: Step, u: Step) {
     if u.title is .Some(_) { s.title = u.title.clone() }
+    if u.name is .Some(_) { s.name = u.name.clone() }
     if u.kind is .Some(_) { s.kind = u.kind.clone() }
     if u.status is .Some(_) { s.status = u.status.clone() }
     if u.path is .Some(_) {

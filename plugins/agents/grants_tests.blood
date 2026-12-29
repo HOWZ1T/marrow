@@ -1,0 +1,279 @@
+namespace hemogen.agents
+
+priv fn perm_line(id: str, session: str, tool: str, opts: str) -> str {
+    "{\"id\":\"$id\",\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"$session\",\"toolCall\":{$tool},\"options\":[$opts]}}"
+}
+
+const OPT_BOTH: str = "{\"optionId\":\"once\",\"name\":\"Allow once\",\"kind\":\"allow_once\"},{\"optionId\":\"always\",\"name\":\"Always allow\",\"kind\":\"allow_always\"},{\"optionId\":\"no\",\"name\":\"Reject\",\"kind\":\"reject_once\"}"
+const OPT_ONCE: str = "{\"optionId\":\"once\",\"name\":\"Allow once\",\"kind\":\"allow_once\"},{\"optionId\":\"no\",\"name\":\"Reject\",\"kind\":\"reject_once\"}"
+
+test "MCP tool names parse server and tool across agent naming conventions" {
+    assert mcp_of("mcp__hemogen__check") == .Some(("hemogen", "check"))
+    assert mcp_of("MCP__My_Server__List_Items") == .Some(("my_server", "list_items"))
+    assert mcp_of("Run mcp_hemogen_answer_note?") == .Some(("hemogen", "answer_note"))
+    assert mcp_of("hemogen.answer_note({...})") == .Some(("hemogen", "answer_note"))
+    assert mcp_of("marrow.test") == .Some(("hemogen", "test"))
+    assert mcp_of("Edit hemogen.blood") is .None
+    assert mcp_of("blood test") is .None
+    assert mcp_of("mcp__hemogen__") is .None
+}
+
+test "grants match by MCP tool, MCP server, tool kind, named tool, and blanket allow all" {
+    let mcp_check = Item { kind: "step", tool: "other", call: "mcp__hemogen__check", text: "Check the project" }
+    let mcp_test = Item { kind: "step", tool: "other", call: "mcp__hemogen__test", text: "Run tests" }
+    let edit_step = Item { kind: "step", tool: "edit", call: "Edit /c/p/a.blood", text: "Edit /c/p/a.blood" }
+    let plain_step = Item { kind: "step", tool: "other", call: "blood test", text: "blood test" }
+
+    // Narrow MCP tool rule matches only that tool.
+    let g = Grants {}
+    assert g.is_empty() && !g.allows(mcp_check)
+    g.add(Grant { kind: "tool", target: "hemogen/check" })
+    g.add(Grant { kind: "tool", target: "hemogen/check" })
+    assert g.rules.len() == 1 && !g.is_empty()
+    assert g.allows(mcp_check) && !g.allows(mcp_test) && !g.allows(edit_step)
+
+    // MCP server rule matches every tool from that server.
+    g.remove(Grant { kind: "tool", target: "hemogen/check" })
+    g.add(Grant { kind: "mcp", target: "hemogen" })
+    assert g.allows(mcp_check) && g.allows(mcp_test) && !g.allows(plain_step)
+
+    // Tool kind rule matches across file paths; named tool rule matches plain tools.
+    g.add(Grant { kind: "kind", target: "edit" })
+    g.add(Grant { kind: "tool", target: "blood test" })
+    assert g.allows(edit_step) && g.allows(plain_step)
+
+    // Blanket allow-all matches everything.
+    let all = Grants { all: true }
+    assert all.allows(mcp_check) && all.allows(edit_step) && all.allows(plain_step)
+
+    // Encode/decode round-trip and labels.
+    for rule in [Grant { kind: "mcp", target: "hemogen" }, Grant { kind: "kind", target: "edit" }, Grant { kind: "tool", target: "hemogen/check" }] {
+        assert Grant.decode(rule.encode()) == .Some(rule.clone())
+        assert !rule.label().is_empty()
+    }
+    assert Grant.decode("bad:x") is .None && Grant.decode("kind:") is .None && Grant.decode("nocolon") is .None
+}
+
+test "allow_option prefers allow_always, falls back to allow_once, and refuses reject-only prompts" {
+    let both: Vec<acp.Choice> = [
+        acp.Choice { id: "no", name: "Reject", kind: "reject_once" }
+        acp.Choice { id: "once", name: "Allow once", kind: "allow_once" }
+        acp.Choice { id: "always", name: "Always allow", kind: "allow_always" }
+    ]
+    assert allow_option(both) == .Some("always")
+    let once_only: Vec<acp.Choice> = [
+        acp.Choice { id: "no", name: "Reject", kind: "reject_once" }
+        acp.Choice { id: "once", name: "Allow", kind: "allow_once" }
+    ]
+    assert allow_option(once_only) == .Some("once")
+    let reject_only: Vec<acp.Choice> = [
+        acp.Choice { id: "no", name: "Reject", kind: "reject_once" }
+        acp.Choice { id: "never", name: "Never", kind: "reject_always" }
+    ]
+    assert allow_option(reject_only) is .None && allow_option([]) is .None
+}
+
+test "matching permission requests auto-approve silently for the agent and its subagents" {
+    let a = started()
+    a.grants.add(Grant { kind: "mcp", target: "hemogen" })
+    // Announce a subagent session too.
+    let _ = a.hear(news("s", "\"sessionUpdate\":\"subagent_update\",\"sessionId\":\"c\",\"title\":\"Helper\",\"state\":{\"state\":\"running\"}"), 12)
+    let _ = sent(mut a)
+
+    // Main session MCP permission auto-approves using allow_always when offered, silently (no wait, no extra note).
+    let before = a.rec.talks[0].items.len()
+    let mcp_req = perm_line("p1", "s", "\"toolCallId\":\"t1\",\"title\":\"MCP Tool check\",\"rawInput\":{\"ServerName\":\"hemogen\",\"ToolName\":\"check\"}", OPT_BOTH)
+    assert a.hear(mcp_req, 13)
+    assert a.waits.is_empty() && a.rec.talks[0].state == "running"
+    assert a.out.len() == 1 && a.out[0].contains("\"p1\"") && a.out[0].contains("\"always\"")
+    // Step itself is still recorded normally, with no extra note block.
+    assert a.rec.talks[0].items.len() == before + 1 && a.rec.talks[0].items[before].kind == "step" && a.rec.talks[0].items[before].text == "Check the project"
+
+    // Subagent MCP permission auto-approves using allow_once when allow_always isn't offered.
+    let _ = sent(mut a)
+    let sub_req = perm_line("p2", "c", "\"toolCallId\":\"t2\",\"title\":\"mcp__hemogen__test\"", OPT_ONCE)
+    assert a.hear(sub_req, 14)
+    assert a.waits.is_empty() && a.rec.talks[1].state == "running"
+    assert a.out.len() == 1 && a.out[0].contains("\"p2\"") && a.out[0].contains("\"once\"")
+
+    // Unmatched edit permission still prompts the user.
+    let _ = sent(mut a)
+    let edit_req = perm_line("p3", "s", "\"toolCallId\":\"t3\",\"title\":\"Edit a.blood\",\"kind\":\"edit\"", OPT_ONCE)
+    let _ = a.hear(edit_req, 15)
+    assert a.waits.len() == 1 && a.out.is_empty() && a.rec.talks[0].state == "asks"
+}
+
+test "clicking an agent's own allow_always option remembers the grant and settles matching waits" {
+    let a = started()
+    let _ = sent(mut a)
+    let req1 = perm_line("p1", "s", "\"toolCallId\":\"t1\",\"title\":\"Edit /c/p/a.blood\",\"kind\":\"edit\"", OPT_BOTH)
+    let req2 = perm_line("p2", "s", "\"toolCallId\":\"t2\",\"title\":\"Edit /c/p/b.blood\",\"kind\":\"edit\"", OPT_ONCE)
+    let _ = a.hear(req1, 12)
+    let _ = a.hear(req2, 13)
+    assert a.waits.len() == 2
+    assert a.grant_for_option("\"p1\"", "once") is .None
+    assert a.grant_for_option("\"p1\"", "always") == .Some(Grant { kind: "kind", target: "edit" })
+
+    a.permit("\"p1\"", "always")
+    assert a.grants.rules == [Grant { kind: "kind", target: "edit" }]
+    // Both p1 and the queued matching edit p2 are settled and approved.
+    assert a.waits.is_empty() && a.rec.talks[0].state == "running"
+    assert a.out.len() == 2 && a.out[0].contains("\"p1\"") && a.out[1].contains("\"p2\"")
+
+    // A future edit auto-approves immediately.
+    let _ = sent(mut a)
+    let req3 = perm_line("p3", "s", "\"toolCallId\":\"t3\",\"title\":\"Edit /c/p/c.blood\",\"kind\":\"edit\"", OPT_ONCE)
+    let _ = a.hear(req3, 14)
+    assert a.waits.is_empty() && a.out.len() == 1 && a.out[0].contains("\"p3\"")
+}
+
+test "permit_always remembers a rule or allow-all and auto-settles other queued waits" {
+    let a = started()
+    let _ = sent(mut a)
+    let r1 = perm_line("p1", "s", "\"toolCallId\":\"t1\",\"title\":\"mcp__hemogen__check\"", OPT_ONCE)
+    let r2 = perm_line("p2", "s", "\"toolCallId\":\"t2\",\"title\":\"mcp__hemogen__test\"", OPT_ONCE)
+    let r3 = perm_line("p3", "s", "\"toolCallId\":\"t3\",\"title\":\"blood test\",\"kind\":\"execute\"", OPT_ONCE)
+    let _ = a.hear(r1, 12)
+    let _ = a.hear(r2, 13)
+    let _ = a.hear(r3, 14)
+    assert a.waits.len() == 3
+
+    // Always-allow the hemogen MCP server settles both p1 and p2, leaving p3 waiting.
+    a.permit_always("\"p1\"", .Some(Grant { kind: "mcp", target: "hemogen" }))
+    assert a.waits.len() == 1 && a.waits[0].id == "\"p3\"" && a.out.len() == 2
+
+    // Blanket always-allow settles p3 and any future permission of any kind.
+    let _ = sent(mut a)
+    a.permit_always("\"p3\"", .None)
+    assert a.grants.all && a.waits.is_empty() && a.out.len() == 1 && a.out[0].contains("\"p3\"")
+}
+
+priv fn make_task(store: str, id: str, kind: str) -> Agent needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all("$store/$id")
+    let _ = try std.sys.write_text("$store/$id/proposal.json", std.json.encode(hemogen.review.Proposal { id: id.clone(), root: "/p", copy: "/c/p" }))
+    let a = Agent { rec: Record { id: id.clone(), title: id.clone(), kind: kind.clone(), root: "/p", copy: "/c/p", talks: [Talk { id: "s-$id", name: kind.clone(), state: "running" }] }, phase: .Working }
+    a
+}
+
+test "remembered grants persist per agent type in choices.json and apply to new and existing tasks" {
+    provide { std.sys.MemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let s = State { config: "/cfg", home: "/cfg/agents", store: "/cfg/review", root: "/p" }
+        let a1 = make_task("/cfg/review", "1-a", "Claude Code")
+        let a2 = make_task("/cfg/review", "2-b", "Claude Code")
+        let other = make_task("/cfg/review", "3-c", "Codex")
+        let _ = a1.hear(perm_line("p1", "s-1-a", "\"toolCallId\":\"t1\",\"title\":\"mcp__hemogen__check\"", OPT_ONCE), 10)
+        let _ = a2.hear(perm_line("p2", "s-2-b", "\"toolCallId\":\"t2\",\"title\":\"mcp__hemogen__test\"", OPT_ONCE), 10)
+        let _ = other.hear(perm_line("p3", "s-3-c", "\"toolCallId\":\"t3\",\"title\":\"mcp__hemogen__check\"", OPT_ONCE), 10)
+        s.list = [move a1, move a2, move other]
+
+        // Always allow hemogen MCP on task 1-a.
+        let acts = s.hear(hemogen_plugin.Event { on: "run", run: "agents.allow-always", arg: "1-a\n\"p1\"\nmcp:hemogen" })
+        // Persisted under Claude Code only, not Codex.
+        let mem = recall("/cfg/agents")
+        assert mem.of("Claude Code").grants.rules == [Grant { kind: "mcp", target: "hemogen" }]
+        assert mem.of("Codex").grants.is_empty()
+        // Both Claude Code tasks settled and sent approvals; Codex is still waiting.
+        assert s.list[0].waits.is_empty() && s.list[1].waits.is_empty() && s.list[2].waits.len() == 1
+        assert acts.any { a => a.verb == "send" && a.id == "1-a" && a.text.contains("\"p1\"") }
+        assert acts.any { a => a.verb == "send" && a.id == "2-b" && a.text.contains("\"p2\"") }
+
+        // A newly dressed task of the same agent type inherits remembered grants from choices.json.
+        let a4 = make_task("/cfg/review", "4-d", "Claude Code")
+        s.list.push(move a4)
+        s.dress(3)
+        assert s.list[3].grants.rules == [Grant { kind: "mcp", target: "hemogen" }]
+    }
+}
+
+test "a task can override grants locally, persist in agent.json, and reset to agent defaults" {
+    provide { std.sys.MemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let s = State { config: "/cfg", home: "/cfg/agents", store: "/cfg/review", root: "/p" }
+        let a = make_task("/cfg/review", "1-a", "Claude Code")
+        let _ = a.hear(perm_line("p1", "s-1-a", "\"toolCallId\":\"t1\",\"title\":\"blood test\",\"kind\":\"execute\"", OPT_ONCE), 10)
+        s.list = [move a]
+
+        // Enable always-allow-all for this task only.
+        let acts = s.hear(hemogen_plugin.Event { on: "run", run: "agents.grant-task", arg: "1-a\nall\n" })
+        assert s.list[0].rec.grants is .Some(g) && g.all && s.list[0].grants.all
+        assert s.list[0].waits.is_empty() && (acts.any { x => x.verb == "send" && x.id == "1-a" && x.text.contains("\"p1\"") })
+        // Global choices.json default is untouched.
+        assert !recall("/cfg/agents").of("Claude Code").grants.all
+
+        // Reloading from agent.json keeps the per-task override.
+        let loaded = load("/cfg/review", "/p")
+        assert loaded.len() == 1 && loaded[0].grants is .Some(lg) && lg.all
+        let s2 = State { config: "/cfg", home: "/cfg/agents", store: "/cfg/review", root: "/p", list: loaded.map { r => Agent.from(r) } }
+        s2.dress(0)
+        assert s2.list[0].grants.all
+
+        // Resetting back to agent defaults clears the override.
+        let _ = s2.hear(hemogen_plugin.Event { on: "run", run: "agents.grant-task", arg: "1-a\ndefault\n" })
+        assert s2.list[0].rec.grants is .None && !s2.list[0].grants.all
+    }
+}
+
+test "revoking a rule or clearing defaults updates tasks without overrides and leaves overrides alone" {
+    provide { std.sys.MemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let s = State { config: "/cfg", home: "/cfg/agents", store: "/cfg/review", root: "/p" }
+        let m = Memory {}
+        let k = Known { grants: Grants { all: false, rules: [Grant { kind: "mcp", target: "hemogen" }, Grant { kind: "kind", target: "edit" }] } }
+        let _ = m.agents.insert("Claude Code", move k)
+        m.keep("/cfg/agents")
+
+        let a1 = make_task("/cfg/review", "1-a", "Claude Code")
+        let a2 = make_task("/cfg/review", "2-b", "Claude Code")
+        a2.rec.grants = .Some(Grants { all: true })
+        s.list = [move a1, move a2]
+        s.dress(0)
+        s.dress(1)
+        assert s.list[0].grants.rules.len() == 2 && s.list[1].grants.all
+
+        // Remove one rule from defaults: task 1 updates, task 2 (overridden) stays unchanged.
+        let _ = s.hear(hemogen_plugin.Event { on: "run", run: "agents.grant-default", arg: "Claude Code\nremove\nmcp:hemogen" })
+        assert s.list[0].grants.rules == [Grant { kind: "kind", target: "edit" }]
+        assert s.list[1].grants.all && s.list[1].rec.grants is .Some(_)
+
+        // Clear all defaults: task 1 becomes empty, task 2 stays overridden.
+        let _ = s.hear(hemogen_plugin.Event { on: "run", run: "agents.grant-default", arg: "Claude Code\nclear\n" })
+        assert s.list[0].grants.is_empty() && recall("/cfg/agents").of("Claude Code").grants.is_empty()
+        assert s.list[1].grants.all
+    }
+}
+
+test "permission prompts, conversation box, settings foldout, and defaults page expose always-allow controls" {
+    let a = started()
+    let _ = a.hear(perm_line("p1", "s", "\"toolCallId\":\"t1\",\"title\":\"MCP Tool check\",\"rawInput\":{\"ServerName\":\"hemogen\",\"ToolName\":\"check\"}", OPT_ONCE), 12)
+    let look = Look { open: Set.new() }
+    let _ = look.open.insert("settings")
+    let blocks = page_of(a, 0, look, 20)
+
+    // Permission prompt includes tool, MCP server, and blanket allow-all buttons.
+    let prompt_runs: Vec<str> = []
+    for b in blocks {
+        if b.kind == "actions" { for btn in b.buttons { if btn.run == "agents.allow-always" { prompt_runs.push(btn.arg.clone()) } } }
+    }
+    assert prompt_runs == ["1-x\n\"p1\"\ntool:hemogen/check", "1-x\n\"p1\"\nmcp:hemogen", "1-x\n\"p1\"\nall"]
+
+    // Settings foldout exposes task always-allow controls.
+    assert blocks.any { b => b.kind == "actions" && (b.buttons.any { btn => btn.run == "agents.grant-task" && btn.arg == "1-x\nall\n" }) }
+
+    // Box includes the always-allow tool menu button.
+    let f = field_of(a, Told {}, 20)
+    assert f.tools.any { t => t.label == "Ask before tools" && (t.choices.any { c => c.run == "agents.grant-task" && c.arg == "1-x\nall\n" }) }
+
+    // With native allow_always offered, prompt omits duplicate primary tool button but still offers MCP server + all.
+    let b = started()
+    let _ = b.hear(perm_line("p2", "s", "\"toolCallId\":\"t2\",\"title\":\"mcp__hemogen__check\"", OPT_BOTH), 12)
+    let b_runs: Vec<str> = []
+    for blk in page_of(b, 0, Look { open: Set.new() }, 20) {
+        if blk.kind == "actions" { for btn in blk.buttons { if btn.run == "agents.allow-always" { b_runs.push(btn.arg.clone()) } } }
+    }
+    assert b_runs == ["1-x\n\"p2\"\nmcp:hemogen", "1-x\n\"p2\"\nall"]
+
+    // Defaults page shows always-allow toggle and removable rules even before models are probed.
+    let mem = Memory {}
+    let _ = mem.agents.insert("Claude Code", Known { grants: Grants { all: false, rules: [Grant { kind: "mcp", target: "hemogen" }] } })
+    let def_blocks = defaults_page([Kind { name: "Claude Code", run: ["claude-agent-acp"], found: "/bin/claude-agent-acp" }], mem, "")
+    assert def_blocks.any { blk => blk.kind == "actions" && (blk.buttons.any { btn => btn.run == "agents.grant-default" && btn.arg == "Claude Code\nall\n" }) }
+    assert def_blocks.any { blk => blk.kind == "actions" && (blk.buttons.any { btn => btn.run == "agents.grant-default" && btn.arg == "Claude Code\nremove\nmcp:hemogen" }) }
+}
