@@ -103,6 +103,7 @@ pub fn App.bring(mut a: App, id: u64) needs { std.sys.Fs } {
     a.context = .None
     a.finder = .None
     a.prompt = .None
+    a.tile_drag = .None
     if id == a.front { return }
     a.desk.panels.typing = ""
     a.desk.armed = ""
@@ -125,6 +126,7 @@ pub fn App.bring(mut a: App, id: u64) needs { std.sys.Fs } {
 
 /// Add a project and show it. An empty desk, which only the start screen uses, gives up its place. Returns its id.
 pub fn App.add_desk(mut a: App, root: str) -> u64 needs { std.sys.Fs } {
+    a.tile_drag = .None
     let empty = a.desk.project.root.is_empty()
     let id = if empty { a.desk.id } else { a.next }
     let d = Desk.open(id, root, a.name_of(root))
@@ -143,6 +145,7 @@ pub fn App.add_desk(mut a: App, root: str) -> u64 needs { std.sys.Fs } {
 /// Take a project out, once its programs have ended. The one beside it comes to the front. After the last there's the
 /// start screen.
 pub fn App.drop_desk(mut a: App, id: u64) needs { std.sys.Fs } {
+    a.tile_drag = .None
     if a.others.is_empty() {
         a.desk = Desk.open(a.desk.id, "", "")
         a.wire()
@@ -154,6 +157,64 @@ pub fn App.drop_desk(mut a: App, id: u64) needs { std.sys.Fs } {
     a.order.retain { k => k != id }
     if a.front == id { a.bring(a.order[if at < a.order.len() { at } else { a.order.len() - 1 }]) }
     a.others.retain { d => d.id != id }
+}
+
+/// A project tile currently being dragged to a new position in the left sidebar.
+@derive(Copy, Eq)
+pub struct TileDrag {
+    /// Index in `App.order` where the drag began.
+    pub from: u64
+    /// Project desk id of the tile being dragged.
+    pub id: u64
+    /// Current target index in `App.order` where the tile will land on release.
+    pub to: u64
+    /// True once vertical pointer travel has crossed `TILE_DRAG_THRESHOLD`.
+    pub moved: bool = false
+}
+
+/// Messages for dragging a project tile vertically in the left sidebar.
+@derive(Copy, Eq)
+pub enum TileDragMsg {
+    /// Pointer pressed on the tile at index `from` for project `id`.
+    Start { from: u64, id: u64 }
+    /// Pointer crossed `TILE_DRAG_THRESHOLD` and moved over target slot `to`.
+    Move { to: u64 }
+    /// Pointer released: reorder if moved, or switch to the tile's project if not.
+    End
+    /// Drag cancelled without reordering or switching projects.
+    Cancel
+}
+
+/// Move the open project at `from` in `App.order` to `to`, keeping the front project unchanged.
+/// Returns `false` when either index is out of range or `from == to`.
+pub fn App.move_desk(mut a: App, from: u64, to: u64) -> bool {
+    let n = a.order.len()
+    if from >= n || to >= n || from == to { return false }
+    let .Ok(id) = try a.order.remove(from) else { return false }
+    let .Ok(_) = try a.order.insert(to, id) else { return false }
+    a.tile_drag = .None
+    true
+}
+
+/// Handle a project tile drag gesture: track drag state, reorder `App.order` on drop,
+/// or switch to the clicked project when released before crossing `TILE_DRAG_THRESHOLD`.
+fn App.on_tile_drag(mut a: App, move m: TileDragMsg, mut asks: Vec<Ask>) needs { std.sys.Fs } {
+    match m {
+        .Start { from, id } => if from < a.order.len() && a.order[from] == id {
+            a.tile_drag = .Some(TileDrag { from, id, to: from, moved: false })
+        }
+        .Move { to } => if a.tile_drag is .Some(d) && to < a.order.len() {
+            a.tile_drag = .Some(TileDrag { from: d.from, id: d.id, to, moved: true })
+        }
+        .End => if std.mem.take(mut a.tile_drag) is .Some(d) {
+            if d.moved {
+                if d.from != d.to { let _ = a.move_desk(d.from, d.to) }
+            } else {
+                press_act(mut a, "project.go", "${d.id}", "", .None, mut asks)
+            }
+        }
+        .Cancel => a.tile_drag = .None
+    }
 }
 
 /// Ask to close the project in front. Unsaved work and running terminals need a second press.

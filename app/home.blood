@@ -43,6 +43,7 @@ pub fn forget(config: str, path: str) needs { std.sys.Fs } {
 /// Show a page of the start screen.
 pub fn App.go_home(mut a: App, page: start.Page) needs { std.sys.Fs } {
     a.finder = .None
+    a.tile_drag = .None
     a.desk.panels.typing = ""
     a.desk.note = ""
     if a.home is .None {

@@ -29,6 +29,8 @@ pub enum Msg {
     Prompt(commands.PromptMsg)
     /// What's under the pointer, for a tooltip.
     Hint(look.HintMsg)
+    /// Dragging a project tile vertically in the left sidebar to reorder open projects.
+    TileDrag(TileDragMsg)
     /// Run a command by name. `owner` is the plugin whose panel it came from.
     Act { run: str, arg: str, confirm: str, owner: Option<u64> }
     /// A press on a page in a tab. With `top`, the page stays scrolled there.
@@ -50,6 +52,8 @@ pub struct App {
     /// Every open project's id, in the order the strip shows them, and the id for the next one.
     order: Vec<u64> = [0]
     next: u64 = 1
+    /// A project tile being dragged to reorder `order`.
+    tile_drag: Option<TileDrag> = .None
     /// What has to wait until no project is in the middle of something.
     later: Vec<Ask> = []
 
@@ -375,6 +379,10 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             return
         }
         .Key { key, mods, ext } => {
+            if key is .Escape && a.tile_drag is .Some(_) {
+                a.tile_drag = .None
+                return
+            }
             if std.mem.take(mut a.scroller.pan) is .Some(_) && key is .Escape { return }
             press_key(mut a, key, mods, ext, mut asks)
             follow = .Some(ext.defs)
@@ -406,6 +414,7 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
             let _ = a.save_all()
             close_tab(mut a, i)
         }
+        .TileDrag(m) => a.on_tile_drag(move m, mut asks)
         .Act { run, arg, confirm, owner } => press_act(mut a, run, arg, confirm, owner, mut asks)
         .Send => {
             a.take_keys()

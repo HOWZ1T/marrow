@@ -13,6 +13,34 @@ const STRIP_W: f32 = 66.0
 
 const TILE_H: f32 = 62.0
 
+/// Vertical pointer travel in points before a project tile press becomes a reorder drag.
+pub const TILE_DRAG_THRESHOLD: f32 = 4.0
+
+/// Which edge of a project tile shows the drop insertion indicator during a tile drag.
+@derive(Copy, Eq)
+pub enum TileEdge { Top, Bottom }
+
+/// Target index where tile `from` lands when dropped at tile-list vertical coordinate `y`
+/// (measured from the top of the first tile, where each tile has height `TILE_H`).
+/// Counts how many other tiles have their vertical midpoint at or above `y`.
+/// Returns `from` when `from` is out of range or `count <= 1`.
+pub fn tile_drop_target(count: u64, from: u64, y: f32) -> u64 {
+    if count <= 1 || from >= count { return from }
+    let to: u64 = 0
+    for k in 0..count {
+        if k == from { continue }
+        if y >= k.to_f32() * TILE_H + TILE_H / 2.0 { to += 1 }
+    }
+    to
+}
+
+/// Which edge of `tile` should paint the drop indicator for an active `drag`,
+/// or `.None` when no indicator belongs on `tile`.
+pub fn tile_drop_edge(drag: TileDrag, tile: u64) -> Option<TileEdge> {
+    if !drag.moved || drag.from == drag.to || tile != drag.to { return .None }
+    if drag.to < drag.from { .Some(.Top) } else { .Some(.Bottom) }
+}
+
 fn App.strip_w(a: App) -> f32 { if a.desk.project.root.is_empty() { 0.0 } else { STRIP_W } }
 
 pub fn code_id() -> ui.Id { ui.key("root").child("body").child("main").child("editor").child("code") }
@@ -222,9 +250,33 @@ fn draw_strip(a: App, p: look.Palette, height: f32, mut v: ui.View<Msg>) {
     v.stack("strip", ui.Box { style: clip, ..ui.Box.fixed(STRIP_W, height) }) { mut v =>
         if !p.sees { look.fill(mut v, STRIP_W - 1.0, 0.0, 1.0, height, p.line) }
         v.col("tiles", ui.Box { w: .Fixed { pt: STRIP_W }, h: .Fill, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
-            for t in a.tiles() {
-                draw_tile(p, t, mut v)
+            let tiles = a.tiles()
+            let count = tiles.len()
+            let cur_drag = a.tile_drag
+            for i in 0..count {
+                let t: view Tile = tiles[i]
+                let is_dragged = cur_drag is .Some(d) && d.moved && d.from == i
+                let edge: Option<TileEdge> = if cur_drag is .Some(d) { tile_drop_edge(d, i) } else { .None }
+                draw_tile(p, t, is_dragged, edge, mut v)
                 let id = t.id
+                let tile_top = i.to_f32() * TILE_H
+                v.on_drag({ ev =>
+                    match ev.kind {
+                        .Start => .Some(Msg.TileDrag(.Start { from: i, id }))
+                        .Move => {
+                            if count <= 1 { return .None }
+                            let .Some(d) = cur_drag else { return .None }
+                            let moved = d.moved || std.f32.abs(ev.dy) >= TILE_DRAG_THRESHOLD
+                            if !moved { return .None }
+                            let local_y = tile_top + (ev.y - ev.rect.y)
+                            let to = tile_drop_target(count, i, local_y)
+                            if d.moved && d.to == to { return .None }
+                            .Some(Msg.TileDrag(.Move { to }))
+                        }
+                        .End => .Some(Msg.TileDrag(.End))
+                        .Cancel => .Some(Msg.TileDrag(.Cancel))
+                    }
+                })
                 let tip = look.Tip { run: "project.go", arg: "$id" }
                 v.on_input({ move e => if tip.hear(e) is .Some(m) { .Send(Msg.Hint(move m)) } else if e.kind is .Down { button: .Right, .. } { .Send(Msg.Right { on: .Project(id), x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } })
             }
@@ -242,7 +294,8 @@ fn draw_strip(a: App, p: look.Palette, height: f32, mut v: ui.View<Msg>) {
 }
 
 /// One project: its letters and name, a dot for its checks, and how much waits for you there.
-fn draw_tile(p: look.Palette, t: Tile, mut v: ui.View<Msg>) {
+fn draw_tile(p: look.Palette, t: Tile, dragged: bool, edge: Option<TileEdge>, mut v: ui.View<Msg>) {
+    let dragged_tile = v.style(ui.Style { bg: .Some(p.hover), border: .Some(p.accent.with_alpha(0.6)), border_w: 1.0, opacity: 0.72, radius: 9.0 })
     let box = v.style(ui.Style { bg: .Some(if t.front { p.accent } else { p.raised }), radius: 9.0 })
     let ring = v.style(ui.Style { bg: .Some(p.side_bg), radius: 5.5 })
     let dot = v.style(ui.Style { bg: .Some(p.named(t.tone)), radius: 3.5 })
@@ -250,8 +303,13 @@ fn draw_tile(p: look.Palette, t: Tile, mut v: ui.View<Msg>) {
     let word = look.ink(mut v, if t.front { p.side_bg } else { p.text }, look.strong(13.0))
     let name = look.ink(mut v, if t.front { p.text } else { p.muted }, look.face(10.5))
     let few = look.ink(mut v, p.side_bg, look.strong(10.0))
-    v.stack("tile-${t.id}", ui.Box.fixed(STRIP_W, TILE_H)) { mut v =>
+    let frame = if dragged { ui.Box { style: dragged_tile, ..ui.Box.fixed(STRIP_W, TILE_H) } } else { ui.Box.fixed(STRIP_W, TILE_H) }
+    v.stack("tile-${t.id}", frame) { mut v =>
         v.on_click(.Act { run: "project.go", arg: "${t.id}", confirm: "", owner: .None })
+        if edge is .Some(at) {
+            let iy: f32 = if at is .Top { 0.0 } else { TILE_H - 2.0 }
+            look.round(mut v, 10.0, iy, STRIP_W - 20.0, 2.0, p.accent, 1.0)
+        }
         v.col("in", ui.Box { align: .Center, gap: 4.0, pad: ui.Insets { left: 3.0, top: 6.0, right: 3.0, bottom: 0.0 }, ..ui.Box.fixed(STRIP_W, TILE_H) }) { mut v =>
             v.row("box", ui.Box { align: .Center, justify: .Center, style: box, ..ui.Box.fixed(34.0, 34.0) }) { mut v => v.text("l", letters(t.name), word) }
             v.text("n", words.shorten(t.name, 10), name)

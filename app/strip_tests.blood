@@ -1,0 +1,290 @@
+/// End-to-end window tests for dragging and dropping project tiles in the left sidebar.
+namespace hemogen
+
+priv fn tile_id(id: u64) -> ui.Id { ui.key("root").child("body").child("strip").child("tiles").child("tile-$id") }
+
+priv fn strip_names(r: Rig) -> Vec<str> { r.held.app.tiles().map { t => t.name.clone() } }
+
+priv fn Rig.open_projects(names: Vec<str>) -> Rig needs { std.sys.Fs } {
+    assert !names.is_empty()
+    for name in names {
+        assert (try {
+            std.sys.Fs.make_dir_all("/w/$name")?
+            std.sys.write_text("/w/$name/main.blood", "fn main() {}")?
+        }).is_ok()
+    }
+    let app = App.open("/w/${names[0]}", names[0])
+    for i in 1..names.len() { let _ = app.add_desk("/w/${names[i]}") }
+    app.rebuild()
+    let r = Rig { held: Held { app: move app }, scene: ui.Scene.open<Msg>(512, 1000.0, 700.0), shell: ui.FakeShell {} }
+    r.frame()
+    r
+}
+
+priv fn Rig.tile_rect(r: Rig, slot: u64) -> ui.Rect {
+    let id = r.held.app.order[slot]
+    r.scene.rect_of(tile_id(id)) ?? ui.Rect.zero()
+}
+
+/// Send input through the real scene and settle project-switching/closing asks.
+priv fn Rig.send_strip(mut r: Rig, move i: ui.Input) needs { std.sys.Fs } {
+    r.scene.input_with(mut r.held, i, { h, mut v => draw(h.app, mut v) }, { mut h, move m, move c =>
+        h.sent.push(move m)
+        move c
+    })
+    let asks: Vec<Ask> = []
+    for m in move std.mem.take(mut r.held.sent) { update(mut r.held.app, move m, mut asks) }
+    for ask in asks {
+        match ask {
+            .Go(id) => r.held.app.bring(id)
+            .Shut(id) => r.held.app.drop_desk(id)
+            _ => {}
+        }
+    }
+    ui.dispatch_with(mut r.scene, mut r.held, .Edit(.Release), { h, mut v => draw(h.app, mut v) }, { mut h, move _m, move c =>
+        c.focus(focus_id(h.app))
+        move c
+    })
+    r.scene.invalidate()
+    r.frame()
+}
+
+priv fn Rig.strip_right_click(mut r: Rig, x: f32, y: f32) needs { std.sys.Fs } {
+    let (drv, pump) = ui.engine.InputDriver.begin_input_with_meta(mut r.scene, .Down { x, y }, 0u64, ui.engine.InputMeta { button: .Right })
+    let done = false
+    defer { if !done { drv.abort(mut r.scene) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw(r.held.app, mut r.scene.draft)
+                pump = drv.after_draw(mut r.scene)
+            }
+            .On { msg } => {
+                r.held.sent.push(move msg)
+                pump = .Draw
+            }
+        }
+    }
+    done = true
+    let asks: Vec<Ask> = []
+    for m in move std.mem.take(mut r.held.sent) { update(mut r.held.app, move m, mut asks) }
+    ui.dispatch_with(mut r.scene, mut r.held, .Edit(.Release), { h, mut v => draw(h.app, mut v) }, { mut h, move _m, move c =>
+        c.focus(focus_id(h.app))
+        move c
+    })
+    r.scene.invalidate()
+    r.frame()
+}
+
+test "dragging a project tile down in the sidebar reorders projects and keeps the front project" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_projects(["alpha", "beta", "gamma"])
+        assert strip_names(r) == ["alpha", "beta", "gamma"]
+        let id0 = r.held.app.order[0]
+        let front = r.held.app.front
+        assert r.held.app.desk.project.name == "gamma"
+
+        let r0 = r.tile_rect(0)
+        let r2 = r.tile_rect(2)
+        let x = r0.x + r0.w / 2.0
+        r.send_strip(.Down { x, y: r0.y + r0.h / 2.0 })
+        assert r.held.app.tile_drag == .Some(TileDrag { from: 0, id: id0, to: 0, moved: false })
+        r.send_strip(.Move { x, y: r2.y + r2.h - 10.0 })
+        assert r.held.app.tile_drag == .Some(TileDrag { from: 0, id: id0, to: 2, moved: true })
+        r.send_strip(.Up { x, y: r2.y + r2.h - 10.0 })
+        assert r.held.app.tile_drag is .None
+        assert strip_names(r) == ["beta", "gamma", "alpha"]
+        assert r.held.app.front == front
+        assert r.held.app.desk.project.name == "gamma"
+    }
+}
+
+test "dragging a project tile up in the sidebar reorders projects" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_projects(["alpha", "beta", "gamma"])
+        let id2 = r.held.app.order[2]
+        let front = r.held.app.front
+
+        let r0 = r.tile_rect(0)
+        let r2 = r.tile_rect(2)
+        let x = r2.x + r2.w / 2.0
+        r.send_strip(.Down { x, y: r2.y + r2.h / 2.0 })
+        r.send_strip(.Move { x, y: r0.y + 10.0 })
+        assert r.held.app.tile_drag == .Some(TileDrag { from: 2, id: id2, to: 0, moved: true })
+        r.send_strip(.Up { x, y: r0.y + 10.0 })
+        assert r.held.app.tile_drag is .None
+        assert strip_names(r) == ["gamma", "alpha", "beta"]
+        assert r.held.app.front == front
+        assert r.held.app.desk.project.name == "gamma"
+    }
+}
+
+test "dragging a project tile past the top or bottom of the strip moves it to the first or last slot" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_projects(["alpha", "beta", "gamma"])
+        let r1 = r.tile_rect(1)
+        let x = r1.x + r1.w / 2.0
+
+        // Drag middle tile far below the strip -> moves to last slot.
+        r.send_strip(.Down { x, y: r1.y + r1.h / 2.0 })
+        r.send_strip(.Move { x, y: r1.y + 600.0 })
+        r.send_strip(.Up { x, y: r1.y + 600.0 })
+        assert strip_names(r) == ["alpha", "gamma", "beta"]
+
+        // Drag last tile far above the strip -> moves to first slot.
+        let r2 = r.tile_rect(2)
+        r.send_strip(.Down { x, y: r2.y + r2.h / 2.0 })
+        r.send_strip(.Move { x, y: 0.0 })
+        r.send_strip(.Up { x, y: 0.0 })
+        assert strip_names(r) == ["beta", "alpha", "gamma"]
+    }
+}
+
+test "clicking a project tile without crossing the drag threshold switches projects without reordering" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_projects(["alpha", "beta", "gamma"])
+        assert r.held.app.desk.project.name == "gamma"
+
+        // Small movement under TILE_DRAG_THRESHOLD switches to alpha without reordering.
+        let r0 = r.tile_rect(0)
+        let id0 = r.held.app.order[0]
+        let x = r0.x + r0.w / 2.0
+        r.send_strip(.Down { x, y: r0.y + 20.0 })
+        r.send_strip(.Move { x, y: r0.y + 22.0 })
+        assert r.held.app.tile_drag == .Some(TileDrag { from: 0, id: id0, to: 0, moved: false })
+        r.send_strip(.Up { x, y: r0.y + 22.0 })
+        assert r.held.app.tile_drag is .None
+        assert r.held.app.desk.project.name == "alpha"
+        assert strip_names(r) == ["alpha", "beta", "gamma"]
+
+        // Zero-movement click switches to beta without reordering.
+        let r1 = r.tile_rect(1)
+        r.send_strip(.Down { x, y: r1.y + 20.0 })
+        r.send_strip(.Up { x, y: r1.y + 20.0 })
+        assert r.held.app.desk.project.name == "beta"
+        assert strip_names(r) == ["alpha", "beta", "gamma"]
+    }
+}
+
+test "pressing Escape or cancelling a project tile drag leaves project order and front project unchanged" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_projects(["alpha", "beta", "gamma"])
+        let front = r.held.app.front
+        let r0 = r.tile_rect(0)
+        let r2 = r.tile_rect(2)
+        let x = r0.x + r0.w / 2.0
+
+        // Cancel via Escape while dragging, then keep moving and release.
+        r.send_strip(.Down { x, y: r0.y + r0.h / 2.0 })
+        r.send_strip(.Move { x, y: r2.y + r2.h - 10.0 })
+        assert r.held.app.tile_drag is .Some(_)
+        r.send_strip(.Key { key: .Escape })
+        assert r.held.app.tile_drag is .None
+        r.send_strip(.Move { x, y: r2.y + r2.h - 5.0 })
+        assert r.held.app.tile_drag is .None
+        r.send_strip(.Up { x, y: r2.y + r2.h - 5.0 })
+        assert strip_names(r) == ["alpha", "beta", "gamma"]
+        assert r.held.app.front == front
+
+        // Cancel via ui.Input.Cancel.
+        r.send_strip(.Down { x, y: r0.y + r0.h / 2.0 })
+        r.send_strip(.Move { x, y: r2.y + r2.h - 10.0 })
+        assert r.held.app.tile_drag is .Some(_)
+        r.send_strip(.Cancel)
+        assert r.held.app.tile_drag is .None
+        assert strip_names(r) == ["alpha", "beta", "gamma"]
+        assert r.held.app.front == front
+    }
+}
+
+test "right-clicking and hovering a project tile still open its context menu and tooltip" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_projects(["alpha", "beta", "gamma"])
+        let r0 = r.tile_rect(0)
+        let x = r0.x + r0.w / 2.0
+        let y = r0.y + r0.h / 2.0
+
+        // Hover tooltip shows project name and Alt+1 before reordering.
+        let tip = r.rest(x, y)
+        assert tip.starts_with("alpha\n") && tip.ends_with("|Alt+1")
+
+        // Right-clicking opens the project context menu without starting a drag or reordering.
+        r.strip_right_click(x, y)
+        assert r.held.app.context is .Some(c) && c.items.any { i => i.run == "project.shut" }
+        assert r.held.app.tile_drag is .None
+        assert strip_names(r) == ["alpha", "beta", "gamma"]
+
+        // Dismiss context menu, drag alpha to slot 2, and verify tooltip & right-click reflect the new slot.
+        r.send_strip(.Key { key: .Escape })
+        assert r.held.app.context is .None
+        let r2 = r.tile_rect(2)
+        r.send_strip(.Down { x, y })
+        r.send_strip(.Move { x, y: r2.y + r2.h - 10.0 })
+        r.send_strip(.Up { x, y: r2.y + r2.h - 10.0 })
+        assert strip_names(r) == ["beta", "gamma", "alpha"]
+
+        let moved = r.tile_rect(2)
+        let new_tip = r.rest(moved.x + moved.w / 2.0, moved.y + moved.h / 2.0)
+        assert new_tip.starts_with("alpha\n") && new_tip.ends_with("|Alt+3")
+        r.strip_right_click(moved.x + moved.w / 2.0, moved.y + moved.h / 2.0)
+        assert r.held.app.context is .Some(c) && c.items.any { i => i.run == "project.shut" }
+        assert r.held.app.tile_drag is .None
+    }
+}
+
+test "dragging a single open project tile does not enter reorder drag and leaves order unchanged" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_projects(["solo"])
+        let r0 = r.tile_rect(0)
+        let id0 = r.held.app.order[0]
+        let x = r0.x + r0.w / 2.0
+
+        r.send_strip(.Down { x, y: r0.y + 20.0 })
+        r.send_strip(.Move { x, y: r0.y + 120.0 })
+        assert r.held.app.tile_drag == .Some(TileDrag { from: 0, id: id0, to: 0, moved: false })
+        r.send_strip(.Up { x, y: r0.y + 120.0 })
+        assert r.held.app.tile_drag is .None
+        assert strip_names(r) == ["solo"]
+        assert r.held.app.order == [id0]
+    }
+}
+
+test "reordering project tiles on glass updates keyboard shortcuts and work listings end to end" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_projects(["alpha", "beta", "gamma"])
+        for (i, label) in [(0u64, "Task A"), (1u64, "Task B"), (2u64, "Task C")] {
+            let back = r.held.app.enter(r.held.app.order[i])
+            r.held.app.desk.plugins = [Plugin { name: "x", live: true }]
+            let asks: Vec<Ask> = []
+            r.held.app.take(0, hemogen_plugin.Act { verb: "work", id: "w$i", rows: [hemogen_plugin.Row { text: label.clone(), dot: "warn" }] }, mut asks)
+            let _ = r.held.app.enter(back)
+        }
+        glassy(mut r.held.app)
+        r.held.app.rebuild()
+        r.scene.invalidate()
+        r.frame()
+
+        // Drag alpha (slot 0) down to slot 2 on glass.
+        let r0 = r.tile_rect(0)
+        let r2 = r.tile_rect(2)
+        let x = r0.x + r0.w / 2.0
+        r.send_strip(.Down { x, y: r0.y + r0.h / 2.0 })
+        r.send_strip(.Move { x, y: r2.y + r2.h - 10.0 })
+        r.send_strip(.Up { x, y: r2.y + r2.h - 10.0 })
+        assert strip_names(r) == ["beta", "gamma", "alpha"]
+
+        // Alt+1, Alt+2, Alt+3 select projects in the new order.
+        r.send_strip(.Key { key: .Char { ch: '1' }, mods: ui.Mods { opt: true } })
+        assert r.held.app.desk.project.name == "beta"
+        r.send_strip(.Key { key: .Char { ch: '2' }, mods: ui.Mods { opt: true } })
+        assert r.held.app.desk.project.name == "gamma"
+        r.send_strip(.Key { key: .Char { ch: '3' }, mods: ui.Mods { opt: true } })
+        assert r.held.app.desk.project.name == "alpha"
+
+        // Cross-project agents panel reflects the new tile order.
+        let agents_rows: Vec<str> = []
+        for p in r.held.app.desk.panels.list { if p.id == "agents" { agents_rows = p.rows.map { row => row.text.clone() } } }
+        assert agents_rows == ["beta", "Task B", "gamma", "Task C", "alpha", "Task A"]
+    }
+}

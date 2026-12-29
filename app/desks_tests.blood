@@ -138,3 +138,266 @@ test "several folders on the command line open together" {
     let o = Options.read(["/a", "--light", "/b", "/c"])
     assert o.folder == "/a" && o.more == ["/b", "/c"]
 }
+
+/// Three projects open (`alpha`, `beta`, `gamma`), with `gamma` in front.
+priv fn three() -> App needs { std.sys.Fs } {
+    assert (try {
+        std.sys.Fs.make_dir_all("/u/alpha")?
+        std.sys.Fs.make_dir_all("/u/beta")?
+        std.sys.Fs.make_dir_all("/u/gamma")?
+    }).is_ok()
+    let a = App.with("/u/alpha", "alpha", "/cfg")
+    let _ = a.add_desk("/u/beta")
+    let _ = a.add_desk("/u/gamma")
+    a
+}
+
+priv fn tile_names(a: App) -> Vec<str> { a.tiles().map { t => t.name.clone() } }
+
+test "move_desk reorders open projects forward and backward while keeping the front project" {
+    provide { std.sys.MemFs } {
+        let a = three()
+        let front = a.front
+        assert tile_names(a) == ["alpha", "beta", "gamma"]
+        assert a.desk.project.name == "gamma"
+
+        // Move first project forward to the end.
+        assert a.move_desk(0, 2)
+        assert tile_names(a) == ["beta", "gamma", "alpha"]
+        assert a.front == front && a.desk.id == front && a.desk.project.name == "gamma"
+
+        // Move middle (front) project forward by one.
+        assert a.move_desk(1, 2)
+        assert tile_names(a) == ["beta", "alpha", "gamma"]
+        assert a.front == front && a.desk.id == front && a.desk.project.name == "gamma"
+
+        // Move last project backward to the top.
+        assert a.move_desk(2, 0)
+        assert tile_names(a) == ["gamma", "beta", "alpha"]
+        assert a.front == front && a.desk.id == front && a.desk.project.name == "gamma"
+
+        // Move last project backward by one.
+        assert a.move_desk(2, 1)
+        assert tile_names(a) == ["gamma", "alpha", "beta"]
+        assert a.front == front && a.desk.id == front
+    }
+}
+
+test "move_desk leaves project order unchanged for equal or out-of-range indices" {
+    provide { std.sys.MemFs } {
+        let a = two()
+        let before = a.order.clone()
+        let front = a.front
+        assert !a.move_desk(0, 0)
+        assert !a.move_desk(1, 1)
+        assert !a.move_desk(2, 0)
+        assert !a.move_desk(0, 2)
+        assert !a.move_desk(5, 6)
+        assert a.order == before
+        assert a.front == front
+
+        let single = App.open("/u/ledger", "ledger")
+        assert !single.move_desk(0, 0)
+        assert !single.move_desk(0, 1)
+        assert single.order == [0]
+    }
+}
+
+test "tile_drop_target picks the landing slot across tile midpoints and strip bounds" {
+    // Degenerate cases.
+    assert tile_drop_target(0, 0, 10.0) == 0
+    assert tile_drop_target(1, 0, 200.0) == 0
+    assert tile_drop_target(3, 5, 10.0) == 5
+
+    // Three tiles of height TILE_H (62): midpoints at 31, 93, 155.
+    let mid0 = TILE_H / 2.0
+    let mid1 = TILE_H + TILE_H / 2.0
+    let mid2 = 2.0 * TILE_H + TILE_H / 2.0
+
+    // Dragging tile 0 down across midpoints and past the bottom.
+    assert tile_drop_target(3, 0, -20.0) == 0
+    assert tile_drop_target(3, 0, mid1 - 1.0) == 0
+    assert tile_drop_target(3, 0, mid1) == 1
+    assert tile_drop_target(3, 0, mid2 - 1.0) == 1
+    assert tile_drop_target(3, 0, mid2) == 2
+    assert tile_drop_target(3, 0, 500.0) == 2
+
+    // Dragging tile 2 up across midpoints and past the top.
+    assert tile_drop_target(3, 2, 500.0) == 2
+    assert tile_drop_target(3, 2, mid1) == 2
+    assert tile_drop_target(3, 2, mid1 - 1.0) == 1
+    assert tile_drop_target(3, 2, mid0) == 1
+    assert tile_drop_target(3, 2, mid0 - 1.0) == 0
+    assert tile_drop_target(3, 2, -50.0) == 0
+
+    // Dragging middle tile 1 up or down.
+    assert tile_drop_target(3, 1, mid0 - 1.0) == 0
+    assert tile_drop_target(3, 1, mid0) == 1
+    assert tile_drop_target(3, 1, mid2 - 1.0) == 1
+    assert tile_drop_target(3, 1, mid2) == 2
+}
+
+test "tile_drop_edge shows the indicator only on the landing edge when moved" {
+    // Not moved yet: no indicator anywhere.
+    let still = TileDrag { from: 0, id: 0, to: 2, moved: false }
+    assert tile_drop_edge(still, 0) is .None
+    assert tile_drop_edge(still, 2) is .None
+
+    // Moved but pointing back at origin: no indicator.
+    let same = TileDrag { from: 1, id: 1, to: 1, moved: true }
+    assert tile_drop_edge(same, 1) is .None
+
+    // Moving down (0 -> 2): bottom edge of tile 2 only.
+    let down = TileDrag { from: 0, id: 0, to: 2, moved: true }
+    assert tile_drop_edge(down, 0) is .None
+    assert tile_drop_edge(down, 1) is .None
+    assert tile_drop_edge(down, 2) == .Some(.Bottom)
+
+    // Moving up (2 -> 0): top edge of tile 0 only.
+    let up = TileDrag { from: 2, id: 2, to: 0, moved: true }
+    assert tile_drop_edge(up, 0) == .Some(.Top)
+    assert tile_drop_edge(up, 1) is .None
+    assert tile_drop_edge(up, 2) is .None
+}
+
+test "tile drag messages reorder on drop, switch on unmoved release, and ignore cancel" {
+    provide { std.sys.MemFs } {
+        let a = three()
+        let id0 = a.order[0]
+        let id2 = a.order[2]
+        assert a.front == id2
+
+        // Press and release without moving asks to switch to that project and leaves order unchanged.
+        let asks: Vec<Ask> = []
+        update(mut a, .TileDrag(.Start { from: 0, id: id0 }), mut asks)
+        assert a.tile_drag == .Some(TileDrag { from: 0, id: id0, to: 0, moved: false })
+        assert asks.is_empty()
+        update(mut a, .TileDrag(.End), mut asks)
+        assert a.tile_drag is .None
+        assert tile_names(a) == ["alpha", "beta", "gamma"]
+        assert asks.len() == 1 && asks[0] is .Go(got) && got == id0
+
+        // Press, move to 2, and drop reorders [alpha, beta, gamma] -> [beta, gamma, alpha] without switching.
+        asks.clear()
+        update(mut a, .TileDrag(.Start { from: 0, id: id0 }), mut asks)
+        update(mut a, .TileDrag(.Move { to: 2 }), mut asks)
+        assert a.tile_drag == .Some(TileDrag { from: 0, id: id0, to: 2, moved: true })
+        update(mut a, .TileDrag(.End), mut asks)
+        assert a.tile_drag is .None
+        assert asks.is_empty()
+        assert tile_names(a) == ["beta", "gamma", "alpha"]
+        assert a.front == id2
+
+        // Dragging past threshold and returning to origin leaves order unchanged and does not switch.
+        asks.clear()
+        update(mut a, .TileDrag(.Start { from: 2, id: id0 }), mut asks)
+        update(mut a, .TileDrag(.Move { to: 0 }), mut asks)
+        update(mut a, .TileDrag(.Move { to: 2 }), mut asks)
+        update(mut a, .TileDrag(.End), mut asks)
+        assert a.tile_drag is .None
+        assert asks.is_empty()
+        assert tile_names(a) == ["beta", "gamma", "alpha"]
+
+        // Press, move, and cancel leaves order unchanged and does not switch.
+        asks.clear()
+        update(mut a, .TileDrag(.Start { from: 2, id: id0 }), mut asks)
+        update(mut a, .TileDrag(.Move { to: 0 }), mut asks)
+        update(mut a, .TileDrag(.Cancel), mut asks)
+        assert a.tile_drag is .None
+        assert asks.is_empty()
+        assert tile_names(a) == ["beta", "gamma", "alpha"]
+
+        // Move without an active drag is ignored.
+        update(mut a, .TileDrag(.Move { to: 0 }), mut asks)
+        assert a.tile_drag is .None
+        assert asks.is_empty()
+    }
+}
+
+test "adding, closing, or switching projects clears any active tile drag" {
+    provide { std.sys.MemFs } {
+        let a = three()
+        std.sys.Fs.make_dir_all("/u/delta")?
+        let asks: Vec<Ask> = []
+
+        update(mut a, .TileDrag(.Start { from: 0, id: a.order[0] }), mut asks)
+        update(mut a, .TileDrag(.Move { to: 2 }), mut asks)
+        assert a.tile_drag is .Some(_)
+        let delta = a.add_desk("/u/delta")
+        assert a.tile_drag is .None
+
+        update(mut a, .TileDrag(.Start { from: 0, id: a.order[0] }), mut asks)
+        update(mut a, .TileDrag(.Move { to: 1 }), mut asks)
+        assert a.tile_drag is .Some(_)
+        a.drop_desk(delta)
+        assert a.tile_drag is .None
+
+        update(mut a, .TileDrag(.Start { from: 0, id: a.order[0] }), mut asks)
+        assert a.tile_drag is .Some(_)
+        a.bring(a.order[0])
+        assert a.tile_drag is .None
+
+        update(mut a, .TileDrag(.Start { from: 1, id: a.order[1] }), mut asks)
+        assert a.tile_drag is .Some(_)
+        a.go_home(.Projects)
+        assert a.tile_drag is .None
+    }
+}
+
+test "project shortcuts, tooltips, and cross-project work listings follow the new tile order" {
+    provide { std.sys.MemFs } {
+        let a = three()
+        // Add a work item to each project so cross-project work ordering is observable.
+        for (i, label) in [(0u64, "Work A"), (1u64, "Work B"), (2u64, "Work C")] {
+            let back = a.enter(a.order[i])
+            a.desk.plugins = [Plugin { name: "x", live: true }]
+            let asks: Vec<Ask> = []
+            a.take(0, hemogen_plugin.Act { verb: "work", id: "w$i", rows: [hemogen_plugin.Row { text: label.clone(), dot: "warn" }] }, mut asks)
+            let _ = a.enter(back)
+        }
+        a.rebuild()
+
+        // Reorder [alpha, beta, gamma] -> [gamma, alpha, beta].
+        let id_alpha = a.order[0]
+        let id_beta = a.order[1]
+        let id_gamma = a.order[2]
+        assert a.move_desk(2, 0)
+        a.rebuild()
+        assert a.order == [id_gamma, id_alpha, id_beta]
+        assert tile_names(a) == ["gamma", "alpha", "beta"]
+
+        // project.1 .. project.3 follow the new order.
+        go(mut a, "project.1", "")
+        assert a.desk.project.name == "gamma"
+        go(mut a, "project.2", "")
+        assert a.desk.project.name == "alpha"
+        go(mut a, "project.3", "")
+        assert a.desk.project.name == "beta"
+
+        // project.next and project.previous cycle through [gamma, alpha, beta].
+        go(mut a, "project.next", "")
+        assert a.desk.project.name == "gamma"
+        go(mut a, "project.next", "")
+        assert a.desk.project.name == "alpha"
+        go(mut a, "project.previous", "")
+        assert a.desk.project.name == "gamma"
+        go(mut a, "project.previous", "")
+        assert a.desk.project.name == "beta"
+
+        // Tooltips report the updated Alt+1..Alt+3 shortcuts for each project.
+        assert a.about_project(id_gamma).1 == a.keys_of("project.1")
+        assert a.about_project(id_alpha).1 == a.keys_of("project.2")
+        assert a.about_project(id_beta).1 == a.keys_of("project.3")
+
+        // Cross-project work listing and rebuilt agents panel follow the new order.
+        let (rows, waiting) = a.all_work()
+        assert waiting == 3
+        assert rows.map { r => r.text.clone() } == ["gamma", "Work C", "alpha", "Work A", "beta", "Work B"]
+        let agents_rows: Vec<str> = []
+        for p in a.desk.panels.list { if p.id == "agents" { agents_rows = p.rows.map { r => r.text.clone() } } }
+        assert agents_rows == ["gamma", "Work C", "alpha", "Work A", "beta", "Work B"]
+
+        // Project roots sent to plugins also follow the new order.
+        assert a.roots() == ["/u/gamma", "/u/alpha", "/u/beta"]
+    }
+}
