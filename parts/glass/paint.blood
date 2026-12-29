@@ -99,6 +99,10 @@ fn Shape.of(kind: Kind, depth: Depth) -> Shape {
     s
 }
 
+/// Two duplicate-edge rows placed between `through` and `open` inside `Painter.atlas` so bilinear filtering clamps
+/// identically to separate textures.
+pub const ATLAS_GUTTER: u64 = 2
+
 /// The painter: its tables, and the pictures it made last.
 pub struct Painter {
     /// The size of the pictures.
@@ -109,6 +113,10 @@ pub struct Painter {
     /// The stream as it is, and through the panes: red, green, blue and 255 for each pixel.
     pub open: Vec<u8> = []
     pub through: Vec<u8> = []
+    /// Both pictures stacked for one GPU upload: `through` on top, `ATLAS_GUTTER` clamp rows in the middle, `open` below.
+    pub atlas: Vec<u8> = []
+    /// Height in pixels of `atlas` (`h * 2 + ATLAS_GUTTER` when fitted).
+    pub atlas_h: u64 = 0
     soft: Vec<u8> = []
     /// The plasma alone, which never changes.
     base: Vec<u8> = []
@@ -121,6 +129,7 @@ pub struct Painter {
     shapes: Vec<Shape> = []
     tones: Vec<u8> = []
     toned: Option<bool> = .None
+    blurred: bool = false
 }
 
 pub fn Painter.new() -> Painter {
@@ -137,14 +146,22 @@ pub fn Painter.fit(mut p: Painter, w: f32, h: f32) {
     let scale = std.num.min(std.f32.sqrt(PIXELS / std.num.max(w * h, 1.0)), 0.5)
     let pw = std.num.max((w * scale).to_u64(), 32)
     let ph = std.num.max((h * scale).to_u64(), 32)
-    p.scale = pw.to_f32() / w
-    if pw == p.w && ph == p.h { return }
+    let new_scale = pw.to_f32() / w
+    if pw == p.w && ph == p.h {
+        if new_scale != p.scale { p.blurred = false }
+        p.scale = new_scale
+        return
+    }
+    p.scale = new_scale
     p.w = pw
     p.h = ph
+    p.atlas_h = ph * 2 + ATLAS_GUTTER
     p.open = Vec.filled(pw * ph * 4, 255u8)
     p.through = Vec.filled(pw * ph * 4, 255u8)
+    p.atlas = Vec.filled(pw * p.atlas_h * 4, 255u8)
     p.soft = Vec.filled(pw * ph * 4, 255u8)
     p.toned = .None
+    p.blurred = false
     p.small = Vec.filled((pw / 2) * (ph / 2) * 4, 255u8)
     p.spare = Vec.filled((pw / 2) * (ph / 2) * 4, 255u8)
 }
@@ -192,6 +209,7 @@ fn Painter.light_up(mut p: Painter, ink: Paints) {
 pub fn Painter.paint(mut p: Painter, s: Stream, ink: Paints) {
     if p.toned != .Some(ink.light) { p.light_up(ink) }
     p.mix_tones(ink)
+    p.blurred = false
     copy_bytes(p.base[0..p.base.len()], mut p.open[0..p.open.len()])
     for c in s.cells { p.paint_cell(c) }
 }
@@ -340,6 +358,37 @@ pub fn Painter.glaze(mut p: Painter, panes: Vec<Pane>, sort: Sort) {
     if p.spare_large.len() != p.open.len() { p.spare_large = Vec.filled(p.open.len(), 255u8) }
     blur(mut p.open, mut p.spare_large, p.w, p.h)
     for q in panes { p.bend(q, sort) }
+    p.blurred = true
+}
+
+/// Pack `through` and `open` into `atlas` with `ATLAS_GUTTER` edge-clamp rows between them, so the window uploads one
+/// texture instead of two.
+pub fn Painter.pack(mut p: Painter) {
+    if p.w == 0 || p.h == 0 { return }
+    let row = p.w * 4
+    let half = p.h * row
+    let need_h = p.h * 2 + ATLAS_GUTTER
+    if p.atlas_h != need_h || p.atlas.len() != need_h * row {
+        p.atlas_h = need_h
+        p.atlas = Vec.filled(need_h * row, 255u8)
+    }
+    if p.through.len() < half || p.open.len() < half { return }
+    copy_bytes(p.through[0..half], mut p.atlas[0..half])
+    copy_bytes(p.through[(half - row)..half], mut p.atlas[half..(half + row)])
+    let g1 = half + row
+    copy_bytes(p.open[0..row], mut p.atlas[g1..(g1 + row)])
+    let open_at = (p.h + ATLAS_GUTTER) * row
+    copy_bytes(p.open[0..half], mut p.atlas[open_at..(open_at + half)])
+}
+
+/// Re-bend `through` for new `panes` or `sort` from the blurred stream already in `open`, `soft` and `glow`.
+/// Returns `false` when the stream has to be painted and blurred first (for example after a resize or theme switch).
+pub fn Painter.rebend(mut p: Painter, ink: Paints, panes: Vec<Pane>, sort: Sort) -> bool {
+    let need = p.w * p.h * 4
+    if !p.blurred || need == 0 || p.toned != .Some(ink.light) || p.open.len() != need || p.soft.len() != need || p.glow.len() != need || p.through.len() != need { return false }
+    copy_bytes(p.soft[0..need], mut p.through[0..need])
+    for q in panes { p.bend(q, sort) }
+    true
 }
 
 @overflow(wrap)

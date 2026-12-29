@@ -165,16 +165,17 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let p = a.palette()
     let w = v.width()
     let h = v.height()
+    let flats = if p.glass is .Some(_) { a.flats(w, h) } else { [] }
     let root = v.style(ui.Style { bg: .Some(p.side_bg), color: .Some(p.text), font: look.face(13.0) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
-        if p.glass is .Some(_) {
-            v.image("blood", ui.Size { w, h }, a.blood)
-            draw_sheets(p, w, h, a.flats(w, h), mut v)
+        if p.glass is .Some(g) {
+            if g.atlas_h > g.h { look.draw_blood(p, w, h, mut v) } else { v.image("blood", ui.Size { w, h }, a.blood) }
+            draw_sheets(p, w, h, flats, mut v)
         }
         if a.home is .Some(home) {
             v.col("under", ui.Box { pad: ui.Insets { left: 0.0, top: commands.MENU_H, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(w, h) }) { mut v => v.scope("start", from_start, { mut v => home.draw(a.around(), p, w, h - commands.MENU_H, a.gap(), mut v) }) }
         } else { draw_project(a, p, Shape.of(a, w, h), w, mut v) }
-        if p.glass is .Some(_) { draw_rims(p, w, h, a.flats(w, h), mut v) }
+        if p.glass is .Some(_) { draw_rims(p, w, h, flats, mut v) }
         draw_menus(a, p, w, mut v)
         draw_over(a, p, w, mut v)
     }

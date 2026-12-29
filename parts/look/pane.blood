@@ -6,6 +6,7 @@ namespace look
 @derive(Copy)
 pub struct Glass {
     /// The picture of the light behind, as seen through glass, and how large the window is.
+    /// When `atlas_h > h`, this holds both `through` (top) and the open stream (starting at `blood_y`) in one texture.
     pub through: ui.ImageId
     pub w: f32
     pub h: f32
@@ -13,6 +14,10 @@ pub struct Glass {
     pub bright: ui.Color
     pub dark: ui.Color
     pub clear: f32
+    /// Total logical height of the stacked backdrop atlas in points, or `0.0` when `through` holds only the blurred picture.
+    pub atlas_h: f32 = 0.0
+    /// Logical y-offset in points where the open stream begins inside the stacked atlas.
+    pub blood_y: f32 = 0.0
 }
 
 /// What a sheet is for. Code lies on the same glass as everything else, only denser, so that the eye stays on the text.
@@ -112,6 +117,30 @@ pub fn Palette.ground(p: Palette) -> ui.Color { if p.sees { ui.Color.clear() } e
 /// The same for code, pages and terminals.
 pub fn Palette.paper(p: Palette) -> ui.Color { if p.sees { ui.Color.clear() } else { p.code_bg } }
 
+/// The small node size, scale factor, and anchor `(x, y)` that align a stacked backdrop texture's `(0, -y_off)`
+/// with the window origin inside a container at `(at_x, at_y)`. Both anchors stay within `[0, 1]`.
+pub fn Glass.place(g: Glass, at_x: f32, at_y: f32, y_off: f32) -> (ui.Size, f32, f32, f32) {
+    let grow: f32 = 256.0
+    let tex_h = if g.atlas_h > 0.0 { g.atlas_h } else { g.h }
+    let size = ui.Size { w: g.w / grow, h: tex_h / grow }
+    let anchor_x = if size.w > 0.0 { at_x / (size.w * (grow - 1.0)) } else { 0.0 }
+    let anchor_y = if size.h > 0.0 { (at_y + y_off) / (size.h * (grow - 1.0)) } else { 0.0 }
+    (size, grow, anchor_x, anchor_y)
+}
+
+/// Draw the open blood stream across the window from the lower half of the stacked backdrop atlas.
+pub fn draw_blood<M>(p: Palette, w: f32, h: f32, mut v: ui.View<M>) {
+    let g = p.glass ?? return
+    if g.atlas_h > g.h {
+        let (size, scale, anchor_x, anchor_y) = g.place(0.0, 0.0, g.blood_y)
+        let place = v.style(ui.Style { scale, anchor_x, anchor_y })
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("blood", ui.Box { style: clip, ..ui.Box.fixed(w, h) }) { mut v => v.image_styled("pic", size, g.through, place) }
+    } else {
+        v.image("blood", ui.Size { w, h }, g.through)
+    }
+}
+
 /// Show a sheet at a place in the window. It fills the node it's drawn in, below what comes after it. One that `floats` throws
 /// a shadow.
 pub fn draw_sheet<M>(p: Palette, s: Sheet, at: ui.Rect, radius: f32, floats: bool, mut v: ui.View<M>) {
@@ -119,9 +148,8 @@ pub fn draw_sheet<M>(p: Palette, s: Sheet, at: ui.Rect, radius: f32, floats: boo
     let (tint, clear) = p.sheet(s)
     // The picture is as large as the window, and has to begin above and left of the sheet. A node can't be placed there, but
     // a small one that grows around a point inside it reaches that far.
-    let grow: f32 = 64.0
-    let size = ui.Size { w: g.w / grow, h: g.h / grow }
-    let place = v.style(ui.Style { scale: grow, anchor_x: at.x / (size.w * (grow - 1.0)), anchor_y: at.y / (size.h * (grow - 1.0)) })
+    let (size, scale, anchor_x, anchor_y) = g.place(at.x, at.y, 0.0)
+    let place = v.style(ui.Style { scale, anchor_x, anchor_y })
     let clip = v.style(ui.Style { clip_children: true, radius })
     let color = v.style(ui.Style { bg: .Some(tint.with_alpha(1.0 - clear)), radius })
     let whole = ui.Box.fixed(at.w, at.h)

@@ -69,3 +69,225 @@ test "glass has a strength, can be switched off and on again, and rests when ask
         assert kept.glass == .Some(85) && kept.flow
     }
 }
+
+priv fn close_f32(a: f32, b: f32) -> bool {
+    let d = a - b
+    d > -0.05 && d < 0.05
+}
+
+test "drawing with a stacked glass atlas shares one image across blood and every sheet" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open("fn a() {}\n")
+        let p = glass.Painter.new()
+        p.fit(1000.0, 700.0)
+        let ph = p.h.to_f32()
+        let atlas_h = 700.0 * (p.h * 2 + glass.ATLAS_GUTTER).to_f32() / ph
+        let blood_y = 700.0 * (p.h + glass.ATLAS_GUTTER).to_f32() / ph
+        let img = ui.ImageId { raw: 7u32 }
+        r.held.app.blood = img
+        r.held.app.glass = .Some(look.Glass {
+            through: img, w: 1000.0, h: 700.0
+            bright: ui.Color.from_rgb(0xba364c, 1.0), dark: ui.Color.from_rgb(0x16060a, 1.0), clear: 0.5
+            atlas_h, blood_y
+        })
+        r.scene.invalidate()
+        r.frame()
+        let base_count = r.scene.slab.v.decl.images.len()
+        assert base_count >= 6
+        for i in 0..base_count {
+            let im = r.scene.slab.v.decl.images[i]
+            assert im.image == img
+            let rect = r.scene.slab.shown.presented[im.node.to_u64()]
+            assert close_f32(rect.x, 0.0)
+            assert close_f32(rect.w, 1000.0) && close_f32(rect.h, atlas_h)
+            if i == 0 { assert close_f32(rect.y, 0.0 - blood_y) } else { assert close_f32(rect.y, 0.0) }
+        }
+        // Opening a floating popup adds another sheet that also shares the same atlas image.
+        let asks: Vec<Ask> = []
+        update(mut r.held.app, .Key { key: .Char { ch: 'p' }, mods: CTRL, ext: Extent {} }, mut asks)
+        assert r.held.app.finder is .Some(_)
+        r.scene.invalidate()
+        r.frame()
+        assert r.scene.slab.v.decl.images.len() == base_count + 1
+        for im in r.scene.slab.v.decl.images { assert im.image == img }
+    }
+}
+
+test "gpu shader override replaces only quad and image stages and leaves text and ClearType untouched" {
+    let src = gpu_shaders_hlsl()
+    assert src.contains("quad_vs(") && src.contains("quad_fs(")
+    assert src.contains("image_vs(") && src.contains("image_fs(")
+    assert !src.contains("glyph_vs") && !src.contains("glyph_fs")
+    assert !src.contains("glyph_ct_vs") && !src.contains("glyph_ct_fs")
+    assert !src.contains("tri_vs") && !src.contains("tri_fs")
+    assert !src.contains("stroke_vs") && !src.contains("stroke_fs")
+    assert !src.contains("vibrancy_fs") && !src.contains("dcomp_vs") && !src.contains("dcomp_fs")
+}
+
+priv fn parity_app(light: bool, with_finder: bool) -> App needs { std.sys.Fs } {
+    let a = App.open("/p", "p")
+    let _ = a.open_file("/p/main.blood")
+    a.light = light
+    a.still = true
+    if with_finder {
+        let asks: Vec<Ask> = []
+        update(mut a, .Key { key: .Char { ch: 'p' }, mods: CTRL, ext: Extent {} }, mut asks)
+    }
+    a
+}
+
+priv fn parity_glass_data(mut a: App, mut scene: ui.Scene<Msg>, mut sh: ui.Window, light: bool) -> (glass.Painter, look.Glass) needs { ui.WindowHost } {
+    let (w, h): (f32, f32) = (1280.0, 820.0)
+    let paints = if light { glass.Paints.bright() } else { glass.Paints.dark() }
+    let (bright, dark) = paints.range()
+    let sort = glass.Sort.of(0.85, light)
+    // Seed a placeholder glass so `panes()` sees the glassy layout with gaps.
+    a.glass = .Some(look.Glass { through: ui.ImageId.none(), w, h, bright: solid(bright), dark: solid(dark), clear: sort.clear })
+    let seen = Mutex.new(Vec.new<glass.Pane>())
+    scene.invalidate()
+    let _ = scene.step_host_with(a, mut sh, { s, mut v =>
+        let now = panes(s, mut v)
+        seen.with { mut g => g = move now }
+        draw(s, mut v)
+    })
+    let list = Mutex.into_inner(move seen)
+    let s = glass.Stream.new(w, h)
+    for _ in 0..16u64 { s.step(0.15) }
+    let p = glass.Painter.new()
+    p.fit(w, h)
+    p.paint(s, paints)
+    p.glaze(list, sort)
+    p.pack()
+    let ph = p.h.to_f32()
+    let atlas_h = h * p.atlas_h.to_f32() / ph
+    let blood_y = h * (p.h + glass.ATLAS_GUTTER).to_f32() / ph
+    let g = look.Glass { through: ui.ImageId.none(), w, h, bright: solid(bright), dark: solid(dark), clear: sort.clear, atlas_h, blood_y }
+    (move p, g)
+}
+
+priv fn render_offscreen(a: App, mut scene: ui.Scene<Msg>, mut sh: ui.Window) -> Vec<u8> needs { ui.WindowHost } {
+    scene.invalidate()
+    let kind = scene.step_host_with(a, mut sh, draw)
+    assert !(kind is .Idle)
+    let _ = sh.present_offscreen(mut scene, kind, false)
+    let px = Vec.filled(2560 * 1640 * 4, 0u8)
+    let got = sh.read_pixels(mut px)
+    assert got == px.len()
+    px
+}
+
+/// Compares two `2560 x 1640` BGRA8 renders over rows `y0..y1`, verifying alpha is bit-exact and RGB stays within
+/// hardware bilinear/SM 5.1 rounding bounds (`max_diff` per channel, at most `max_px` differing pixels, and at most
+/// `max_n2` pixels differing by 2 on sRGB-toe contour steps).
+priv fn assert_pixel_parity(got: [u8], want: [u8], y0: u64, y1: u64, max_diff: u64, max_px: u64, max_n2: u64) {
+    assert got.len == want.len
+    let diff_px: u64 = 0
+    let n2: u64 = 0
+    let worst: u64 = 0
+    for y in y0..y1 {
+        for x in 0..2560u64 {
+            let i = (y * 2560 + x) * 4
+            assert got[i + 3] == want[i + 3]
+            let pd: u64 = 0
+            for c in 0..3u64 {
+                let av = got[i + c].to_u64()
+                let bv = want[i + c].to_u64()
+                let d = if av > bv { av - bv } else { bv - av }
+                if d > pd { pd = d }
+            }
+            if pd > 0 {
+                diff_px += 1
+                if pd > worst { worst = pd }
+                if pd >= 2 { n2 += 1 }
+            }
+        }
+    }
+    assert worst <= max_diff && diff_px <= max_px && n2 <= max_n2
+}
+
+test "fast-path gpu shaders and stacked atlas match the built-in rendering pixel for pixel" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, ui.WindowHost } {
+        std.sys.Fs.make_dir_all("/p/src")?
+        std.sys.write_text("/p/main.blood", "fn main() {\n    let x = 42\n    assert x == 42\n}\n")?
+        std.sys.write_text("/p/src/lib.blood", "pub fn helper(n: u64) -> u64 { n + 1 }\n")?
+        let sh = ui.Window.open(1280.0, 820.0, "parity", .Dark, .Headless { scale: .Retina2x })
+        assert sh.is_open()
+        let scene = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+        scene.prefer(.Instant)
+
+        // Prepare dark (with floating finder popup), light, and solid (pure quads/shadows/text) scenes.
+        let a_dark = parity_app(false, true)
+        let (p_dark, g_dark) = parity_glass_data(mut a_dark, mut scene, mut sh, false)
+        let a_light = parity_app(true, false)
+        let (p_light, g_light) = parity_glass_data(mut a_light, mut scene, mut sh, true)
+        let a_solid = parity_app(false, true)
+        a_solid.solid = true
+        a_solid.glass = .None
+
+        // 1. Render reference frames with built-in DXIL shaders and separate `open` / `through` images.
+        let d_open = sh.replace_image(ui.ImageId.none(), p_dark.open, p_dark.w, p_dark.h)
+        let d_through = sh.replace_image(ui.ImageId.none(), p_dark.through, p_dark.w, p_dark.h)
+        a_dark.blood = d_open
+        a_dark.glass = .Some(look.Glass { through: d_through, atlas_h: 0.0, blood_y: 0.0, ..g_dark })
+        let ref_dark = render_offscreen(a_dark, mut scene, mut sh)
+
+        let l_open = sh.replace_image(ui.ImageId.none(), p_light.open, p_light.w, p_light.h)
+        let l_through = sh.replace_image(ui.ImageId.none(), p_light.through, p_light.w, p_light.h)
+        a_light.blood = l_open
+        a_light.glass = .Some(look.Glass { through: l_through, atlas_h: 0.0, blood_y: 0.0, ..g_light })
+        let ref_light = render_offscreen(a_light, mut scene, mut sh)
+        sh.release_image(l_open)
+        sh.release_image(l_through)
+
+        let ref_solid = render_offscreen(a_solid, mut scene, mut sh)
+
+        // 2. Install the fast-path GPU shaders on Windows D3D12 and wait for compilation.
+        if std.os.target() is .Windows && sh.has_cap(ui.CAP_SHADER_RELOAD) {
+            assert install_gpu_shaders(sh)
+            let diag = Vec.filled(512, 0u8)
+            let done = false
+            for _ in 0..1000u64 {
+                let st = sh.shader_reload_status(mut diag)
+                if st.state == ui.SHADER_RELOAD_OK {
+                    done = true
+                    break
+                }
+                assert st.state != ui.SHADER_RELOAD_ERROR
+                std.sys.Clock.sleep(std.time.millis(5))
+            }
+            assert done
+        }
+
+        // 3. Verify fast-path shaders alone (separate textures, plus solid quads/shadows/ClearType).
+        a_dark.blood = d_open
+        a_dark.glass = .Some(look.Glass { through: d_through, atlas_h: 0.0, blood_y: 0.0, ..g_dark })
+        let shader_only_dark = render_offscreen(a_dark, mut scene, mut sh)
+        sh.release_image(d_open)
+        sh.release_image(d_through)
+        let opt_solid = render_offscreen(a_solid, mut scene, mut sh)
+
+        // 4. Verify fast-path shaders + single stacked atlas for both dark (with popup) and light themes.
+        let d_atlas = sh.replace_image(ui.ImageId.none(), p_dark.atlas, p_dark.w, p_dark.atlas_h)
+        a_dark.blood = d_atlas
+        a_dark.glass = .Some(look.Glass { through: d_atlas, ..g_dark })
+        let opt_dark = render_offscreen(a_dark, mut scene, mut sh)
+        sh.release_image(d_atlas)
+
+        let l_atlas = sh.replace_image(ui.ImageId.none(), p_light.atlas, p_light.w, p_light.atlas_h)
+        a_light.blood = l_atlas
+        a_light.glass = .Some(look.Glass { through: l_atlas, ..g_light })
+        let opt_light = render_offscreen(a_light, mut scene, mut sh)
+        sh.release_image(l_atlas)
+
+        sh.close()
+        // Shader-only parity (within 1-LSB SM 5.1 / DXC rounding on < 0.01% of 4.2M pixels).
+        assert_pixel_parity(opt_solid, ref_solid, 0, 1640, 1, 400, 0)
+        assert_pixel_parity(shader_only_dark, ref_dark, 0, 1640, 1, 200, 0)
+        // Top and bottom atlas gutter-clamp seams have zero bleed (bit-exact across all 51,200 edge pixels).
+        assert_pixel_parity(opt_dark, ref_dark, 0, 10, 0, 0, 0)
+        assert_pixel_parity(opt_dark, ref_dark, 1630, 1640, 0, 0, 0)
+        // Full-frame parity for dark (+ finder popup) and light themes (< 0.025% pixels, max 2 on sRGB-toe steps).
+        assert_pixel_parity(opt_dark, ref_dark, 0, 1640, 2, 1000, 4)
+        assert_pixel_parity(opt_light, ref_light, 0, 1640, 2, 1000, 4)
+    }
+}

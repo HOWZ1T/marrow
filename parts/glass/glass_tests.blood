@@ -130,3 +130,85 @@ test "a window can be made larger and smaller a point at a time" {
         }
     }
 }
+
+test "packing puts through above open with edge-clamp gutter rows between them" {
+    let p = painted(1.0, false, 7)
+    p.pack()
+    let row = p.w * 4
+    let half = p.h * row
+    assert p.atlas_h == p.h * 2 + ATLAS_GUTTER
+    assert p.atlas.len() == p.w * p.atlas_h * 4
+    assert p.through != p.open
+    // Top half matches `through`.
+    for i in 0..half { assert p.atlas[i] == p.through[i] }
+    // First gutter row repeats the bottom row of `through`.
+    for i in 0..row { assert p.atlas[half + i] == p.through[half - row + i] }
+    // Second gutter row repeats the top row of `open`.
+    for i in 0..row { assert p.atlas[half + row + i] == p.open[i] }
+    // Bottom half matches `open`.
+    let open_at = (p.h + ATLAS_GUTTER) * row
+    for i in 0..half { assert p.atlas[open_at + i] == p.open[i] }
+}
+
+test "rebending matches a full paint and glaze when only panes or glass strength change" {
+    let s = Stream.new(160.0, 100.0)
+    for _ in 0..6u64 { s.step(0.15) }
+    let panes_a: Vec<Pane> = [
+        Pane { x: 8.0, y: 12.0, w: 68.0, h: 76.0, round: 8.0 }
+        Pane { x: 84.0, y: 12.0, w: 68.0, h: 76.0, round: 8.0, dense: true }
+    ]
+    let panes_b: Vec<Pane> = [
+        Pane { x: 6.0, y: 10.0, w: 54.0, h: 80.0, round: 8.0 }
+        Pane { x: 66.0, y: 10.0, w: 88.0, h: 80.0, round: 8.0, dense: true }
+        Pane { x: 42.0, y: 26.0, w: 76.0, h: 48.0, round: 6.0, over: true }
+    ]
+    for light in [false, true] {
+        let ink = if light { Paints.bright() } else { Paints.dark() }
+        let p = Painter.new()
+        p.fit(160.0, 100.0)
+        p.paint(s, ink)
+        p.glaze(panes_a, Sort.of(0.5, light))
+        // Move panes and add a popup at the same strength.
+        assert p.rebend(ink, panes_b, Sort.of(0.5, light))
+        let fresh1 = Painter.new()
+        fresh1.fit(160.0, 100.0)
+        fresh1.paint(s, ink)
+        fresh1.glaze(panes_b, Sort.of(0.5, light))
+        assert p.through == fresh1.through && p.open == fresh1.open
+        // Change glass strength on the same blurred stream.
+        assert p.rebend(ink, panes_b, Sort.of(0.95, light))
+        let fresh2 = Painter.new()
+        fresh2.fit(160.0, 100.0)
+        fresh2.paint(s, ink)
+        fresh2.glaze(panes_b, Sort.of(0.95, light))
+        assert p.through == fresh2.through && p.open == fresh2.open
+    }
+}
+
+test "rebending asks for a full paint after a resize or theme switch" {
+    let s = Stream.new(240.0, 160.0)
+    let panes: Vec<Pane> = [Pane { x: 10.0, y: 20.0, w: 100.0, h: 120.0, round: 10.0 }]
+    let dark = Paints.dark()
+    let bright = Paints.bright()
+    let p = Painter.new()
+    assert !p.rebend(dark, panes, Sort.of(0.8, false))
+    p.fit(240.0, 160.0)
+    assert !p.rebend(dark, panes, Sort.of(0.8, false))
+    p.paint(s, dark)
+    assert !p.rebend(dark, panes, Sort.of(0.8, false))
+    p.glaze(panes, Sort.of(0.8, false))
+    // Ready for the current theme and size.
+    assert p.rebend(dark, panes, Sort.of(0.8, false))
+    // Theme switch requires a full repaint.
+    assert !p.rebend(bright, panes, Sort.of(0.8, true))
+    assert p.rebend(dark, panes, Sort.of(0.8, false))
+    // Resize invalidates the cached blur.
+    p.fit(300.0, 200.0)
+    assert !p.rebend(dark, panes, Sort.of(0.8, false))
+    // Even a 1pt resize that changes scale invalidates the cached blur.
+    p.paint(s, dark)
+    p.glaze(panes, Sort.of(0.8, false))
+    assert p.rebend(dark, panes, Sort.of(0.8, false))
+    p.fit(301.0, 200.0)
+    assert !p.rebend(dark, panes, Sort.of(0.8, false))
+}

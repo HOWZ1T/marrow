@@ -57,3 +57,42 @@ test "text reads well on any glass, whatever drifts by and whichever theme is on
     let plain = Palette.dark()
     assert plain.on_glass().text == plain.text && !plain.on_glass().sees && plain.on_code().paper() == plain.code_bg
 }
+
+priv fn near(a: f32, b: f32) -> bool {
+    let d = a - b
+    d > -1.0e-3 && d < 1.0e-3
+}
+
+test "glass atlas placement maps both open and through halves without clamping anchors at any window size" {
+    let ink = ui.Color.from_rgb(0xffffff, 1.0)
+    for (w, h) in [(640.0f32, 420.0f32), (1280.0, 820.0), (1920.0, 1080.0), (2560.0, 1440.0), (3840.0, 2160.0)] {
+        let px_scale = std.num.min(std.f32.sqrt(190_000.0 / (w * h)), 0.5)
+        let ph = std.num.max((h * px_scale).to_u64(), 32)
+        let atlas_h = h * (ph * 2 + 2).to_f32() / ph.to_f32()
+        let blood_y = h * (ph + 2).to_f32() / ph.to_f32()
+        let g = Glass { through: ui.ImageId.none(), w, h, bright: ink, dark: ink, clear: 0.5, atlas_h, blood_y }
+        // Lower half: open stream drawn across the full window.
+        let (bsz, bsc, bax, bay) = g.place(0.0, 0.0, g.blood_y)
+        assert bax >= 0.0 && bax <= 1.0 && bay >= 0.0 && bay <= 1.0
+        assert near(bsz.w * (1.0 - bsc) * bax, 0.0)
+        assert near(bsz.h * (1.0 - bsc) * bay, 0.0 - g.blood_y)
+        assert near(bsz.w * bsc, w) && near(bsz.h * bsc, atlas_h)
+        // Upper half: blurred `through` stream aligned inside every sheet and edge popup.
+        for (ax, ay) in [(0.0f32, 0.0f32), (7.0, 36.0), (280.0, 36.0), (280.0, h - 220.0), (w - 280.0, 36.0), (0.0, h - 26.0), (w - 120.0, h - 40.0)] {
+            let (sz, sc, ux, uy) = g.place(ax, ay, 0.0)
+            assert ux >= 0.0 && ux <= 1.0 && uy >= 0.0 && uy <= 1.0
+            assert near(ax + sz.w * (1.0 - sc) * ux, 0.0)
+            assert near(ay + sz.h * (1.0 - sc) * uy, 0.0)
+            assert near(sz.w * sc, w) && near(sz.h * sc, atlas_h)
+        }
+        // Unstacked fallback (`atlas_h == 0.0`) still aligns to the window height.
+        let flat = Glass { through: ui.ImageId.none(), w, h, bright: ink, dark: ink, clear: 0.5 }
+        for (ax, ay) in [(0.0f32, 0.0f32), (280.0, 36.0), (0.0, h - 26.0), (w - 120.0, h - 40.0)] {
+            let (sz, sc, ux, uy) = flat.place(ax, ay, 0.0)
+            assert ux >= 0.0 && ux <= 1.0 && uy >= 0.0 && uy <= 1.0
+            assert near(ax + sz.w * (1.0 - sc) * ux, 0.0)
+            assert near(ay + sz.h * (1.0 - sc) * uy, 0.0)
+            assert near(sz.w * sc, w) && near(sz.h * sc, h)
+        }
+    }
+}
