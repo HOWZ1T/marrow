@@ -42,10 +42,11 @@ test "a rename that can't be sure of every use doesn't begin" {
         a.rename_at(6, 8, "price_of")
         a.hunted("{\"ok\":false}")
         assert a.desk.note.ends_with("Fix those first.") && a.desk.renamed is .None
-        // A field.
+        // A field with problems in the project doesn't rename either.
         a.rename_at(8, 18, "sum")
         a.hear("", 0, 0)
-        assert a.desk.note.starts_with("Hemogen can't rename fields") && std.sys.Fs.read_text("/p/line.blood")? == LINE
+        a.hunted(check_report(["[check] rejected type_mismatch: bad (shop.cost) at line.blood:1:1\n  --> line.blood:1:1"]))
+        assert a.desk.note.ends_with("Fix those first.") && std.sys.Fs.read_text("/p/line.blood")? == LINE
         // A local name is all in one place.
         a.rename_at(8, 5, "sum")
         a.hear("/p/line.blood", 7, 8)
@@ -58,5 +59,186 @@ test "a rename that can't be sure of every use doesn't begin" {
         a.desk.note = ""
         a.judge_rename()
         assert a.desk.note.is_empty()
+    }
+}
+
+priv fn check_report(diags: Vec<str>) -> str {
+    if diags.is_empty() { return "{\"ok\":true,\"diagnostics\":[]}" }
+    let out: str = "{\"ok\":false,\"diagnostics\":["
+    for i in 0..diags.len() {
+        if i > 0 { out.push(",") }
+        out.push(std.json.encode(diags[i]))
+    }
+    out.push("]}")
+    out
+}
+
+priv fn diag(code: str, msg: str, file: str, line: u64, col: u64) -> str {
+    "[check] rejected $code: $msg at $file:$line:$col\n  --> $file:$line:$col"
+}
+
+test "F2 renames a struct field across files including patterns, literals and shorthands, and undo restores all" {
+    provide { std.sys.MemFs } {
+        let f1 = "namespace shop\n\npub struct Line { pub price: u64, pub qty: u64 = 1 }\n\npub fn Line.total(l: Line) -> u64 { l.price * l.qty }\n"
+        let f2 = "namespace shop\n\nfn use_all(l: Line) -> u64 {\n    let price = l.price\n    let b = Line { price, qty: 2 }\n    let c = Line { price: l.price }\n    let Line { price: p1, .. } = b\n    let Line { price, qty } = c\n    let m = match b {\n        Line { price: 0, .. } => 0\n        Line { price, .. } => price\n    }\n    p1 + price + qty + m\n}\n"
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/line.blood", f1)?
+        std.sys.write_text("/p/use.blood", f2)?
+        let a = App.open("/p", "p")
+        let _ = a.open_file("/p/use.blood")
+        let _ = a.open_file("/p/line.blood")
+
+        // Cursor on `price` definition inside `struct Line`.
+        a.rename_at(2, 23, "cost")
+        assert a.prompt is .None && a.desk.hunt == .Some(["--json", "--all-errors", "check"]) && !a.desk.hunt_in.is_empty()
+        let copy = a.desk.hunt_in.clone()
+        // Round 0: initial clean check passes; trial copy renames definition, real file stays untouched.
+        a.hunted(check_report([]))
+        assert std.sys.Fs.read_text("/p/line.blood")? == f1
+        assert (std.sys.Fs.read_text("$copy/line.blood")?).contains("hemogen_rename_probe")
+
+        // Round 1: `l.price` in `Line.total` (line 5 col 37) and `l.price` in `use_all` (line 4 col 17).
+        a.hunted(check_report([
+            diag("unknown_field", "no `price` field on shop.Line: it has `hemogen_rename_probe`, `qty` (shop.Line.total)", "line.blood", 5, 37)
+            diag("unknown_field", "no `price` field on shop.Line: it has `hemogen_rename_probe`, `qty` (shop.use_all)", "use.blood", 4, 17)
+        ]))
+        // Round 2: shorthand struct literal `Line { price, qty: 2 }` (line 5 col 20).
+        a.hunted(check_report([diag("extra_struct_field", "price (shop.use_all)", "use.blood", 5, 20)]))
+        // Round 3: explicit struct literal `Line { price: l.price }` (line 6 col 27 is `l`).
+        a.hunted(check_report([diag("extra_struct_field", "price (shop.use_all)", "use.blood", 6, 27)]))
+        // Round 4: `l.price` on the SAME line 6 — shifted in the trial copy by `hemogen_rename_probe` (+15 bytes: 27 + 15 = 42)!
+        a.hunted(check_report([diag("unknown_field", "no `price` field on shop.Line: it has `hemogen_rename_probe`, `qty` (shop.use_all)", "use.blood", 6, 42)]))
+        // Round 5: explicit struct pattern `let Line { price: p1, .. } = b` (line 7 col 5).
+        a.hunted(check_report([diag("unknown_field", "no `price` field on this type: use one (shop.use_all)", "use.blood", 7, 5)]))
+        // Round 6: shorthand struct pattern `let Line { price, qty } = c` (line 8 col 5).
+        a.hunted(check_report([diag("unknown_field", "no `price` field on this type: use one (shop.use_all)", "use.blood", 8, 5)]))
+        // Round 7: `match b` with two arms (line 9 col 13).
+        a.hunted(check_report([diag("unknown_field", "no `price` field on this type: use one (shop.use_all)", "use.blood", 9, 13)]))
+        // Final check: clean!
+        a.hunted(check_report([]))
+
+        assert a.desk.note == "Renamed price to cost in 2 files" && a.desk.recheck
+        let want1 = "namespace shop\n\npub struct Line { pub cost: u64, pub qty: u64 = 1 }\n\npub fn Line.total(l: Line) -> u64 { l.cost * l.qty }\n"
+        let want2 = "namespace shop\n\nfn use_all(l: Line) -> u64 {\n    let price = l.cost\n    let b = Line { cost: price, qty: 2 }\n    let c = Line { cost: l.cost }\n    let Line { cost: p1, .. } = b\n    let Line { cost: price, qty } = c\n    let m = match b {\n        Line { cost: 0, .. } => 0\n        Line { cost: price, .. } => price\n    }\n    p1 + price + qty + m\n}\n"
+        assert std.sys.Fs.read_text("/p/line.blood")? == want1
+        assert std.sys.Fs.read_text("/p/use.blood")? == want2
+        assert a.desk.editor.docs[0].buf.to_text() == want2 && !a.desk.editor.docs[0].buf.is_dirty()
+        // One-command undo puts both files back.
+        a.at_run(0, 0, "edit.rename-undo")
+        assert std.sys.Fs.read_text("/p/line.blood")? == f1 && std.sys.Fs.read_text("/p/use.blood")? == f2
+        assert a.desk.editor.docs[0].buf.to_text() == f2 && a.desk.renamed is .None
+    }
+}
+
+test "F2 renames an enum variant across files including match arms and is expressions" {
+    provide { std.sys.MemFs } {
+        let f1 = "namespace shop\n\npub enum Zone { Home, Far(u64), Stay { days: u64 } }\n\npub fn start() -> Zone { Zone.Home }\n"
+        let f2 = "namespace shop\n\nfn score(z: Zone) -> u64 {\n    let a: Zone = .Home\n    let b = if z is .Home { 1 } else { 0 }\n    let c = match z {\n        Zone.Home => 1\n        .Far(n) => n\n        .Stay { days } => days\n    }\n    let d = match a {\n        .Home | .Far(_) => 0\n        _ => 1\n    }\n    b + c + d\n}\n"
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/zone.blood", f1)?
+        std.sys.write_text("/p/use.blood", f2)?
+        let a = App.open("/p", "p")
+        let _ = a.open_file("/p/zone.blood")
+        let _ = a.open_file("/p/use.blood")
+
+        // Cursor on `.Home` in `use.blood` (line 3 col 20); LSP resolves to `enum Zone` at `zone.blood:2:9`.
+        a.rename_at(3, 20, "Base")
+        a.hear("/p/zone.blood", 2, 9)
+        assert a.desk.hunt == .Some(["--json", "--all-errors", "check"])
+        // Pre-check passes.
+        a.hunted(check_report([]))
+        // Round 1: `Zone.Home` in `start` and `.Home` in `score`.
+        a.hunted(check_report([
+            diag("unknown_field", "no variant `Home` on shop.Zone: it has `HemogenRenameProbe`, `Far`, `Stay` (shop.start)", "zone.blood", 5, 26)
+            diag("unknown_field", "no variant `Home` on shop.Zone: it has `HemogenRenameProbe`, `Far`, `Stay` (shop.score)", "use.blood", 4, 19)
+        ]))
+        // Round 2: `z is .Home`.
+        a.hunted(check_report([diag("unknown_field", "no variant `Home` on shop.Zone: it has `HemogenRenameProbe` (shop.score)", "use.blood", 5, 16)]))
+        // Round 3: `match z { Zone.Home => 1 ... }`.
+        a.hunted(check_report([diag("unknown_field", "no variant `Home` on shop.Zone: it has `HemogenRenameProbe` (shop.score)", "use.blood", 6, 13)]))
+        // Round 4: `match a { .Home | .Far(_) => 0 ... }`.
+        a.hunted(check_report([diag("unknown_field", "no variant `Home` on shop.Zone: it has `HemogenRenameProbe` (shop.score)", "use.blood", 11, 13)]))
+        // Final check: clean!
+        a.hunted(check_report([]))
+
+        assert a.desk.note == "Renamed Home to Base in 2 files" && a.desk.recheck
+        assert std.sys.Fs.read_text("/p/zone.blood")? == f1.replace("Home", "Base")
+        assert std.sys.Fs.read_text("/p/use.blood")? == f2.replace("Home", "Base")
+        a.at_run(0, 0, "edit.rename-undo")
+        assert std.sys.Fs.read_text("/p/zone.blood")? == f1 && std.sys.Fs.read_text("/p/use.blood")? == f2
+    }
+}
+
+test "renaming a field or variant leaves a same-named member on another type untouched" {
+    provide { std.sys.MemFs } {
+        let f1 = "namespace shop\n\npub struct Line { pub price: u64 }\npub struct Other { pub price: u64 }\npub enum Zone { Home, Away }\npub enum OtherZone { Home, Away }\n"
+        let f2 = "namespace shop\n\nfn mix(o: Other, l: Line, oz: OtherZone, z: Zone) -> u64 {\n    let price = o.price + l.price\n    let a = Other { price }\n    let b = Line { price }\n    let m1 = match (o, l) {\n        (Other { price: x }, Line { price: y }) => x + y\n    }\n    let m2 = match (oz, z) {\n        (.Home, .Home) => 1\n        _ => 0\n    }\n    let _ = (a, b)\n    price + m1 + m2\n}\n"
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/types.blood", f1)?
+        std.sys.write_text("/p/use.blood", f2)?
+        let a = App.open("/p", "p")
+        let _ = a.open_file("/p/types.blood")
+        let _ = a.open_file("/p/use.blood")
+
+        // Part A: F2 on `l.price` (line 3 col 29) when both `Line` and `Other` have `price`.
+        a.rename_at(3, 29, "cost")
+        a.hear("", 0, 0)
+        // Identifying stage probes `l.price` and learns it belongs to `shop.Line`.
+        a.hunted(check_report([diag("unknown_field", "no `hemogen_rename_probe` field on shop.Line: it has `price` (shop.mix)", "use.blood", 4, 27)]))
+        // Clean pre-check for `shop.Line.price`.
+        a.hunted(check_report([]))
+        // Round 1: `l.price` (col 27, NOT `o.price`).
+        a.hunted(check_report([diag("unknown_field", "no `price` field on shop.Line: it has `hemogen_rename_probe` (shop.mix)", "use.blood", 4, 27)]))
+        // Round 2: `Line { price }` (line 6 col 20, NOT `Other { price }`).
+        a.hunted(check_report([diag("extra_struct_field", "price (shop.mix)", "use.blood", 6, 20)]))
+        // Round 3: `match (o, l)` (line 7 col 14) -> `enclosing_type` skips `Other` and picks only `Line`.
+        a.hunted(check_report([diag("unknown_field", "no `price` field on this type: use one (shop.mix)", "use.blood", 7, 14)]))
+        // Clean!
+        a.hunted(check_report([]))
+        let after_field_1 = std.sys.Fs.read_text("/p/types.blood")?
+        let after_field_2 = std.sys.Fs.read_text("/p/use.blood")?
+        assert after_field_1.contains("struct Line { pub cost: u64 }") && after_field_1.contains("struct Other { pub price: u64 }")
+        assert after_field_2.contains("o.price + l.cost")
+        assert after_field_2.contains("Other { price }") && after_field_2.contains("Line { cost: price }")
+        assert after_field_2.contains("(Other { price: x }, Line { cost: y })")
+
+        // Part B: F2 on `Zone.Home` (definition at `types.blood:4:17`) -> `Base`, with ambiguous `(.Home, .Home)` match.
+        let _ = a.open_file("/p/types.blood")
+        a.rename_at(4, 17, "Base")
+        a.hunted(check_report([]))
+        // Round 1: `unsupported_pattern` at `match (oz, z)` (line 10 col 14). Both `.Home`s are candidates; tentative tries the first.
+        a.hunted(check_report([diag("unsupported_pattern", "a bare `Home` is no variant of the matched type; the nearest is `HemogenRenameProbe` (shop.mix)", "use.blood", 10, 14)]))
+        // Round 2: compiler rejects `HemogenRenameProbe` on the first tuple element (`OtherZone`), so Hemogen rolls it back!
+        a.hunted(check_report([diag("unsupported_pattern", "a bare `HemogenRenameProbe` is no variant of the matched type (shop.mix)", "use.blood", 10, 14)]))
+        // Round 3: back to `Home` complaint; first `.Home` is now rejected so Hemogen tries the second `.Home`!
+        a.hunted(check_report([diag("unsupported_pattern", "a bare `Home` is no variant of the matched type; the nearest is `HemogenRenameProbe` (shop.mix)", "use.blood", 10, 14)]))
+        // Round 4: clean!
+        a.hunted(check_report([]))
+        let after_var_1 = std.sys.Fs.read_text("/p/types.blood")?
+        let after_var_2 = std.sys.Fs.read_text("/p/use.blood")?
+        assert after_var_1.contains("enum Zone { Base, Away }") && after_var_1.contains("enum OtherZone { Home, Away }")
+        assert after_var_2.contains("(.Home, .Base) => 1")
+    }
+}
+
+test "member rename stops without changes when the project has existing problems or a name clash" {
+    provide { std.sys.MemFs } {
+        let f = "namespace shop\n\npub struct Line { pub price: u64, pub qty: u64 = 1 }\npub enum Zone { Home, Away }\n"
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.write_text("/p/line.blood", f)?
+        let a = App.open("/p", "p")
+        let _ = a.open_file("/p/line.blood")
+
+        // Clash with an existing field on the same struct.
+        a.rename_at(2, 23, "qty")
+        assert a.desk.note == "Line already has qty" && a.desk.hunt is .None && std.sys.Fs.read_text("/p/line.blood")? == f
+        // Lowercase variant name is refused.
+        a.rename_at(3, 17, "base")
+        assert a.desk.note.contains("capital letter") && a.desk.hunt is .None && std.sys.Fs.read_text("/p/line.blood")? == f
+        // Pre-existing check error stops the rename and leaves files untouched.
+        a.rename_at(2, 23, "cost")
+        assert a.desk.hunt is .Some(_)
+        a.hunted(check_report([diag("type_mismatch", "expected u64", "line.blood", 2, 1)]))
+        assert a.desk.note.ends_with("Fix those first.") && a.desk.renamed is .None && std.sys.Fs.read_text("/p/line.blood")? == f
     }
 }

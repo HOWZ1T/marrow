@@ -41,6 +41,9 @@ pub struct Desk {
     questions: Vec<Question> = []
     asked_last: u64 = 0
     hunt: Option<Vec<str>> = .None
+    /// Folder and store for `hunt` when it runs on a trial copy instead of the project itself.
+    hunt_in: str = ""
+    hunt_store: str = ""
     /// Where each choice goes when a name could mean several things.
     places: Vec<str> = []
     /// Places to go back to, and forward.

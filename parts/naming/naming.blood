@@ -130,7 +130,7 @@ pub fn read(lines: [str]) -> Vec<Word> {
                         last = 'a'
                         continue
                     }
-                    if c == '{' { braces.push((last == 'a' && is_type(word), deep.len())) }
+                    if c == '{' { braces.push((last == '.' || (last == 'a' && is_type(word)), deep.len())) }
                     if c == '}' {
                         let top = (try braces.pop()).ok() ?? (false, 0)
                         // This one ends the code inside the quotes.

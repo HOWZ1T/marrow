@@ -64,7 +64,13 @@ fn Guide.learn(mut g: Guide, path: str, text: str) {
 /// Ask what waits to be asked, and take in answers. Returns whether anything on screen may have changed.
 fn Crew.ask_around(mut c: Crew, mut a: App) -> bool needs { std.sys.Process, std.sys.Fs } {
     let changed = false
-    if std.mem.take(mut a.desk.hunt) is .Some(args) { if !c.start_hunt(a.desk.project.root, args, a.safe_store()) { a.give_up("Can't run blood. Is it installed?") } }
+    if std.mem.take(mut a.desk.hunt) is .Some(args) {
+        let dir = std.mem.take(mut a.desk.hunt_in)
+        let store = std.mem.take(mut a.desk.hunt_store)
+        let where = if dir.is_empty() { a.desk.project.root.clone() } else { move dir }
+        let db = if store.is_empty() { a.safe_store() } else { move store }
+        if !c.start_hunt(where, args, db) { a.give_up("Can't run blood. Is it installed?") }
+    }
     if c.hunt.done() is .Some(report) {
         a.hunted(report)
         changed = true

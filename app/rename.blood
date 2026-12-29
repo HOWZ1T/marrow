@@ -13,6 +13,38 @@ pub struct Renaming {
     fresh: bool = true
 }
 
+/// State for finding every use of a struct field or enum variant by renaming it to a probe name in a trial copy and
+/// iterating `blood check` until no complaints remain.
+pub struct MemberTrial {
+    /// The member being renamed, and the file where it's defined.
+    member: naming.Member
+    def_path: str
+    /// The temporary name substituted in the trial copy.
+    probe: str
+    /// Where the trial copy and its Blood store live.
+    copy: str
+    store: str
+    /// Whether the initial unmodified check has passed yet.
+    clean: bool = false
+    /// Another struct or enum in the project has a member with the same name.
+    shared: bool = false
+    /// Original text of every file modified in the trial copy, keyed by project path.
+    originals: Map<str, str> = Map.new()
+    /// Confirmed spots in original file coordinates, keyed by project path.
+    spots: Map<str, Vec<naming.Word>> = Map.new()
+    /// Tentative candidate currently being tested to disambiguate a multi-candidate pattern, if any.
+    trying: Option<(str, naming.Word)> = .None
+    /// Candidates proven to belong to another type, so they are skipped in later rounds.
+    rejected: Vec<(str, naming.Word)> = []
+    /// Candidate members when identifying which type an ambiguous field access belongs to.
+    candidates: Vec<(str, naming.Member)> = []
+    /// How many compiler check rounds have run so far.
+    rounds: u64 = 0
+}
+
+/// Maximum number of `blood check` rounds for one member rename, to guard against loops.
+const MAX_PROBE_ROUNDS: u64 = 64
+
 /// Ask for the new name of what's at the cursor.
 fn App.ask_name(mut a: App) needs { std.sys.Fs } {
     if !a.can("edit.rename") {
@@ -43,7 +75,8 @@ fn App.rename_all(mut a: App, s: Seek) needs { std.sys.Fs } {
         for m in s.maybe { if m.path == path { spots.push(m.word.clone()) } }
         // Something changed the file while this was looking.
         for w in spots { if w.line >= lines.len() || w.to() > lines[w.line].len() || lines[w.line][w.from..w.to()] != w.text { return a.give_up("${words.leaf(path)} changed meanwhile, so nothing was renamed. Try again.") } }
-        r.files.push((path.clone(), before.clone(), std.text.join(naming.renamed(lines, spots, r.now), if before.contains("\r\n") { "\r\n" } else { "\n" })))
+        let out_lines = if s.trial is .Some(t) { naming.renamed_member(lines, spots, t.member.kind, r.now) } else { naming.renamed(lines, spots, r.now) }
+        r.files.push((path.clone(), before.clone(), std.text.join(out_lines, if before.contains("\r\n") { "\r\n" } else { "\n" })))
     }
     if r.files.is_empty() { return a.give_up("There's nothing called ${r.was} to rename") }
     let stuck = a.put_files(r.files.map { f => (f.0.clone(), f.2.clone()) })
@@ -147,4 +180,346 @@ fn App.prompted(mut a: App, run: str, arg: str, text: str, mut asks: Vec<Ask>) -
         }
         _ => ""
     }
+}
+
+// ---- fields and variants ----
+
+priv fn rel_in(root: str, path: str) -> Option<str> {
+    let base = if root.ends_with("/") { root.clone() } else { "$root/" }
+    if path.starts_with(base) { .Some(path[base.len()..path.len()].clone()) } else { .None }
+}
+
+priv fn trial_slug(root: str) -> str {
+    let h: u64 = 5381
+    for i in 0..root.len() { h = (h * 131 + root.byte(i).to_u64()) % 4_294_967_291 }
+    let leaf = words.leaf(root)
+    let clean: str = ""
+    for i in 0..leaf.len() {
+        let c = leaf.byte(i)
+        clean.push(if std.text.is_ascii_alnum(c) || c == '-' || c == '_' { leaf[i..(i + 1)] } else { "_" })
+    }
+    if clean.is_empty() { "$h" } else { "${clean}_$h" }
+}
+
+priv fn same_spot(a: naming.Word, b: naming.Word) -> bool { a.line == b.line && a.from == b.from }
+
+priv fn has_spot(list: Vec<naming.Word>, w: naming.Word) -> bool { list.any { x => same_spot(x, w) } }
+
+priv fn has_rejected(list: Vec<(str, naming.Word)>, path: str, w: naming.Word) -> bool { list.any { x => x.0 == path && same_spot(x.1, w) } }
+
+/// Record `path`'s original text and write its trial text rendered from `t.spots[path]`.
+priv fn render_trial_file(a: App, mut t: MemberTrial, path: str) -> bool needs { std.sys.Fs } {
+    let rel = rel_in(a.desk.project.root, path) ?? return false
+    let orig: str = if t.originals.get_view(path) is .Some(o) { o.to_owned() } else {
+        let text = a.text_of(path) ?? return false
+        let _ = t.originals.insert(path.clone(), text.clone())
+        text
+    }
+    let spots: Vec<naming.Word> = if t.spots.get_view(path) is .Some(list) { list.to_owned() } else { [] }
+    let lines = textbuf.split_lines(orig)
+    let rendered = std.text.join(naming.renamed_member(lines, spots, t.member.kind, t.probe), if orig.contains("\r\n") { "\r\n" } else { "\n" })
+    let ok = (try mirror.put("${t.copy}/$rel", rendered)).is_ok()
+    if ok { record_dirty(t.copy, t.originals.keys(), a.desk.project.root) }
+    ok
+}
+
+priv fn dirty_path(copy: str) -> str { "${mirror.folder_of(copy)}/dirty.txt" }
+
+priv fn record_dirty(copy: str, paths: Vec<str>, root: str) needs { std.sys.Fs } {
+    let out: str = ""
+    for p in paths { if rel_in(root, p) is .Some(rel) { out.push("$rel\n") } }
+    let _ = try mirror.put(dirty_path(copy), out)
+}
+
+priv fn trial_text_of(a: App, t: MemberTrial, path: str) -> Option<str> needs { std.sys.Fs } {
+    if t.originals.get_view(path) is .Some(_) {
+        if rel_in(a.desk.project.root, path) is .Some(rel) { return (try std.sys.Fs.read_text("${t.copy}/$rel")).ok() }
+    }
+    a.text_of(path)
+}
+
+priv fn add_trial_spot(mut t: MemberTrial, path: str, w: naming.Word) {
+    let list: Vec<naming.Word> = if t.spots.get_view(path) is .Some(cur) { cur.to_owned() } else { [] }
+    if !has_spot(list, w) { list.push(w.clone()) }
+    let _ = t.spots.insert(path.clone(), move list)
+}
+
+priv fn remove_trial_spot(mut t: MemberTrial, path: str, w: naming.Word) {
+    let list: Vec<naming.Word> = if t.spots.get_view(path) is .Some(cur) { cur.to_owned() } else { return }
+    list.retain { x => !same_spot(x, w) }
+    let _ = t.spots.insert(path.clone(), move list)
+}
+
+/// Start renaming a known struct field or enum variant by syncing a trial copy and running an initial clean check.
+fn App.member_rename(mut a: App, def_path: str, member: naming.Member) needs { std.sys.Fs } {
+    let .Some(s) = std.mem.take(mut a.desk.seek) else { return }
+    if s.name == member.word.text { return a.give_up("${s.name} already has that name") }
+    if member.kind is .Variant && !(s.name.byte(0) >= 'A' && s.name.byte(0) <= 'Z') { return a.give_up("A variant's name has to start with a capital letter") }
+    // Refuse if the same struct, enum, or struct variant already defines `s.name`.
+    let def_lines = textbuf.split_lines(a.text_of(def_path) ?? "")
+    let def_members = naming.members_of(outline.read(def_lines), def_lines)
+    for m in def_members {
+        if m.owner == member.owner && m.variant == member.variant && m.kind == member.kind && m.word.text == s.name {
+            return a.give_up("${naming.last_of(member.owner)} already has ${s.name}")
+        }
+    }
+    let taken: Vec<str> = [s.name.clone(), member.word.text.clone()]
+    let shared = false
+    for rel in all_files(a.desk.project.root) {
+        if !rel.ends_with(".blood") { continue }
+        let path = std.path.join(a.desk.project.root, rel)
+        let text = a.text_of(path) ?? continue
+        if !text.contains(member.word.text) { continue }
+        let lines = textbuf.split_lines(text)
+        for m in naming.members_named(outline.read(lines), lines, member.word.text) {
+            if m.owner != member.owner || m.variant != member.variant { shared = true }
+            if !taken.contains(m.word.text) { taken.push(m.word.text.clone()) }
+        }
+    }
+    let probe = naming.probe_name(member.kind, taken)
+    let (copy, store) = a.trial_paths()
+    if !a.sync_trial(copy) { return a.give_up("Can't make a copy to check ${member.word.text}") }
+    let trial = MemberTrial { member: member.clone(), def_path: def_path.clone(), probe, copy: copy.clone(), store: store.clone(), shared }
+    s.stage = .Probing
+    s.since = a.beats
+    s.trial = .Some(move trial)
+    a.desk.seek = .Some(move s)
+    a.hunt_trial(copy, store)
+    a.desk.note = "Looking for uses of ${member.word.text}..."
+}
+
+/// Disambiguate a field access when multiple types share the field name by probing that one use in a trial copy.
+fn App.identify_member(mut a: App, candidates: Vec<(str, naming.Member)>) needs { std.sys.Fs } {
+    let .Some(s) = std.mem.take(mut a.desk.seek) else { return }
+    if candidates.is_empty() { return a.give_up("Blood doesn't say which ${s.word.text} this is, so it keeps its name") }
+    let (copy, store) = a.trial_paths()
+    if !a.sync_trial(copy) { return a.give_up("Can't make a copy to check ${s.word.text}") }
+    let first_member = candidates[0].1.clone()
+    let probe = naming.probe_name(first_member.kind, [s.word.text.clone(), s.name.clone()])
+    let trial = MemberTrial { member: first_member, def_path: candidates[0].0.clone(), probe, copy: copy.clone(), store: store.clone(), candidates: candidates.clone() }
+    let probe_word = s.word.clone()
+    probe_word.short = false
+    add_trial_spot(mut trial, s.path, probe_word)
+    if !render_trial_file(a, mut trial, s.path) {
+        cleanup_trial(trial)
+        return a.give_up("Can't make a copy to check ${s.word.text}")
+    }
+    s.stage = .Identifying
+    s.since = a.beats
+    s.trial = .Some(move trial)
+    a.desk.note = "Looking for ${s.word.text}..."
+    a.desk.seek = .Some(move s)
+    a.hunt_trial(copy, store)
+}
+
+/// Handle one `blood --json --all-errors check` report during member identification or probing: either resolve the owner,
+/// advance confirmed or tentative spots to the next round, finish and apply the rename, or give up cleanly.
+fn App.member_hunted(mut a: App, report: str) needs { std.sys.Fs } {
+    let .Some(s) = std.mem.take(mut a.desk.seek) else { return }
+    let .Some(t) = std.mem.take(mut s.trial) else { return }
+    s.since = a.beats
+    let problems = project.read_check(report)
+    if s.stage is .Identifying {
+        let found_owner: Option<str> = .None
+        for p in problems {
+            let c = naming.Complaint { code: p.code.clone(), message: p.message.clone(), line: p.line, col: p.col }
+            if naming.owner_in(c, t.probe) is .Some(owner) {
+                found_owner = .Some(owner)
+                break
+            }
+        }
+        let matched: Option<(str, naming.Member)> = .None
+        if found_owner is .Some(owner) {
+            let exact = t.candidates.filter { x => x.1.owner == owner }
+            if exact.len() == 1 { matched = .Some(exact[0].clone()) }
+            else {
+                let short = t.candidates.filter { x => naming.last_of(x.1.owner) == naming.last_of(owner) }
+                if short.len() == 1 { matched = .Some(short[0].clone()) }
+            }
+        }
+        cleanup_trial(t)
+        if matched is .Some((def_path, member)) {
+            a.desk.seek = .Some(move s)
+            a.member_rename(def_path, member)
+        } else {
+            a.give_up("Blood doesn't say which ${s.word.text} this is, so it keeps its name")
+        }
+        return
+    }
+
+    // `.Probing`: initial clean check before modifying the definition.
+    if !t.clean {
+        if !problems.is_empty() {
+            cleanup_trial(t)
+            return a.give_up("Blood can only find every use of ${t.member.word.text} once the project checks without problems. Fix those first.")
+        }
+        t.clean = true
+        let def_word = t.member.word.clone()
+        def_word.short = false
+        add_trial_spot(mut t, t.def_path, def_word)
+        if !render_trial_file(a, mut t, t.def_path) {
+            cleanup_trial(t)
+            return a.give_up("Can't write to the trial copy, so nothing was renamed")
+        }
+        let (copy, store) = (t.copy.clone(), t.store.clone())
+        s.trial = .Some(move t)
+        a.desk.seek = .Some(move s)
+        a.hunt_trial(copy, store)
+        return
+    }
+
+    t.rounds += 1
+    // If we tested a tentative spot in an ambiguous pattern, verify it didn't cause a complaint about our probe name.
+    if std.mem.take(mut t.trying) is .Some((try_path, try_word)) {
+        let wrong = problems.any { p =>
+            let c = naming.Complaint { code: p.code.clone(), message: p.message.clone(), line: p.line, col: p.col }
+            naming.mentions_member(c, t.member.kind, t.probe, "")
+        }
+        if wrong {
+            remove_trial_spot(mut t, try_path, try_word)
+            if !render_trial_file(a, mut t, try_path) {
+                cleanup_trial(t)
+                return a.give_up("Can't write to the trial copy, so nothing was renamed")
+            }
+            t.rejected.push((try_path, try_word))
+            if t.rounds >= MAX_PROBE_ROUNDS {
+                cleanup_trial(t)
+                return a.give_up("Couldn't find every use of ${t.member.word.text}, so nothing was renamed")
+            }
+            let (copy, store) = (t.copy.clone(), t.store.clone())
+            s.trial = .Some(move t)
+            a.desk.seek = .Some(move s)
+            a.hunt_trial(copy, store)
+            return
+        }
+    }
+
+    // No problems left: every use has been found and verified by `blood check`.
+    if problems.is_empty() {
+        cleanup_trial(t)
+        let list: Vec<Maybe> = []
+        for path in t.spots.keys() {
+            let words: Vec<naming.Word> = if t.spots.get_view(path) is .Some(ws) { ws.to_owned() } else { [] }
+            for w in words { list.push(Maybe { path: path.clone(), word: w.clone(), sure: .Some(true) }) }
+        }
+        list.sort_by { x, y => x.path.cmp(y.path).then(x.word.line.cmp(y.word.line)).then(x.word.from.cmp(y.word.from)) }
+        s.maybe = move list
+        s.trial = .Some(move t)
+        a.rename_all(s)
+        return
+    }
+
+    if t.rounds >= MAX_PROBE_ROUNDS {
+        cleanup_trial(t)
+        return a.give_up("Couldn't find every use of ${t.member.word.text}, so nothing was renamed")
+    }
+
+    let confirmed: Vec<(str, naming.Word)> = []
+    let tentative: Option<(str, naming.Word)> = .None
+    for p in problems {
+        let c = naming.Complaint { code: p.code.clone(), message: p.message.clone(), line: p.line, col: p.col }
+        if !naming.mentions_member(c, t.member.kind, t.member.word.text, t.member.owner) { continue }
+        let path = a.resolve_trial(t.copy, p.file) ?? continue
+        let ttext = trial_text_of(a, t, path) ?? continue
+        let tlines = textbuf.split_lines(ttext)
+        let twords = naming.read(tlines)
+        let existing: Vec<naming.Word> = if t.spots.get_view(path) is .Some(ws) { ws.to_owned() } else { [] }
+        let raw = naming.complaint_spots(tlines, twords, c, t.member)
+        let fresh: Vec<naming.Word> = []
+        for w in raw {
+            let orig_w = naming.unshift_word(w, existing, t.member.kind, t.probe)
+            if has_spot(existing, orig_w) || has_rejected(t.rejected, path, orig_w) || confirmed.any({ x => x.0 == path && same_spot(x.1, orig_w) }) || has_spot(fresh, orig_w) { continue }
+            fresh.push(orig_w)
+        }
+        if fresh.len() == 1 {
+            confirmed.push((path, fresh[0].clone()))
+        } else if fresh.len() > 1 {
+            if !t.shared {
+                for w in fresh { confirmed.push((path.clone(), w.clone())) }
+            } else if tentative is .None {
+                tentative = .Some((path, fresh[0].clone()))
+            }
+        }
+    }
+
+    if confirmed.is_empty() && tentative is .None {
+        cleanup_trial(t)
+        return a.give_up("Couldn't find every use of ${t.member.word.text}, so nothing was renamed")
+    }
+
+    let touched: Vec<str> = []
+    if !confirmed.is_empty() {
+        for (path, w) in confirmed {
+            add_trial_spot(mut t, path, w)
+            if !touched.contains(path) { touched.push(path.clone()) }
+        }
+    } else if tentative is .Some((tp, tw)) {
+        add_trial_spot(mut t, tp, tw)
+        t.trying = .Some((tp.clone(), tw))
+        touched.push(tp)
+    }
+
+    for path in touched {
+        if !render_trial_file(a, mut t, path) {
+            cleanup_trial(t)
+            return a.give_up("Can't write to the trial copy, so nothing was renamed")
+        }
+    }
+
+    let (copy, store) = (t.copy.clone(), t.store.clone())
+    s.trial = .Some(move t)
+    a.desk.seek = .Some(move s)
+    a.hunt_trial(copy, store)
+}
+
+/// Where this project's rename trial copy and its Blood store live.
+fn App.trial_paths(a: App) -> (str, str) {
+    let slug = trial_slug(a.desk.project.root)
+    let base = if a.config.is_empty() { "/rename-trial/$slug" } else { "${a.config}/rename/$slug" }
+    ("$base/copy", "$base/store")
+}
+
+/// Bring `copy` up to date with the project (including open editor text) without touching the real project's files.
+fn App.sync_trial(a: App, copy: str) -> bool needs { std.sys.Fs } {
+    // Remove any files left dirty from an earlier interrupted trial before syncing.
+    if (try std.sys.Fs.read_text(dirty_path(copy))).ok() is .Some(prev) {
+        for rel in textbuf.split_lines(prev) {
+            let r = rel.trim()
+            if !r.is_empty() { let _ = try std.sys.Fs.remove("$copy/$r") }
+        }
+        let _ = try std.sys.Fs.remove(dirty_path(copy))
+    }
+    if (try mirror.sync(a.desk.project.root, copy, Set.new())).is_err() { return false }
+    for d in a.desk.editor.docs {
+        if d.read_only { continue }
+        if rel_in(a.desk.project.root, d.path) is .Some(rel) {
+            if (try mirror.put("$copy/$rel", d.buf.to_text())).is_err() { return false }
+        }
+    }
+    true
+}
+
+/// Remove every file modified in `t.copy` so the next `mirror.sync` always starts from the real project's files.
+fn cleanup_trial(t: MemberTrial) needs { std.sys.Fs } {
+    if (try std.sys.Fs.read_text(dirty_path(t.copy))).ok() is .Some(prev) {
+        for rel in textbuf.split_lines(prev) {
+            let r = rel.trim()
+            if !r.is_empty() { let _ = try std.sys.Fs.remove("${t.copy}/$r") }
+        }
+        let _ = try std.sys.Fs.remove(dirty_path(t.copy))
+    }
+}
+
+/// Schedule `blood --json --all-errors check` to run in `copy` using `store`.
+fn App.hunt_trial(mut a: App, copy: str, store: str) {
+    a.desk.hunt = .Some(["--json", "--all-errors", "check"])
+    a.desk.hunt_in = copy.clone()
+    a.desk.hunt_store = store.clone()
+}
+
+/// Map a path reported by `blood check` in `copy` back to its path in the real project.
+fn App.resolve_trial(a: App, copy: str, file: str) -> Option<str> needs { std.sys.Fs } {
+    if file.is_empty() { return .None }
+    let rel = if file.starts_with("$copy/") { file[(copy.len() + 1)..file.len()].clone() } else { file.clone() }
+    a.resolve(rel)
 }

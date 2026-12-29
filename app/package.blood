@@ -31,6 +31,7 @@ Package {
         Dep { name: "outline", source: .Path { path: "../libs/outline" } }
         Dep { name: "job", source: .Path { path: "../libs/job" }, caps: [.Process] }
         Dep { name: "lsp", source: .Path { path: "../libs/lsp" } }
+        Dep { name: "mirror", source: .Path { path: "../libs/mirror" }, caps: [.Fs] }
         Dep { name: "naming", source: .Path { path: "../parts/naming" } }
         Dep { name: "page", source: .Path { path: "../libs/page" } }
         Dep { name: "page.md", source: .Path { path: "../libs/page/md" } }

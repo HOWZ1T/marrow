@@ -38,8 +38,9 @@ It starts on your projects. To skip that, give it a folder: `hemogen path/to/pro
   delete. Open tabs follow a file that moves, and what you delete goes to the Recycle Bin.
 - **Code** in the middle: highlighting, folding, several cursors, undo, find, comment, move lines.
 - **Follow names.** `F12`, or `Ctrl` and a press, goes from a name to its definition, in any file, and `Alt+Left` goes back.
-  `Shift+F12` lists every place that uses it. A definition of Blood's own opens to read. `F2` gives a name another name in every
-  file that uses it, checks the project, and can take it all back. Fields and variants can't be renamed yet.
+  `Shift+F12` lists every place that uses it. A definition of Blood's own opens to read. `F2` gives a name — including struct
+  fields and enum variants — another name in every file that uses it, leaves same-named members on other types alone, checks the
+  project right after, and can take it all back.
 - **Checks on save.** `blood check` runs in the background, then `blood test`. Errors show beside the
   line, and each test gets a green or orange mark.
 - **Git**: changes, diffs, staging, commits, pull and push, with bars beside changed lines.
@@ -146,7 +147,7 @@ On a Mac, use Cmd for Ctrl.
 
 ## Not there yet
 
-Completion, find references, rename and Vim mode. Git can't switch or create branches
+Completion, find references and Vim mode. Git can't switch or create branches
 yet, or stage part of a file. Screen
 readers can't read the code yet, and composing text with an input method shows nothing until it's
 committed.

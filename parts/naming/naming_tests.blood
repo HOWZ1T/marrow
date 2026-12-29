@@ -68,3 +68,188 @@ test "definitions, fields and variants by name" {
     assert candidates(some, "shop.Line.total", true, 0, 0).map { w => w.from } == [15, 27, 42]
     assert trouble_with("a b") != "" && trouble_with("2a") != "" && trouble_with("let") != "" && trouble_with("total_2") == ""
 }
+
+test "members of structs, enums and struct variants are read without default expressions" {
+    let lines: [str; 17] = [
+        "namespace shop"
+        ""
+        "pub struct Line {"
+        "    pub price: u64"
+        "    pub qty: u64 = 1"
+        "}"
+        ""
+        "pub struct DefVal {"
+        "    pub l: Line = Line { price: 1, qty: 2 }"
+        "    priv map: Map<str, u64> = Map.new()"
+        "}"
+        ""
+        "pub enum Zone {"
+        "    Home"
+        "    Far(u64)"
+        "    Stay { days: u64, nights: u64 = 1 }"
+        "}"
+    ]
+    let defs = outline.read(lines)
+    let words = read(lines)
+    let all = members_of(defs, lines)
+    assert all.map { m => "${m.owner}:${m.variant}:${m.word.text}" } == [
+        "shop.Line::price", "shop.Line::qty",
+        "shop.DefVal::l", "shop.DefVal::map",
+        "shop.Zone::Home", "shop.Zone::Far", "shop.Zone::Stay",
+        "shop.Zone:Stay:days", "shop.Zone:Stay:nights"
+    ]
+    // Member at its definition is recognized; field type and default expression are not.
+    let w_price = words[at(words, 3, 10) ?? 0].clone()
+    assert member_defined_by(defs, lines, w_price) is .Some(m) && m.kind is .Field && m.owner == "shop.Line" && m.word.text == "price"
+    let w_type = words[at(words, 3, 16) ?? 0].clone()
+    assert member_defined_by(defs, lines, w_type) is .None
+    let w_default = words[at(words, 8, 27) ?? 0].clone()
+    assert w_default.text == "price" && member_defined_by(defs, lines, w_default) is .None
+    let w_days = words[at(words, 15, 13) ?? 0].clone()
+    assert member_defined_by(defs, lines, w_days) is .Some(d) && d.kind is .Field && d.owner == "shop.Zone" && d.variant == "Stay"
+    let w_home = words[at(words, 13, 5) ?? 0].clone()
+    assert member_defined_by(defs, lines, w_home) is .Some(v) && v.kind is .Variant && v.owner == "shop.Zone"
+    assert member_in(defs, lines, "shop.Line", "price") is .Some(m2) && m2.word.line == 3
+    assert member_in(defs, lines, "Line", "qty") is .Some(m3) && m3.word.line == 4
+    assert member_in(defs, lines, "shop.Zone", "days") is .Some(m4) && m4.variant == "Stay"
+    assert members_named(defs, lines, "price").len() == 1
+}
+
+test "enclosing type finds the struct or variant before a field brace" {
+    let lines: [str; 6] = [
+        "let a = shop.Line { price: 1 }"
+        "let b = Boxed<u64> { item: 2 }"
+        "let Line { price } = a"
+        "if z is .Stay { days, .. } { days }"
+        "let c = .{ price: 3 }"
+        "if ok { price }"
+    ]
+    let words = read(lines)
+    assert enclosing_type(lines, words, words[at(words, 0, 22) ?? 0]) == .Some("shop.Line")
+    assert enclosing_type(lines, words, words[at(words, 1, 22) ?? 0]) == .Some("Boxed")
+    assert enclosing_type(lines, words, words[at(words, 2, 13) ?? 0]) == .Some("Line")
+    assert enclosing_type(lines, words, words[at(words, 3, 18) ?? 0]) == .Some("Stay")
+    assert enclosing_type(lines, words, words[at(words, 4, 13) ?? 0]) is .None
+    assert enclosing_type(lines, words, words[at(words, 5, 10) ?? 0]) is .None
+}
+
+test "probe names match member case and avoid existing names" {
+    let f = probe_name(.Field, [])
+    let v = probe_name(.Variant, [])
+    assert f.byte(0) >= 'a' && f.byte(0) <= 'z' && trouble_with(f).is_empty()
+    assert v.byte(0) >= 'A' && v.byte(0) <= 'Z' && trouble_with(v).is_empty()
+    let f2 = probe_name(.Field, [f.clone()])
+    let v2 = probe_name(.Variant, [v.clone()])
+    assert f2 != f && trouble_with(f2).is_empty()
+    assert v2 != v && trouble_with(v2).is_empty()
+}
+
+test "complaints match field and variant diagnostics and extract owner types" {
+    let c_field = Complaint { code: "unknown_field", message: "no `price` field on exp.Line: it has `cost`, `qty` (exp.f)", line: 0, col: 0 }
+    let c_other = Complaint { code: "unknown_field", message: "no `price` field on exp.Other: it has `price` (exp.f)", line: 0, col: 0 }
+    let c_pat = Complaint { code: "unknown_field", message: "no `price` field on this type: use one of the type's fields (exp.f)", line: 0, col: 0 }
+    let c_lit = Complaint { code: "extra_struct_field", message: "price (exp.f)", line: 0, col: 0 }
+    let c_var = Complaint { code: "unknown_field", message: "no variant `Home` on exp.Zone: it has `Base` (exp.f)", line: 0, col: 0 }
+    let c_bare = Complaint { code: "unsupported_pattern", message: "a bare `Home` is no variant of the matched type; the nearest is `Base` (exp.f)", line: 0, col: 0 }
+    assert owner_in(c_field, "price") == .Some("exp.Line")
+    assert owner_in(c_pat, "price") is .None
+    assert owner_in(c_var, "Home") == .Some("exp.Zone")
+    assert mentions_member(c_field, .Field, "price", "exp.Line")
+    assert !mentions_member(c_other, .Field, "price", "exp.Line")
+    assert mentions_member(c_pat, .Field, "price", "exp.Line")
+    assert mentions_member(c_lit, .Field, "price", "exp.Line")
+    assert !mentions_member(c_lit, .Variant, "price", "exp.Line")
+    assert mentions_member(c_var, .Variant, "Home", "exp.Zone")
+    assert !mentions_member(c_var, .Variant, "Home", "exp.OtherZone")
+    assert mentions_member(c_bare, .Variant, "Home", "exp.Zone")
+    assert !mentions_member(c_bare, .Variant, "Far", "exp.Zone")
+}
+
+test "complaint spots locate field accesses, literals, patterns, variants and catch arms" {
+    let lines: [str; 17] = [
+        "fn f(l: Line, o: Other, z: Zone) {"
+        "    let a = o.price + get_line(o.price).price"
+        "    let b = Line { price: 10, qty: 2 }"
+        "    let c = Line { price }"
+        "    let d = take_opts(\"hi\", price: 5)"
+        "    let e = take_opts(\"hi\", .{ price })"
+        "    let (Other { price: x }, Line { price: y }) = (o, l)"
+        "    match b {"
+        "        Line { price: 0, .. } => 0"
+        "        Line { price, .. } => price"
+        "    }"
+        "    let z1 = Zone.Home"
+        "    let z2 = .Home"
+        "    if z is .Home | .Far(_) { 1 }"
+        "    match z { .Home if other == .Home => 1; _ => 0 }"
+        "    try { boom()? } catch { Boom.Wrong { detail } => detail }"
+        "}"
+    ]
+    let words = read(lines)
+    let m_price = Member { kind: .Field, owner: "exp.Line", word: Word { text: "price", line: 0, from: 0 } }
+    let m_home = Member { kind: .Variant, owner: "exp.Zone", word: Word { text: "Home", line: 0, from: 0 } }
+    let m_wrong = Member { kind: .Variant, owner: "exp.Boom", word: Word { text: "Wrong", line: 0, from: 0 } }
+    let m_detail = Member { kind: .Field, owner: "exp.Boom", variant: "Wrong", word: Word { text: "detail", line: 0, from: 0 } }
+
+    // Nested call receiver: skips `o.price` inside parens and picks outer `.price`.
+    let s1 = complaint_spots(lines, words, Complaint { code: "unknown_field", message: "no `price` field on exp.Line: it has `cost`", line: 1, col: 22 }, m_price)
+    assert s1.len() == 1 && s1[0].line == 1 && s1[0].from == 40
+    // Explicit struct literal.
+    let s2 = complaint_spots(lines, words, Complaint { code: "extra_struct_field", message: "price", line: 2, col: 26 }, m_price)
+    assert s2.len() == 1 && s2[0].from == 19 && !s2[0].short
+    // Shorthand struct literal.
+    let s3 = complaint_spots(lines, words, Complaint { code: "extra_struct_field", message: "price", line: 3, col: 19 }, m_price)
+    assert s3.len() == 1 && s3[0].from == 19 && s3[0].short
+    // Labeled call arg and anonymous struct shorthand.
+    let s4 = complaint_spots(lines, words, Complaint { code: "extra_struct_field", message: "price", line: 4, col: 35 }, m_price)
+    assert s4.len() == 1 && s4[0].from == 28 && !s4[0].short
+    let s5 = complaint_spots(lines, words, Complaint { code: "extra_struct_field", message: "price", line: 5, col: 31 }, m_price)
+    assert s5.len() == 1 && s5[0].from == 31 && s5[0].short
+    // Tuple `let` pattern: skips `Other`'s `price` and finds only `Line`'s `price`.
+    let s6 = complaint_spots(lines, words, Complaint { code: "unknown_field", message: "no `price` field on this type: use one", line: 6, col: 4 }, m_price)
+    assert s6.len() == 1 && s6[0].line == 6 && s6[0].from == 36
+    // `match` struct patterns: finds both arms, not the arm body `=> price`.
+    let s7 = complaint_spots(lines, words, Complaint { code: "unknown_field", message: "no `price` field on this type: use one", line: 7, col: 4 }, m_price)
+    assert s7.map { w => (w.line, w.from, w.short) } == [(8, 15, false), (9, 15, true)]
+    // Variants: qualified, leading-dot, `is`, `match` (skipping guard `.Home`), and `catch` arm.
+    let v1 = complaint_spots(lines, words, Complaint { code: "unknown_field", message: "no variant `Home` on exp.Zone", line: 11, col: 13 }, m_home)
+    assert v1.len() == 1 && v1[0].from == 18
+    let v2 = complaint_spots(lines, words, Complaint { code: "unknown_field", message: "no variant `Home` on exp.Zone", line: 12, col: 13 }, m_home)
+    assert v2.len() == 1 && v2[0].from == 14
+    let v3 = complaint_spots(lines, words, Complaint { code: "unknown_field", message: "no variant `Home` on exp.Zone", line: 13, col: 7 }, m_home)
+    assert v3.len() == 1 && v3[0].from == 13
+    let v4 = complaint_spots(lines, words, Complaint { code: "unknown_field", message: "no variant `Home` on exp.Zone", line: 14, col: 4 }, m_home)
+    assert v4.len() == 1 && v4[0].from == 15
+    let v5 = complaint_spots(lines, words, Complaint { code: "unknown_field", message: "no variant `Wrong` on exp.Boom", line: 15, col: 53 }, m_wrong)
+    assert v5.len() == 1 && v5[0].from == 33
+    let v6 = complaint_spots(lines, words, Complaint { code: "unknown_field", message: "no `detail` field on this type", line: 15, col: 53 }, m_detail)
+    assert v6.len() == 1 && v6[0].from == 41 && v6[0].short
+}
+
+test "renaming a field expands shorthands as new: old while variants replace directly" {
+    let flines = ["let l = Line { price }", "let Line { price, qty } = l", "l.price"]
+    let fwords = read(flines)
+    let fspots: Vec<Word> = [fwords[at(fwords, 0, 16) ?? 0].clone(), fwords[at(fwords, 1, 12) ?? 0].clone(), fwords[at(fwords, 2, 3) ?? 0].clone()]
+    assert renamed_member(flines, fspots, .Field, "cost") == ["let l = Line { cost: price }", "let Line { cost: price, qty } = l", "l.cost"]
+    // A unit variant definition looks like a shorthand to `read`, yet must replace directly without `Home: Base`.
+    let vlines = ["pub enum Zone { Home, Far(u64) }", "let z = .Home"]
+    let vwords = read(vlines)
+    let vspots: Vec<Word> = [vwords[at(vwords, 0, 17) ?? 0].clone(), vwords[at(vwords, 1, 10) ?? 0].clone()]
+    assert renamed_member(vlines, vspots, .Variant, "Base") == ["pub enum Zone { Base, Far(u64) }", "let z = .Base"]
+}
+
+test "unshifting maps trial columns back to original columns across multiple edits on one line" {
+    let orig = ["let Line { price: p } = Line { price } ; l.price"]
+    let words = read(orig)
+    let s1 = words[at(words, 0, 12) ?? 0].clone() // `price:` at 11
+    let s2 = words[at(words, 0, 32) ?? 0].clone() // shorthand `price` at 31
+    let s3 = words[at(words, 0, 44) ?? 0].clone() // `.price` at 43
+    assert s1.from == 11 && s2.from == 31 && s3.from == 43
+    let probe = "hemogen_rename_probe"
+    let trial = renamed_member(orig, [s1.clone(), s2.clone()], .Field, probe)
+    let twords = read(trial)
+    let last = twords[twords.len() - 1].clone()
+    assert last.text == "price" && last.from > s3.from
+    let mapped = unshift_word(last, [s1, s2], .Field, probe)
+    assert mapped.from == s3.from
+}

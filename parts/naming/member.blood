@@ -1,0 +1,858 @@
+/// Struct fields, enum variants and compiler complaints about them.
+///
+/// Blood's language server doesn't follow fields or variants, so finding every use of one works by renaming its definition to
+/// a fresh probe name in a trial copy and reading the complaints `blood check` reports. Everything here is pure text and data;
+/// the shell runs `blood` and writes files.
+namespace naming
+
+/// Whether a member of a type is a field (of a struct or a struct variant) or a variant of an enum.
+@derive(Copy, Eq, Show)
+pub enum MemberKind { Field, Variant }
+
+/// A field or variant where it's defined inside a struct or enum.
+@derive(Eq)
+pub struct Member {
+    /// Whether it's a field or a variant.
+    pub kind: MemberKind
+    /// The full name of the struct or enum that owns it, such as `shop.Line` or `shop.Zone`.
+    pub owner: str
+    /// For a field of a struct variant, the variant's name (`Stay` in `Zone.Stay { days }`). Empty otherwise.
+    pub variant: str = ""
+    /// The member's own word at its definition.
+    pub word: Word
+}
+
+/// One compiler diagnostic from `blood check`: its error code, message, and 0-based line and byte column.
+@derive(Eq)
+pub struct Complaint {
+    pub code: str
+    pub message: str
+    pub line: u64
+    pub col: u64
+}
+
+// ---- code tokenization for structural scans ----
+
+/// A minimal token in Blood code (skipping comments and string/char literals) for scanning struct/enum bodies and patterns.
+priv struct Tok { text: str, line: u64, from: u64, to: u64, ident: bool }
+
+/// Tokenize `lines[from..to]` into identifiers and single-byte punctuation (plus `=>` and `..`), skipping comments and
+/// string/char literals. Lines on returned tokens are absolute indices in `lines`.
+priv fn scan_tokens(lines: [str], from: u64, to: u64) -> Vec<Tok> {
+    let out: Vec<Tok> = []
+    let deep: Vec<In> = [.Code]
+    let braces: Vec<u64> = []
+    let end = std.num.min(to, lines.len())
+    for n in from..end {
+        let l: view str = lines[n]
+        let i: u64 = 0
+        while deep.len() > 1 && deep[deep.len() - 1] is .Text { let _ = try deep.pop() }
+        while i < l.len() {
+            let c = l.byte(i)
+            match deep[deep.len() - 1] {
+                .Text | .Long => {
+                    let long = deep[deep.len() - 1] is .Long
+                    if c == '\\' { i += 2 }
+                    else if c == '"' && (!long || l[i..l.len()].starts_with("\"\"\"")) {
+                        let _ = try deep.pop()
+                        i += if long { 3 } else { 1 }
+                    }
+                    else if c == '$' && i + 1 < l.len() && l.byte(i + 1) == '$' { i += 2 }
+                    else if c == '$' && i + 1 < l.len() && l.byte(i + 1) == '{' {
+                        deep.push(.Code)
+                        braces.push(deep.len())
+                        i += 2
+                    }
+                    else { i += 1 }
+                }
+                .Code => {
+                    if c == ' ' || c == '\t' || c == '\r' {
+                        i += 1
+                        continue
+                    }
+                    if c == '/' && i + 1 < l.len() && l.byte(i + 1) == '/' { break }
+                    if c == '"' {
+                        let long = l[i..l.len()].starts_with("\"\"\"")
+                        deep.push(if long { .Long } else { .Text })
+                        i += if long { 3 } else { 1 }
+                        continue
+                    }
+                    if c == '\'' {
+                        i = past_letter(l, i)
+                        continue
+                    }
+                    if c >= '0' && c <= '9' {
+                        let num = i
+                        while i < l.len() && is_part(l.byte(i)) { i += 1 }
+                        out.push(Tok { text: l[num..i].clone(), line: n, from: num, to: i, ident: false })
+                        continue
+                    }
+                    if is_part(c) {
+                        let k = i
+                        while k < l.len() && is_part(l.byte(k)) { k += 1 }
+                        if k - i == 1 && c == 'r' && k < l.len() && (l.byte(k) == '#' || l.byte(k) == '"') {
+                            let hashes: u64 = 0
+                            while k + hashes < l.len() && l.byte(k + hashes) == '#' { hashes += 1 }
+                            if k + hashes < l.len() && l.byte(k + hashes) == '"' {
+                                i = past_raw(l, k + hashes + 1, hashes)
+                                continue
+                            }
+                            i = k + 1
+                            continue
+                        }
+                        out.push(Tok { text: l[i..k].clone(), line: n, from: i, to: k, ident: true })
+                        i = k
+                        continue
+                    }
+                    if c == '{' { braces.push(deep.len()) }
+                    if c == '}' {
+                        let top = (try braces.pop()).ok() ?? 0
+                        if deep.len() > 1 && top == deep.len() && !(braces.any { b => b == deep.len() }) {
+                            let _ = try deep.pop()
+                            i += 1
+                            continue
+                        }
+                    }
+                    if (c == '=' && i + 1 < l.len() && l.byte(i + 1) == '>') || (c == '.' && i + 1 < l.len() && l.byte(i + 1) == '.') || (c == '-' && i + 1 < l.len() && l.byte(i + 1) == '>') || (c == '=' && i + 1 < l.len() && l.byte(i + 1) == '=') || (c == '!' && i + 1 < l.len() && l.byte(i + 1) == '=') || (c == '&' && i + 1 < l.len() && l.byte(i + 1) == '&') || (c == '|' && i + 1 < l.len() && l.byte(i + 1) == '|') {
+                        out.push(Tok { text: l[i..(i + 2)].clone(), line: n, from: i, to: i + 2, ident: false })
+                        i += 2
+                        continue
+                    }
+                    out.push(Tok { text: l[i..(i + 1)].clone(), line: n, from: i, to: i + 1, ident: false })
+                    i += 1
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Skip balanced `(...)`, `[...]`, `{...}`, or `<...>` starting at `toks[i]`, returning the index right after the closing
+/// bracket.
+priv fn skip_group(toks: Vec<Tok>, i: u64) -> u64 {
+    if i >= toks.len() { return i }
+    let open = toks[i].text.clone()
+    let close = match open { "(" => ")", "[" => "]", "{" => "}", "<" => ">", _ => return i + 1 }
+    let depth: u64 = 1
+    let k = i + 1
+    while k < toks.len() && depth > 0 {
+        if toks[k].text == open { depth += 1 } else if toks[k].text == close { depth -= 1 }
+        k += 1
+    }
+    k
+}
+
+priv fn is_modifier(t: str) -> bool { t == "pub" || t == "priv" || t == "linear" }
+
+/// Scan fields inside `{ ... }` starting right after `{` (`from`), ending at the matching `}`.
+priv fn scan_fields(toks: Vec<Tok>, from: u64, owner: str, variant: str, mut out: Vec<Member>) -> u64 {
+    let i = from
+    let want = true
+    let paren: u64 = 0
+    let bracket: u64 = 0
+    let angle: u64 = 0
+    let brace: u64 = 1
+    let last_line: u64 = if from > 0 && from <= toks.len() { toks[from - 1].line } else { 0 }
+    while i < toks.len() && brace > 0 {
+        let t: view Tok = toks[i]
+        if brace == 1 && paren == 0 && bracket == 0 && angle == 0 && t.line != last_line { want = true }
+        last_line = t.line
+        if t.text == "}" {
+            brace -= 1
+            i += 1
+            if brace == 0 { return i }
+            continue
+        }
+        if t.text == "{" {
+            brace += 1
+            i += 1
+            continue
+        }
+        if brace > 1 {
+            i += 1
+            continue
+        }
+        if t.text == "(" {
+            paren += 1
+            i += 1
+            continue
+        }
+        if t.text == ")" {
+            if paren > 0 { paren -= 1 }
+            i += 1
+            continue
+        }
+        if t.text == "[" {
+            bracket += 1
+            i += 1
+            continue
+        }
+        if t.text == "]" {
+            if bracket > 0 { bracket -= 1 }
+            i += 1
+            continue
+        }
+        if t.text == "<" {
+            angle += 1
+            i += 1
+            continue
+        }
+        if t.text == ">" {
+            if angle > 0 { angle -= 1 }
+            i += 1
+            continue
+        }
+        if paren > 0 || bracket > 0 || angle > 0 {
+            i += 1
+            continue
+        }
+        if t.text == "," || t.text == ";" {
+            want = true
+            i += 1
+            continue
+        }
+        if !want {
+            i += 1
+            continue
+        }
+        if t.text == "@" {
+            i += 1
+            if i < toks.len() && toks[i].ident { i += 1 }
+            if i < toks.len() && toks[i].text == "(" { i = skip_group(toks, i) }
+            continue
+        }
+        if t.ident && is_modifier(t.text) {
+            i += 1
+            continue
+        }
+        if t.ident && i + 1 < toks.len() && toks[i + 1].text == ":" {
+            out.push(Member { kind: .Field, owner: owner.clone(), variant: variant.clone(), word: Word { text: t.text.clone(), line: t.line, from: t.from, label: true } })
+            want = false
+            i += 2
+            continue
+        }
+        want = false
+        i += 1
+    }
+    i
+}
+
+/// Members defined inside one struct or enum definition `defs[idx]`.
+priv fn members_of_def(defs: Vec<outline.Def>, lines: [str], idx: u64, mut out: Vec<Member>) {
+    let d: view outline.Def = defs[idx]
+    if !(d.kind is .Struct | .Enum) { return }
+    let (from, to) = extent(defs, lines, idx)
+    let toks = scan_tokens(lines, from, to + 1)
+    let owner = full_name(d)
+    // Find the opening `{` of the struct or enum body (after its name and any `<...>`).
+    let i: u64 = 0
+    while i < toks.len() && toks[i].text != "{" {
+        if toks[i].text == "<" { i = skip_group(toks, i) } else { i += 1 }
+    }
+    if i >= toks.len() { return }
+    i += 1
+    if d.kind is .Struct {
+        let _ = scan_fields(toks, i, owner, "", mut out)
+        return
+    }
+    // Enum body: variants at depth 1, and optional struct-variant fields inside `{ ... }`.
+    let want = true
+    let last_line = toks[i - 1].line
+    while i < toks.len() {
+        let t: view Tok = toks[i]
+        if t.line != last_line { want = true }
+        last_line = t.line
+        if t.text == "}" { break }
+        if t.text == "," || t.text == ";" {
+            want = true
+            i += 1
+            continue
+        }
+        if !want {
+            if t.text == "(" || t.text == "[" || t.text == "{" { i = skip_group(toks, i) } else { i += 1 }
+            continue
+        }
+        if t.text == "@" {
+            i += 1
+            if i < toks.len() && toks[i].ident { i += 1 }
+            if i < toks.len() && toks[i].text == "(" { i = skip_group(toks, i) }
+            continue
+        }
+        if t.ident && is_modifier(t.text) {
+            i += 1
+            continue
+        }
+        if t.ident && !is_keyword(t.text) {
+            let vname = t.text.clone()
+            out.push(Member { kind: .Variant, owner: owner.clone(), variant: "", word: Word { text: vname.clone(), line: t.line, from: t.from } })
+            i += 1
+            if i < toks.len() && toks[i].text == "(" {
+                i = skip_group(toks, i)
+                want = false
+            } else if i < toks.len() && toks[i].text == "{" {
+                i = scan_fields(toks, i + 1, owner, vname, mut out)
+                want = true
+            } else { want = false }
+            if i > 0 && i <= toks.len() { last_line = toks[i - 1].line }
+            continue
+        }
+        want = false
+        i += 1
+    }
+}
+
+/// Every struct field, enum variant and struct-variant field defined in `lines`, in order.
+pub fn members_of(defs: Vec<outline.Def>, lines: [str]) -> Vec<Member> {
+    let out: Vec<Member> = []
+    for i in 0..defs.len() { members_of_def(defs, lines, i, mut out) }
+    out
+}
+
+/// The field or variant whose own definition is `w`, or nothing when `w` is not defining a member.
+pub fn member_defined_by(defs: Vec<outline.Def>, lines: [str], w: Word) -> Option<Member> {
+    let idx = outline.def_at(defs, w.line) ?? return .None
+    if !(defs[idx].kind is .Struct | .Enum) { return .None }
+    let list: Vec<Member> = []
+    members_of_def(defs, lines, idx, mut list)
+    for m in list { if m.word.line == w.line && m.word.from == w.from && m.word.text == w.text { return .Some(m.clone()) } }
+    .None
+}
+
+/// The field or variant called `name` inside the struct or enum `owner` (matched by full or short name).
+pub fn member_in(defs: Vec<outline.Def>, lines: [str], owner: str, name: str) -> Option<Member> {
+    let exact: Option<Member> = .None
+    let short: Option<Member> = .None
+    for i in 0..defs.len() {
+        let d: view outline.Def = defs[i]
+        if !(d.kind is .Struct | .Enum) { continue }
+        let full = full_name(d)
+        if !same_owner(full, owner) { continue }
+        let list: Vec<Member> = []
+        members_of_def(defs, lines, i, mut list)
+        for m in list {
+            if m.word.text != name { continue }
+            if full == owner { exact = .Some(m.clone()) } else if short is .None { short = .Some(m.clone()) }
+        }
+    }
+    if exact is .Some(_) { exact } else { short }
+}
+
+/// Every field or variant called `name` defined in `lines`.
+pub fn members_named(defs: Vec<outline.Def>, lines: [str], name: str) -> Vec<Member> { members_of(defs, lines).filter { m => m.word.text == name } }
+
+/// When `w` sits as a field label or shorthand inside a typed brace (`Line { price }` or `.Stay { days }`), the type or
+/// variant name right before `{`.
+pub fn enclosing_type(lines: [str], words: Vec<Word>, w: Word) -> Option<str> {
+    let _ = words
+    let toks = scan_tokens(lines, 0, w.line + 1)
+    let at: Option<u64> = .None
+    for i in 0..toks.len() { if toks[i].line == w.line && toks[i].from == w.from && toks[i].text == w.text { at = .Some(i) } }
+    let pos = at ?? return .None
+    // Walk backwards to the unmatched `{` that encloses `w`.
+    let brace: i64 = 0
+    let paren: i64 = 0
+    let bracket: i64 = 0
+    let i = pos
+    let open: Option<u64> = .None
+    while i > 0 {
+        i -= 1
+        let t: view str = toks[i].text
+        if t == "}" { brace += 1 }
+        else if t == "{" {
+            if brace == 0 && paren == 0 && bracket == 0 {
+                open = .Some(i)
+                break
+            }
+            brace -= 1
+        }
+        else if t == ")" { paren += 1 }
+        else if t == "(" {
+            if paren == 0 && brace == 0 { return .None }
+            paren -= 1
+        }
+        else if t == "]" { bracket += 1 }
+        else if t == "[" {
+            if bracket == 0 && brace == 0 { return .None }
+            bracket -= 1
+        }
+    }
+    let k = open ?? return .None
+    if k == 0 { return .None }
+    let p = k - 1
+    // Skip generic arguments `<...>` right before `{`.
+    if toks[p].text == ">" {
+        let ang: i64 = 1
+        while p > 0 && ang > 0 {
+            p -= 1
+            if toks[p].text == ">" { ang += 1 } else if toks[p].text == "<" { ang -= 1 }
+        }
+        if ang > 0 || p == 0 { return .None }
+        p -= 1
+    }
+    if !toks[p].ident || !is_type(toks[p].text) { return .None }
+    // Collect any `a.b.Type` prefix before `toks[p]` (must be directly adjacent to `.`, never across spaces like `is .Stay`).
+    let first = p
+    while first >= 2 && toks[first - 1].text == "." && toks[first - 2].ident && !is_keyword(toks[first - 2].text) && toks[first - 2].line == toks[first - 1].line && toks[first - 2].to == toks[first - 1].from && toks[first - 1].to == toks[first].from { first -= 2 }
+    // Reject type definitions (`struct Line { ... }`, `enum Zone { ... }`) and return types (`-> Line { ... }`).
+    if first > 0 {
+        let before: view str = toks[first - 1].text
+        if before == "struct" || before == "enum" || before == "trait" || before == "impl" || before == "->" || before == "where" || before == "needs" || before == "fails" { return .None }
+    }
+    let name: str = ""
+    let j = first
+    while j <= p {
+        name.push(toks[j].text)
+        j += 1
+    }
+    .Some(name)
+}
+
+/// A fresh identifier to substitute for a member in a trial copy so `blood check` reports every use. Starts uppercase for
+/// variants and lowercase for fields, and avoids any name in `taken`.
+pub fn probe_name(kind: MemberKind, taken: Vec<str>) -> str {
+    let base = if kind is .Variant { "HemogenRenameProbe" } else { "hemogen_rename_probe" }
+    if !taken.contains(base) { return base.clone() }
+    let n: u64 = 2
+    loop {
+        let cand = if kind is .Variant { "${base}$n" } else { "${base}_$n" }
+        if !taken.contains(cand) { return cand }
+        n += 1
+    }
+}
+
+priv fn same_owner(found: str, owner: str) -> bool {
+    if owner.is_empty() { return true }
+    if found == owner { return true }
+    if !found.contains(".") || !owner.contains(".") { return last_of(found) == last_of(owner) }
+    false
+}
+
+/// When `c` complains that `name` is not a field or variant on a named type (`no \`name\` field on T:` or
+/// `no variant \`name\` on T:`), returns `T`.
+pub fn owner_in(c: Complaint, name: str) -> Option<str> {
+    if c.code != "unknown_field" { return .None }
+    let rest: str = ""
+    let p1 = "no `$name` field on "
+    let p2 = "no variant `$name` on "
+    if c.message.starts_with(p1) { rest = c.message[p1.len()..c.message.len()].clone() }
+    else if c.message.starts_with(p2) { rest = c.message[p2.len()..c.message.len()].clone() }
+    else { return .None }
+    let end = rest.find(":") ?? rest.find(" (") ?? rest.len()
+    let got = rest[0..end].trim()
+    if got.is_empty() || got == "this type" { .None } else { .Some(got) }
+}
+
+/// Whether `c` is a compiler complaint about a missing field or variant called `name` (on `owner` when the message names a
+/// type, or on `this type` / a bare pattern).
+pub fn mentions_member(c: Complaint, kind: MemberKind, name: str, owner: str) -> bool {
+    match kind {
+        .Field => {
+            if c.code == "extra_struct_field" { return c.message == name || c.message.starts_with("$name ") || c.message.starts_with("$name:") }
+            if c.code != "unknown_field" { return false }
+            let head = "no `$name` field on "
+            if !c.message.starts_with(head) { return false }
+            if c.message.starts_with("${head}this type") { return true }
+            if owner_in(c, name) is .Some(t) { same_owner(t, owner) } else { false }
+        }
+        .Variant => {
+            if c.code == "unsupported_pattern" { return c.message.starts_with("a bare `$name` is no variant") }
+            if c.code != "unknown_field" { return false }
+            let head = "no variant `$name` on "
+            if !c.message.starts_with(head) { return false }
+            if c.message.starts_with("${head}this type") { return true }
+            if owner_in(c, name) is .Some(t) { same_owner(t, owner) } else { false }
+        }
+    }
+}
+
+// ---- locating spots from compiler complaints ----
+
+/// Find the token index at or right after `(line, col)`.
+priv fn tok_at(toks: Vec<Tok>, line: u64, col: u64) -> Option<u64> {
+    for i in 0..toks.len() {
+        if toks[i].line > line || (toks[i].line == line && toks[i].to > col) { return .Some(i) }
+    }
+    .None
+}
+
+/// Find the matching `Word` in `words` at `(line, from)`.
+priv fn word_at(words: Vec<Word>, line: u64, from: u64, text: str) -> Word {
+    for w in words { if w.line == line && w.from == from && w.text == text { return w.clone() } }
+    Word { text: text.clone(), line, from }
+}
+
+priv fn push_unique(mut out: Vec<Word>, w: Word) {
+    if !(out.any { x => x.line == w.line && x.from == w.from }) { out.push(w.clone()) }
+}
+
+/// Whether `enclosing` (returned by `enclosing_type`) fits `member`.
+priv fn matches_enclosing(enclosing: str, member: Member) -> bool {
+    if member.variant.is_empty() { return same_owner(enclosing, member.owner) }
+    if last_of(enclosing) != member.variant { return false }
+    if enclosing.contains(".") {
+        let cut = enclosing.rfind(".") ?? return true
+        return same_owner(enclosing[0..cut].clone(), member.owner)
+    }
+    true
+}
+
+/// Check if `(line, col)` is a struct/variant literal field (`price: expr` or shorthand `price`).
+priv fn literal_field_spot(toks: Vec<Tok>, words: Vec<Word>, pos: u64, name: str, c: Complaint) -> Option<Word> {
+    // Explicit `name: value` puts the diagnostic at `value`, right after `name :`.
+    if pos >= 2 && toks[pos - 1].text == ":" && toks[pos - 2].ident && toks[pos - 2].text == name {
+        let w = word_at(words, toks[pos - 2].line, toks[pos - 2].from, name)
+        w.label = true
+        w.short = false
+        return .Some(w)
+    }
+    // Shorthand `{ name }` or `.{ name }` puts the diagnostic on `name` itself.
+    if pos < toks.len() && toks[pos].line == c.line && toks[pos].from == c.col && toks[pos].ident && toks[pos].text == name && (pos == 0 || toks[pos - 1].text != ".") {
+        let w = word_at(words, toks[pos].line, toks[pos].from, name)
+        w.short = true
+        w.label = false
+        return .Some(w)
+    }
+    .None
+}
+
+/// Collect field or variant candidates inside a slice of tokens `toks[from..to]` representing a pattern (not arm bodies).
+priv fn pattern_candidates(lines: [str], toks: Vec<Tok>, words: Vec<Word>, from: u64, to: u64, member: Member, mut out: Vec<Word>) {
+    let name = member.word.text.clone()
+    let i = from
+    while i < to && i < toks.len() {
+        let t: view Tok = toks[i]
+        if member.kind is .Field {
+            if t.ident && t.text == name && (i == 0 || toks[i - 1].text != ".") {
+                let w = word_at(words, t.line, t.from, name)
+                let is_label = i + 1 < toks.len() && toks[i + 1].text == ":"
+                let is_short = w.short || (i + 1 < toks.len() && (toks[i + 1].text == "," || toks[i + 1].text == "}" || toks[i + 1].line != t.line))
+                if (is_label || is_short) && enclosing_type(lines, words, w) is .Some(enc) && matches_enclosing(enc, member) {
+                    if is_label {
+                        w.label = true
+                        w.short = false
+                    } else {
+                        w.short = true
+                        w.label = false
+                    }
+                    push_unique(mut out, w)
+                }
+            }
+        } else {
+            // Variant in a pattern: `.Name` or `Type.Name`.
+            if t.ident && t.text == name && i > 0 && toks[i - 1].text == "." {
+                let ok = true
+                if i >= 2 && toks[i - 2].ident && !is_keyword(toks[i - 2].text) && toks[i - 2].line == t.line && toks[i - 2].to == toks[i - 1].from {
+                    // Collect full qualifier `a.b.Type` before `.Name`.
+                    let first = i - 2
+                    while first >= 2 && toks[first - 1].text == "." && toks[first - 2].ident && !is_keyword(toks[first - 2].text) && toks[first - 2].line == toks[first - 1].line && toks[first - 2].to == toks[first - 1].from { first -= 2 }
+                    let qual: str = ""
+                    let j = first
+                    while j <= i - 2 {
+                        qual.push(toks[j].text)
+                        j += 1
+                    }
+                    ok = same_owner(qual, member.owner)
+                }
+                if ok {
+                    let w = word_at(words, t.line, t.from, name)
+                    w.short = false
+                    push_unique(mut out, w)
+                }
+            }
+        }
+        i += 1
+    }
+}
+
+/// Collect pattern candidates from every arm of a `match ... { pat [if guard] => body ... }` whose opening `{` is at `open`.
+priv fn match_pattern_candidates(lines: [str], toks: Vec<Tok>, words: Vec<Word>, open: u64, member: Member, mut out: Vec<Word>) {
+    let end = skip_group(toks, open)
+    if end == 0 || open + 1 >= end { return }
+    let i = open + 1
+    let arm_start = i
+    let in_pat = true
+    let in_guard = false
+    let brace: u64 = 0
+    let paren: u64 = 0
+    let bracket: u64 = 0
+    let last_line = toks[open].line
+    while i + 1 < end {
+        let t: view Tok = toks[i]
+        if !in_pat && brace == 0 && paren == 0 && bracket == 0 && (t.line != last_line || t.text == "," || t.text == ";") {
+            if t.text == "," || t.text == ";" {
+                i += 1
+                arm_start = i
+            } else { arm_start = i }
+            in_pat = true
+            in_guard = false
+            last_line = if i < toks.len() { toks[i].line } else { last_line }
+            continue
+        }
+        last_line = t.line
+        if t.text == "{" { brace += 1 }
+        else if t.text == "}" && brace > 0 { brace -= 1 }
+        else if t.text == "(" { paren += 1 }
+        else if t.text == ")" && paren > 0 { paren -= 1 }
+        else if t.text == "[" { bracket += 1 }
+        else if t.text == "]" && bracket > 0 { bracket -= 1 }
+        else if in_pat && brace == 0 && paren == 0 && bracket == 0 {
+            if t.text == "if" && !in_guard {
+                pattern_candidates(lines, toks, words, arm_start, i, member, mut out)
+                in_guard = true
+            } else if t.text == "=>" {
+                if !in_guard { pattern_candidates(lines, toks, words, arm_start, i, member, mut out) }
+                in_pat = false
+                in_guard = false
+            }
+        }
+        i += 1
+    }
+}
+
+/// The candidate occurrences of `member` in `lines` that could be the cause of compiler complaint `c`. Returns one word when
+/// the site is unambiguous (field access, struct or variant literal, qualified expression) and may return several when `c`
+/// points at a `match`, `let`, `is` or `catch` containing multiple candidates.
+pub fn complaint_spots(lines: [str], words: Vec<Word>, c: Complaint, member: Member) -> Vec<Word> {
+    let out: Vec<Word> = []
+    if c.line >= lines.len() { return out }
+    let toks = scan_tokens(lines, 0, lines.len())
+    let pos = tok_at(toks, c.line, c.col) ?? return out
+    let name = member.word.text.clone()
+
+    // 1. Struct literal, labeled call arg, anonymous `.{ ... }`, or enum struct-variant literal.
+    if member.kind is .Field && (c.code == "extra_struct_field" || (c.code == "unknown_field" && owner_in(c, name) is .Some(_))) {
+        if literal_field_spot(toks, words, pos, name, c) is .Some(w) { return [w] }
+    }
+
+    // 2. `catch` arm: Blood reports the arm body right after `=>`, so the pattern lies immediately before `=>`.
+    if pos >= 2 && toks[pos - 1].text == "=>" {
+        let arrow = pos - 1
+        let start = arrow
+        let brace: u64 = 0
+        let paren: u64 = 0
+        let bracket: u64 = 0
+        let pat_end = arrow
+        while start > 0 {
+            let p = start - 1
+            let t: view str = toks[p].text
+            if t == "}" { brace += 1 }
+            else if t == "{" {
+                if brace == 0 && paren == 0 && bracket == 0 { break }
+                brace -= 1
+            }
+            else if t == ")" { paren += 1 }
+            else if t == "(" {
+                if paren == 0 { break }
+                paren -= 1
+            }
+            else if t == "]" { bracket += 1 }
+            else if t == "[" {
+                if bracket == 0 { break }
+                bracket -= 1
+            }
+            else if brace == 0 && paren == 0 && bracket == 0 && (t == "," || t == ";" || t == "=>") { break }
+            else if brace == 0 && paren == 0 && bracket == 0 && t == "if" { pat_end = p }
+            start = p
+        }
+        pattern_candidates(lines, toks, words, start, pat_end, member, mut out)
+        if !out.is_empty() { return out }
+    }
+
+    // 3. `match` expression pattern arms.
+    if toks[pos].text == "match" {
+        let i = pos + 1
+        let paren: u64 = 0
+        let bracket: u64 = 0
+        while i < toks.len() {
+            let t: view str = toks[i].text
+            if t == "(" { paren += 1 }
+            else if t == ")" && paren > 0 { paren -= 1 }
+            else if t == "[" { bracket += 1 }
+            else if t == "]" && bracket > 0 { bracket -= 1 }
+            else if t == "{" && paren == 0 && bracket == 0 {
+                match_pattern_candidates(lines, toks, words, i, member, mut out)
+                return out
+            }
+            i += 1
+        }
+        return out
+    }
+
+    // 4. `let PAT = ...` pattern.
+    if toks[pos].text == "let" {
+        let i = pos + 1
+        let brace: u64 = 0
+        let paren: u64 = 0
+        let bracket: u64 = 0
+        while i < toks.len() {
+            let t: view str = toks[i].text
+            if t == "{" { brace += 1 }
+            else if t == "}" && brace > 0 { brace -= 1 }
+            else if t == "(" { paren += 1 }
+            else if t == ")" && paren > 0 { paren -= 1 }
+            else if t == "[" { bracket += 1 }
+            else if t == "]" && bracket > 0 { bracket -= 1 }
+            else if t == "=" && brace == 0 && paren == 0 && bracket == 0 {
+                pattern_candidates(lines, toks, words, pos + 1, i, member, mut out)
+                return out
+            }
+            i += 1
+        }
+        return out
+    }
+
+    // 5. Field access (`receiver.field`) or `is` pattern (`z is .Stay { days }`).
+    if member.kind is .Field {
+        if c.message.starts_with("no `$name` field on this type") {
+            // Pattern inside `x is ...` before the opening `{` of an `if`/`while` body or end of expression.
+            let i = pos
+            let brace: u64 = 0
+            let paren: u64 = 0
+            let bracket: u64 = 0
+            let seen_is = false
+            while i < toks.len() {
+                let t: view str = toks[i].text
+                if !seen_is {
+                    if t == "is" && brace == 0 && paren == 0 && bracket == 0 { seen_is = true }
+                    else if t == "{" { brace += 1 }
+                    else if t == "}" && brace > 0 { brace -= 1 }
+                    else if t == "(" { paren += 1 }
+                    else if t == ")" && paren > 0 { paren -= 1 }
+                    else if t == "[" { bracket += 1 }
+                    else if t == "]" && bracket > 0 { bracket -= 1 }
+                    i += 1
+                    continue
+                }
+                if t == "{" {
+                    // A `{` after a type/variant is part of the pattern; a bare `{` opens the `if` body.
+                    if i > 0 && toks[i - 1].ident && is_type(toks[i - 1].text) {
+                        i = skip_group(toks, i)
+                        continue
+                    }
+                    if brace == 0 && paren == 0 && bracket == 0 { break }
+                }
+                if t == "(" { paren += 1 }
+                else if t == ")" {
+                    if paren == 0 && brace == 0 && bracket == 0 { break }
+                    paren -= 1
+                }
+                else if t == "[" { bracket += 1 }
+                else if t == "]" && bracket > 0 { bracket -= 1 }
+                else if brace == 0 && paren == 0 && bracket == 0 && (t == "&&" || t == "||" || t == ";") { break }
+                i += 1
+            }
+            pattern_candidates(lines, toks, words, pos, i, member, mut out)
+            return out
+        }
+        // Field access: scan forward from receiver start at depth 0 for `.name`.
+        let i = pos
+        let depth: u64 = 0
+        while i < toks.len() {
+            let t: view str = toks[i].text
+            if t == "(" || t == "[" || t == "{" {
+                depth += 1
+                i += 1
+                continue
+            }
+            if t == ")" || t == "]" || t == "}" {
+                if depth == 0 { break }
+                depth -= 1
+                i += 1
+                continue
+            }
+            if depth == 0 {
+                if t == ";" { break }
+                if t == "." && i + 1 < toks.len() && toks[i + 1].ident && toks[i + 1].text == name {
+                    let w = word_at(words, toks[i + 1].line, toks[i + 1].from, name)
+                    w.short = false
+                    w.label = false
+                    return [w]
+                }
+            }
+            i += 1
+        }
+        return out
+    }
+
+    // 6. Variant expression (`.Home`, `Zone.Home`, `exp.Zone.Home`) or `is` pattern (`z is .Home | .Far(_)`).
+    if toks[pos].text == "." && pos + 1 < toks.len() && toks[pos + 1].ident && toks[pos + 1].text == name {
+        let w = word_at(words, toks[pos + 1].line, toks[pos + 1].from, name)
+        w.short = false
+        return [w]
+    }
+    // Check qualified `Zone.Home` / `exp.Zone.Home` starting right at `pos`.
+    let q = pos
+    while q + 2 < toks.len() && toks[q].ident && toks[q + 1].text == "." {
+        if toks[q + 2].ident && toks[q + 2].text == name {
+            let w = word_at(words, toks[q + 2].line, toks[q + 2].from, name)
+            w.short = false
+            return [w]
+        }
+        q += 2
+    }
+    // Otherwise it's an `is` expression (`z is .Home`, `z is .Home | .Far(_)`).
+    let i = pos
+    let depth: u64 = 0
+    let seen_is = false
+    let pat_from = pos
+    while i < toks.len() {
+        let t: view str = toks[i].text
+        if !seen_is {
+            if t == "(" || t == "[" || t == "{" { depth += 1 }
+            else if (t == ")" || t == "]" || t == "}") && depth > 0 { depth -= 1 }
+            else if t == "is" && depth == 0 {
+                seen_is = true
+                pat_from = i + 1
+            }
+            i += 1
+            continue
+        }
+        if t == "{" {
+            if i > 0 && toks[i - 1].ident && is_type(toks[i - 1].text) {
+                i = skip_group(toks, i)
+                continue
+            }
+            if depth == 0 { break }
+        }
+        if t == "(" || t == "[" { depth += 1 }
+        else if t == ")" || t == "]" || t == "}" {
+            if depth == 0 { break }
+            depth -= 1
+        }
+        else if depth == 0 && (t == "&&" || t == "||" || t == ";" || t == ",") { break }
+        i += 1
+    }
+    if seen_is { pattern_candidates(lines, toks, words, pat_from, i, member, mut out) }
+    out
+}
+
+/// `lines` with each spot of a member renamed to `name`. For `.Field`, a shorthand spot `{ price }` expands to
+/// `{ cost: price }` so the local variable or binding keeps its name; for `.Variant`, every spot is replaced directly by
+/// `name`.
+pub fn renamed_member(lines: [str], spots: Vec<Word>, kind: MemberKind, name: str) -> Vec<str> {
+    let out: Vec<str> = lines.to_vec()
+    let order = spots.clone()
+    order.sort_by { a, b => b.line.cmp(a.line).then(b.from.cmp(a.from)) }
+    for w in order {
+        let l = out[w.line].clone()
+        let rep = if kind is .Field && w.short { "$name: ${w.text}" } else { name.clone() }
+        out[w.line] = "${l[0..w.from]}$rep${l[w.to()..l.len()]}"
+    }
+    out
+}
+
+/// Turn a word found in a line rendered by `renamed_member` (with `spots` replaced by `probe`) back into its column in the
+/// original line.
+pub fn unshift_word(w: Word, spots: Vec<Word>, kind: MemberKind, probe: str) -> Word {
+    let on_line = spots.filter { s => s.line == w.line }
+    on_line.sort_by { a, b => a.from.cmp(b.from) }
+    let shift: i64 = 0
+    for s in on_line {
+        let trial_start = s.from.to_i64() + shift
+        let rep_len = if kind is .Field && s.short { probe.len() + 2 + s.text.len() } else { probe.len() }
+        let trial_end = trial_start + rep_len.to_i64()
+        if trial_end <= w.from.to_i64() { shift += rep_len.to_i64() - s.text.len().to_i64() } else { break }
+    }
+    let orig = w.from.to_i64() - shift
+    Word { from: if orig >= 0 { orig.to_u64() } else { 0 }, ..w.clone() }
+}

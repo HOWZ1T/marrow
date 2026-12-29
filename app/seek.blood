@@ -19,7 +19,7 @@ pub struct Target { path: str, line: u64, col: u64, name: str, method: bool = fa
 pub struct Maybe { path: str, word: naming.Word, id: u64 = 0, sure: Option<bool> = .None }
 
 @derive(Copy, Eq)
-pub enum Stage { Defining, Showing, Calling, Sifting }
+pub enum Stage { Defining, Showing, Calling, Sifting, Identifying, Probing }
 
 /// A search that's going on.
 pub struct Seek {
@@ -35,6 +35,8 @@ pub struct Seek {
     maybe: Vec<Maybe> = []
     /// What to try `blood show` with.
     tries: Vec<str> = []
+    /// Active trial copy state when renaming a struct field or enum variant.
+    trial: Option<MemberTrial> = .None
     /// The question it waits for, and when it was asked, in beats.
     id: u64 = 0
     since: u64 = 0
@@ -106,6 +108,13 @@ fn App.seek_as(mut a: App, want: Want, name: str) needs { std.sys.Fs } {
         a.find_callers(t)
         return
     }
+    if naming.member_defined_by(d.defs, d.buf.lines, words[i]) is .Some(m) {
+        s.want = if want is .Definition { .Usages } else { want }
+        let path = d.path.clone()
+        a.desk.seek = .Some(move s)
+        if want is .Rename { a.member_rename(path, m) } else { a.found_member(Target { path, line: m.word.line, col: m.word.from, name: "${naming.last_of(m.owner)}.${m.word.text}" }) }
+        return
+    }
     s.id = a.ask_guide(s.path, s.word)
     a.desk.note = "Looking for ${s.word.text}..."
     a.desk.seek = .Some(move s)
@@ -124,6 +133,8 @@ fn App.give_up(mut a: App, why: str) {
     a.desk.seek = .None
     a.desk.questions.clear()
     a.desk.hunt = .None
+    a.desk.hunt_in = ""
+    a.desk.hunt_store = ""
     a.desk.note = why.clone()
 }
 
@@ -178,9 +189,9 @@ fn App.found(mut a: App, t: Target) needs { std.sys.Fs } {
     if !t.name.is_empty() && naming.last_of(t.name) != s.word.text {
         // It named the type of a field or a variant. The member is somewhere in there.
         let lines = textbuf.split_lines(a.text_of(t.path) ?? "")
-        for one in naming.guesses(s.word.text, true, lines) {
-            let g = one.clone()
-            if g.member && g.name.starts_with("${naming.last_of(t.name)}.") { return a.found_member(Target { path: t.path.clone(), line: g.line, col: g.col, name: g.name }) }
+        if naming.member_in(outline.read(lines), lines, t.name, s.word.text) is .Some(m) {
+            if s.want is .Rename { return a.member_rename(t.path, m) }
+            return a.found_member(Target { path: t.path.clone(), line: m.word.line, col: m.word.from, name: "${naming.last_of(m.owner)}.${m.word.text}" })
         }
     }
     if s.want is .Definition { a.arrive(t.path, t.line, t.col) } else if t.name.is_empty() { a.local_uses(t) } else { a.find_callers(t) }
@@ -188,12 +199,48 @@ fn App.found(mut a: App, t: Target) needs { std.sys.Fs } {
 
 fn App.found_member(mut a: App, t: Target) needs { std.sys.Fs } {
     let s = a.desk.seek.clone() ?? return
-    if s.want is .Definition { a.arrive(t.path, t.line, t.col) } else if s.want is .Rename { a.give_up("Hemogen can't rename fields and variants yet. Find usages lists where ${s.word.text} is.") } else { a.by_name(t) }
+    if s.want is .Definition { a.arrive(t.path, t.line, t.col) } else if s.want is .Rename {
+        let lines = textbuf.split_lines(a.text_of(t.path) ?? "")
+        let cut = t.name.rfind(".") ?? 0
+        let owner = if cut > 0 { t.name[0..cut].clone() } else { "" }
+        if naming.member_in(outline.read(lines), lines, owner, s.word.text) is .Some(m) { a.member_rename(t.path, m) }
+        else { a.give_up("Blood doesn't say which ${s.word.text} this is, so it keeps its name") }
+    } else { a.by_name(t) }
 }
 
 /// The server doesn't know. Go by the name, in the whole project.
 fn App.guess(mut a: App) needs { std.sys.Fs } {
     let s = a.desk.seek.clone() ?? return
+    if s.want is .Rename && (s.word.dot || s.word.label || s.word.short) {
+        let cands: Vec<(str, naming.Member)> = []
+        for rel in all_files(a.desk.project.root) {
+            if !rel.ends_with(".blood") { continue }
+            let path = std.path.join(a.desk.project.root, rel)
+            let text = a.text_of(path) ?? continue
+            if !text.contains(s.word.text) { continue }
+            let lines = textbuf.split_lines(text)
+            for m in naming.members_named(outline.read(lines), lines, s.word.text) { cands.push((path.clone(), m.clone())) }
+        }
+        if cands.len() > 1 {
+            if s.word.label || s.word.short {
+                let slines = textbuf.split_lines(a.text_of(s.path) ?? "")
+                if naming.enclosing_type(slines, naming.read(slines), s.word) is .Some(enc) {
+                    let narrowed = cands.filter { c =>
+                        if c.1.variant.is_empty() { c.1.owner == enc || naming.last_of(c.1.owner) == naming.last_of(enc) }
+                        else { c.1.variant == naming.last_of(enc) }
+                    }
+                    if !narrowed.is_empty() { cands = move narrowed }
+                }
+            } else if s.word.dot && !s.full.starts_with(".") {
+                let cut = s.full.rfind(".") ?? 0
+                let qual = s.full[0..cut].clone()
+                let narrowed = cands.filter { c => c.1.owner == qual || naming.last_of(c.1.owner) == naming.last_of(qual) }
+                if !narrowed.is_empty() { cands = move narrowed }
+            }
+        }
+        if cands.len() == 1 { return a.member_rename(cands[0].0, cands[0].1) }
+        if cands.len() > 1 { return a.identify_member(cands) }
+    }
     let all: Vec<(str, naming.Guess)> = []
     for rel in all_files(a.desk.project.root) {
         if !rel.ends_with(".blood") { continue }
@@ -241,6 +288,10 @@ struct Shown { name: str = "", text: str = "" }
 /// `blood show` is done.
 pub fn App.hunted(mut a: App, report: str) needs { std.sys.Fs } {
     let s = a.desk.seek.clone() ?? return
+    if s.stage is .Identifying | .Probing {
+        a.member_hunted(report)
+        return
+    }
     s.since = a.beats
     if s.stage is .Showing {
         if (try std.json.decode<Shown>(report)).ok() is .Some(r) && !r.text.is_empty() {

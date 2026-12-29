@@ -12,7 +12,6 @@ Nothing right now.
 
 ### Everyday editing
 
-- [ ] **Rename fields and variants.** Blood's language server doesn't follow those, so it takes the compiler's complaints to find them.
 - [ ] **Docs where you need them.** A function's doc comment shown as formatted text: when you point at its name, and in place
   of the raw comment lines above it if you like.
 - [ ] **Completion.** Names, fields and methods as you type, with their docs.
@@ -43,6 +42,9 @@ small example has to show that markers in a copy of the code, as for coverage, c
 
 ## Done
 
+- [x] **Rename fields and variants.** `F2` renames a struct field or an enum variant everywhere it's used — patterns, struct literals,
+  shorthands and match arms included — leaving same-named fields or variants on other types alone, checks the project right after, and
+  one command takes it all back. `done/rename-fields`
 - [x] **Folding.** Fold any scope away: a function, a block, a test, a type, a multi-line list or call, or a run of `//` comments.
   An arrow beside its first line, a mark where lines are hidden, hidden problems and failed tests shown on the folded line, and
   shortcuts to fold one, everything inside it, or the whole file. `done/folding`
