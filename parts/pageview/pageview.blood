@@ -215,6 +215,7 @@ fn margins(b: page.Block, first: bool, last_item: bool) -> (f32, f32) {
         "share" => (3.0, 12.0)
         "note" => (0.0, 14.0)
         "step" => (0.0, if last_item { 12.0 } else { 0.0 })
+        "columns" => (4.0, 20.0)
         "rule" => (12.0, 24.0)
         _ => (0.0, 12.0)
     }
@@ -273,6 +274,7 @@ fn height_of(b: page.Block, width: f32, w: Widths) -> f32 {
     match b.kind {
         "rule" => 1.0
         "diff" => diff_height(b, room, w)
+        "columns" => columns_height(b, room, w)
         "actions" => actions_height(b, room, w)
         "share" => 4.0
         "said" => lines_of(b.spans, BODY, false, room - SAID_PAD * 2.0, w).to_f32() * std.f32.round(BODY * LEAD) + SAID_PAD * 1.5
@@ -316,7 +318,7 @@ fn page_left(page: Vec<page.Block>, width: f32) -> f32 {
     let side: f32 = if width > 620.0 { 44.0 } else { 18.0 }
     // A conversation reads as text, whatever is folded out in it.
     for b in page { if b.kind == "said" { return std.num.max(side, (width - COLUMN) / 2.0) } }
-    for b in page { if b.kind == "diff" || (b.kind == "heading" && !b.buttons.is_empty()) { return side } }
+    for b in page { if b.kind == "diff" || b.kind == "columns" || (b.kind == "heading" && !b.buttons.is_empty()) { return side } }
     std.num.max(side, (width - COLUMN) / 2.0)
 }
 
@@ -409,6 +411,7 @@ fn paint_block<M>(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths
             if b.level < 3 { pen.fill(mut v, x, y + tall + 7.0, room, 1.0, p.line) }
         }
         "diff" => paint_diff(b, x, y, room, w, mut pen, mut v)
+        "columns" => paint_columns(b, x, y, room, w, mut pen, mut v)
         "actions" => paint_buttons(b, x, y, room, w, mut pen, mut v)
         "share" => {
             let wide = if room > 260.0 { 260.0 } else { room }

@@ -5,7 +5,7 @@
 /// `test` runs nothing that could reach the real machine: this program isn't inside whatever sandbox the agent has.
 namespace hemogen.tools
 
-const ABOUT: str = "Tools for this Blood project, from the Hemogen editor. Use `guide` when you aren't sure how something is written in Blood or what a refusal means, `definition` and `users` in place of searching files, and `check` and `test` after a change. The person reviews your changes in Hemogen. When their notes reach you, answer each one with `answer_note`."
+const ABOUT: str = "Tools for this Blood project, from the Hemogen editor. Use `guide` when you aren't sure how something is written in Blood or what a refusal means, `definition` and `users` in place of searching files, and `check` and `test` after a change. Use the `board_*` tools to read and update the project's Kanban board. The person reviews your changes in Hemogen. When their notes reach you, answer each one with `answer_note`."
 
 /// A folder the tools work in.
 pub struct Place {
@@ -13,6 +13,8 @@ pub struct Place {
     pub folder: str
     /// The folder of the proposal this is the copy of, which has the notes. Empty for any other folder.
     pub proposal: str = ""
+    /// The folder holding this project's Kanban board, or empty when none is known.
+    pub board: str = ""
 }
 
 pub struct State {
@@ -22,11 +24,14 @@ pub struct State {
 
 fn me() -> mcp.Server { mcp.Server { name: "hemogen", title: "Hemogen", version: "0.2.0", about: ABOUT } }
 
-pub fn serve(folders: Vec<str>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn serve(folders: Vec<str>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } { serve_in(folders, "") }
+
+/// Serve tools for `folders` using `config` as Hemogen's configuration folder (so boards resolve for both copies and plain folders).
+pub fn serve_in(folders: Vec<str>, config: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let full: Vec<str> = []
     let given: Vec<str> = if folders.is_empty() { ["."] } else { folders.clone() }
     for f in given { full.push(if std.path.is_abs(f) { f.clone() } else { (std.path.resolve(f) ?? f.clone()).replace("\\\\?\\", "") }) }
-    let s = State { places: places(full) }
+    let s = State { places: places_in(full, config) }
     let port = hemogen_plugin.Port.new()
     while port.line() is .Some(line) {
         let out = s.hear(line)
@@ -36,8 +41,10 @@ pub fn serve(folders: Vec<str>) needs { std.sys.Clock, std.sys.Fs, std.sys.Proce
     }
 }
 
-/// What the tools work in, from the folders' full paths.
-pub fn places(folders: Vec<str>) -> Vec<Place> needs { std.sys.Fs } {
+/// Resolve `folders` into places, using `config` (or deriving it from a proposal copy) to locate each project's Kanban board.
+pub fn places_in(folders: Vec<str>, config: str) -> Vec<Place> needs { std.sys.Fs } {
+    let cfg = config.replace("\\", "/")
+    while cfg.len() > 1 && cfg.ends_with("/") { cfg = cfg[0..(cfg.len() - 1)].clone() }
     let out: Vec<Place> = []
     for f in folders {
         let folder = f.replace("\\", "/")
@@ -47,19 +54,46 @@ pub fn places(folders: Vec<str>) -> Vec<Place> needs { std.sys.Fs } {
         let n: u64 = 1
         for p in out { if p.name == name || p.name.starts_with("$name ") { n += 1 } }
         if n > 1 { name.push(" $n") }
-        out.push(Place { name: move name, proposal: proposal_of(folder), folder: move folder })
+        let (proposal, real_root) = proposal_info(folder)
+        let kanban_home = kanban_home_for(cfg, proposal)
+        let board = if kanban_home.is_empty() { "" } else { hemogen.kanban.board_dir(kanban_home, if real_root.is_empty() { folder.clone() } else { real_root }) }
+        out.push(Place { name: move name, proposal: move proposal, board: move board, folder: move folder })
     }
     out
 }
 
+/// What the tools work in, from the folders' full paths.
+pub fn places(folders: Vec<str>) -> Vec<Place> needs { std.sys.Fs } { places_in(folders, "") }
+
+priv fn parent_of(path: str) -> str {
+    let cut = path.rfind("/") ?? return ""
+    path[0..cut].clone()
+}
+
+priv fn kanban_home_for(cfg: str, proposal: str) -> str {
+    if !cfg.is_empty() { return "$cfg/kanban" }
+    if proposal.is_empty() { return "" }
+    let store = parent_of(proposal)
+    if store.is_empty() { return "" }
+    if hemogen.review.leaf(store) == "review" {
+        let up = parent_of(store)
+        if !up.is_empty() { return "$up/kanban" }
+    }
+    "$store/kanban"
+}
+
 /// A copy is at `ID/copy/NAME`, or deeper for a task in several projects, with `proposal.json` in `ID`, and that has to name
-/// this folder.
-priv fn proposal_of(folder: str) -> str needs { std.sys.Fs } {
-    let cut = folder.rfind("/copy/") ?? return ""
+/// this folder. Returns `(proposal_folder, real_project_root)`.
+priv fn proposal_info(folder: str) -> (str, str) needs { std.sys.Fs } {
+    let cut = folder.rfind("/copy/") ?? return ("", "")
     let home = folder[0..cut].clone()
     let rest = folder[(cut + 6)..folder.len()].clone()
-    let p = (try std.json.decode<hemogen.review.Proposal>(std.sys.Fs.read_text("$home/proposal.json") ?? "")).ok() ?? return ""
-    if (if p.parts.is_empty() { hemogen.review.leaf(p.copy) == rest } else { p.parts.any { q => q.at == rest } }) { home } else { "" }
+    let p = (try std.json.decode<hemogen.review.Proposal>(std.sys.Fs.read_text("$home/proposal.json") ?? "")).ok() ?? return ("", "")
+    if p.parts.is_empty() {
+        return if hemogen.review.leaf(p.copy) == rest { (home, p.root.clone()) } else { ("", "") }
+    }
+    for q in p.parts { if q.at == rest { return (home, q.root.clone()) } }
+    ("", "")
 }
 
 /// The answer to a line, or nothing when it needs none.

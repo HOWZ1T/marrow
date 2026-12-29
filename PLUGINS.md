@@ -213,6 +213,7 @@ preview is made this way, and so can any page of your own.
 | `note` | a remark beside the code, and what was said back | `spans`, `tone` for the line down its side, `buttons`, `id`, `live` while it waits for something |
 | `step` | one thing that was done, in a line | `spans`, `mark` for a symbol, `tone` for its color, `run` and `arg` for a press on it, `open` for an arrow, `live` while it goes on |
 | `share` | how far something is, as a bar | `share` from 0 to 1, `indent` |
+| `columns` | side-by-side columns of cards, such as a Kanban board | `columns`, each with `title`, `badge`, `tone`, `empty`, `buttons`, and `cards` (`title`, `spans`, `tone`, `badge`, `run`, `arg`, `tip`, `buttons`) |
 
 A line of a `diff` has `side` (`cut`, `add`, `gap` for lines left out, or none for a line on both sides), `old` and `new` for
 its numbers, `text`, and `marks`: pairs of bytes to highlight. A `gap` can have a `run` and an `arg`, and so can a line. Lines

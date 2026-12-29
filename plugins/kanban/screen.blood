@@ -1,0 +1,453 @@
+/// Pure UI builders for the Kanban sidebar panel, multi-column board tab, item detail tab, and channel customization tab.
+namespace hemogen.kanban
+
+/// Which input mode the bottom box of an item detail tab is currently in.
+@derive(Copy, Eq, Show)
+pub enum EditMode {
+    Comment
+    Title
+    Description
+    Tags
+    Assignee
+    AddCriterion
+}
+
+/// Which input mode the bottom box of the channels customization tab is currently in.
+@derive(Eq, Show)
+pub enum ChannelMode {
+    Add
+    Rename(str)
+}
+
+priv fn say(text: str) -> page.Span { page.Span { text: text.clone() } }
+
+priv fn btn(text: str, run: str, arg: str, main: bool) -> page.Span {
+    page.Span { text: text.clone(), run: run.clone(), arg: arg.clone(), bold: main }
+}
+
+priv fn priority_tone(p: str) -> str {
+    match p {
+        "urgent" => "bad"
+        "high" => "warn"
+        "low" => "faint"
+        _ => "muted"
+    }
+}
+
+priv fn priority_mark(p: str) -> str {
+    match p {
+        "urgent" => "!!"
+        "high" => "!"
+        "low" => "-"
+        _ => ""
+    }
+}
+
+priv fn channel_title(b: Board, id: str) -> str {
+    for c in b.channels { if c.id == id { return c.title.clone() } }
+    id.clone()
+}
+
+/// Build the `kanban` sidebar panel action, with items grouped under collapsible channel headings.
+pub fn panel_of(b: Board) -> hemogen_plugin.Act {
+    let rows: Vec<hemogen_plugin.Row> = []
+    let open_count: u64 = 0
+    for c in b.channels {
+        let list = b.in_channel(c.id)
+        if !c.done { open_count += list.len() }
+        rows.push(hemogen_plugin.Row {
+            id: "ch-${c.id}"
+            text: c.title.clone()
+            detail: "${list.len()}"
+            dot: if c.tone.is_empty() { "accent" } else { c.tone.clone() }
+            heading: true
+            buttons: [hemogen_plugin.Button { label: "+", run: "kanban.quick-add-to", arg: c.id.clone(), tip: "Add an item to ${c.title}" }]
+        })
+        for item in list {
+            let (done_n, total_n) = item.progress()
+            let detail = "#${item.id}"
+            if total_n > 0 { detail.push("  $done_n/$total_n") }
+            if !item.assignee.is_empty() { detail.push("  @${item.assignee}") }
+            let menu: Vec<hemogen_plugin.Button> = [
+                hemogen_plugin.Button { label: "Open item", run: "kanban.item", arg: "${item.id}" }
+                hemogen_plugin.Button { label: "Start agent", run: "kanban.start-agent", arg: "${item.id}" }
+            ]
+            for target in b.channels {
+                if target.id != item.channel {
+                    menu.push(hemogen_plugin.Button { label: "Move to ${target.title}", run: "kanban.move", arg: "${item.id}\n${target.id}" })
+                }
+            }
+            menu.push(hemogen_plugin.Button { label: "Delete", run: "kanban.delete", arg: "${item.id}", confirm: "Delete #${item.id}?" })
+            rows.push(hemogen_plugin.Row {
+                id: "item-${item.id}"
+                text: item.title.clone()
+                detail: move detail
+                mark: priority_mark(item.priority)
+                tone: priority_tone(item.priority)
+                indent: 1
+                run: "kanban.item"
+                arg: "${item.id}"
+                menu: move menu
+                tip: "${item.title} (${item.priority})"
+            })
+        }
+    }
+    hemogen_plugin.Act {
+        verb: "panel"
+        id: "kanban"
+        title: "Kanban"
+        slot: "right"
+        rows: move rows
+        badge: if open_count > 0 { "$open_count" } else { "" }
+        tone: if open_count > 0 { "accent" } else { "" }
+        text: "No items on the board"
+        buttons: [
+            hemogen_plugin.Button { label: "Board", run: "kanban.open", tip: "Open the multi-column Kanban board" }
+            hemogen_plugin.Button { label: "Channels", run: "kanban.channels", tip: "Customize board channels" }
+        ]
+    }
+}
+
+priv fn matches_filters(item: Item, filter_priority: str, filter_tag: str) -> bool {
+    if !filter_priority.is_empty() && item.priority != filter_priority { return false }
+    if !filter_tag.is_empty() && !item.tags.contains(filter_tag) { return false }
+    true
+}
+
+priv fn card_of(b: Board, item: Item, ch_index: u64) -> page.Card {
+    let (done_n, total_n) = item.progress()
+    let badge = "#${item.id}"
+    if item.priority != "medium" { badge.push(" · ${item.priority}") }
+    if total_n > 0 { badge.push(" · $done_n/$total_n") }
+    let spans: Vec<page.Span> = []
+    if !item.description.is_empty() {
+        let first = item.description.split("\n")[0].trim()
+        let clipped = if first.len() > 88 { "${first[0..first.floor_char_boundary(88)]}..." } else { first }
+        spans.push(page.Span { text: move clipped })
+    }
+    let meta: Vec<str> = []
+    if !item.assignee.is_empty() { meta.push("@${item.assignee}") }
+    for t in item.tags { meta.push("#$t") }
+    if !item.comments.is_empty() { meta.push("${item.comments.len()} ${if item.comments.len() == 1 { "note" } else { "notes" }}") }
+    if !meta.is_empty() {
+        if !spans.is_empty() { spans.push(page.Span { text: "\n" }) }
+        spans.push(page.Span { text: std.text.join(meta, "  "), code: true })
+    }
+    let buttons: Vec<page.Span> = []
+    if ch_index > 0 {
+        let prev = b.channels[ch_index - 1].id.clone()
+        let prev_title = b.channels[ch_index - 1].title.clone()
+        buttons.push(page.Span { text: "<-", run: "kanban.move", arg: "${item.id}\n$prev", tip: "Move to $prev_title" })
+    }
+    if ch_index + 1 < b.channels.len() {
+        let next = b.channels[ch_index + 1].id.clone()
+        let next_title = b.channels[ch_index + 1].title.clone()
+        buttons.push(page.Span { text: "->", run: "kanban.move", arg: "${item.id}\n$next", tip: "Move to $next_title" })
+    }
+    buttons.push(page.Span { text: "Start agent", run: "kanban.start-agent", arg: "${item.id}", tip: "Launch an agent on #${item.id}" })
+    page.Card {
+        title: item.title.clone()
+        spans: move spans
+        tone: if item.priority == "urgent" || item.priority == "high" { priority_tone(item.priority) } else { "" }
+        badge: move badge
+        run: "kanban.item"
+        arg: "${item.id}"
+        tip: "Open #${item.id}: ${item.title}"
+        buttons: move buttons
+    }
+}
+
+/// Build the multi-column Kanban board page using a `page.Block { kind: "columns" }` block.
+pub fn board_page(b: Board, filter_priority: str, filter_tag: str, notice: str) -> Vec<page.Block> {
+    let out: Vec<page.Block> = [
+        page.Block {
+            kind: "heading"
+            level: 2
+            spans: [say("Kanban board")]
+            buttons: [
+                btn("Customize channels", "kanban.channels", "", false)
+            ]
+        }
+    ]
+    if !notice.is_empty() {
+        out.push(page.Block { kind: "note", tone: "warn", spans: [say(notice)] })
+    }
+    // Filter strip by priority (and active tag if set).
+    let filters: Vec<page.Span> = [btn("All", "kanban.filter-priority", "", filter_priority.is_empty() && filter_tag.is_empty())]
+    for p in PRIORITIES { filters.push(btn(p, "kanban.filter-priority", p, filter_priority == p)) }
+    if !filter_tag.is_empty() { filters.push(btn("Tag: #$filter_tag (clear)", "kanban.filter-tag", "", true)) }
+    out.push(page.Block { kind: "actions", buttons: move filters })
+
+    let cols: Vec<page.Column> = []
+    for ci in 0..b.channels.len() {
+        let ch: view Channel = b.channels[ci]
+        let cards: Vec<page.Card> = []
+        for item in b.items {
+            if item.channel == ch.id && matches_filters(item, filter_priority, filter_tag) {
+                cards.push(card_of(b, item, ci))
+            }
+        }
+        let badge = "${cards.len()}"
+        if ch.done { badge.push(" · gate") }
+        cols.push(page.Column {
+            title: ch.title.clone()
+            badge: move badge
+            tone: ch.tone.clone()
+            empty: if filter_priority.is_empty() && filter_tag.is_empty() { "No items" } else { "No matches" }
+            buttons: [page.Span { text: "+", run: "kanban.quick-add-to", arg: ch.id.clone(), tip: "Quick-add to ${ch.title}" }]
+            cards: move cards
+        })
+    }
+    out.push(page.Block { kind: "columns", columns: move cols })
+    out
+}
+
+/// Build the bottom quick-add box for the Kanban board tab.
+pub fn board_field(b: Board, target_channel: str) -> hemogen_plugin.Field {
+    let ch = if !target_channel.is_empty() && b.find_channel(target_channel) is .Some(_) {
+        target_channel.clone()
+    } else if b.find_channel("todo") is .Some(_) {
+        "todo"
+    } else if !b.channels.is_empty() {
+        b.channels[0].id.clone()
+    } else {
+        "todo"
+    }
+    let ch_name = channel_title(b, ch)
+    let choices: Vec<hemogen_plugin.Button> = []
+    for c in b.channels {
+        choices.push(hemogen_plugin.Button {
+            label: c.title.clone()
+            run: "kanban.quick-add-to"
+            arg: c.id.clone()
+            on: c.id == ch
+            tip: if c.done { "Requires exit criteria checked" } else { c.id.clone() }
+        })
+    }
+    hemogen_plugin.Field {
+        hint: "New item in $ch_name (first line = title, more lines = description)"
+        run: "kanban.quick-add"
+        label: "Add to $ch_name"
+        tools: [hemogen_plugin.Button { label: "Channel: $ch_name", run: "", choices: move choices, tip: "Pick which channel new items go into" }]
+    }
+}
+
+priv fn mode_name(mode: EditMode) -> str {
+    match mode {
+        .Comment => "comment"
+        .Title => "title"
+        .Description => "description"
+        .Tags => "tags"
+        .Assignee => "assignee"
+        .AddCriterion => "criterion"
+    }
+}
+
+/// Build the item detail and editing page: metadata, Markdown description, checkable exit criteria, comments, and Start agent button.
+pub fn item_page(b: Board, item: Item, mode: EditMode, notice: str) -> Vec<page.Block> {
+    let id = "${item.id}"
+    let out: Vec<page.Block> = [
+        page.Block {
+            kind: "heading"
+            level: 2
+            spans: [page.Span { text: "#$id  ", code: true }, say(item.title)]
+            buttons: [
+                btn("Start agent", "kanban.start-agent", id, true)
+                btn("Board", "kanban.open", "", false)
+                btn("Edit title", "kanban.item-mode", "$id\ntitle", mode == .Title)
+            ]
+        }
+    ]
+    if !notice.is_empty() {
+        out.push(page.Block { kind: "note", tone: "warn", spans: [say(notice)] })
+    }
+
+    // Channel selector.
+    out.push(page.Block { kind: "heading", level: 4, spans: [say("Channel")] })
+    let ch_btns: Vec<page.Span> = []
+    for c in b.channels {
+        let label = if c.done { "${c.title} (gate)" } else { c.title.clone() }
+        ch_btns.push(btn(label, "kanban.move", "$id\n${c.id}", c.id == item.channel))
+    }
+    out.push(page.Block { kind: "actions", buttons: move ch_btns })
+
+    // Priority selector.
+    out.push(page.Block { kind: "heading", level: 4, spans: [say("Priority")] })
+    let pri_btns: Vec<page.Span> = []
+    for p in PRIORITIES { pri_btns.push(btn(p, "kanban.priority", "$id\n$p", p == item.priority)) }
+    out.push(page.Block { kind: "actions", buttons: move pri_btns })
+
+    // Assignee & Tags.
+    let meta_spans: Vec<page.Span> = [
+        page.Span { text: "Assignee: ", bold: true }
+        say(if item.assignee.is_empty() { "Unassigned" } else { item.assignee.clone() })
+        say("    ")
+        page.Span { text: "Tags: ", bold: true }
+    ]
+    if item.tags.is_empty() {
+        meta_spans.push(page.Span { text: "None", italic: true })
+    } else {
+        for i in 0..item.tags.len() {
+            if i > 0 { meta_spans.push(say(" ")) }
+            meta_spans.push(page.Span { text: "#${item.tags[i]}", code: true, run: "kanban.filter-tag", arg: item.tags[i].clone(), tip: "Filter board by #${item.tags[i]}" })
+        }
+    }
+    out.push(page.Block { kind: "text", spans: move meta_spans })
+    out.push(page.Block {
+        kind: "actions"
+        buttons: [
+            btn("Edit assignee", "kanban.item-mode", "$id\nassignee", mode == .Assignee)
+            btn("Edit tags", "kanban.item-mode", "$id\ntags", mode == .Tags)
+            btn("Edit description", "kanban.item-mode", "$id\ndescription", mode == .Description)
+            btn("Delete item", "kanban.delete", id, false)
+        ]
+    })
+
+    // Description.
+    out.push(page.Block { kind: "heading", level: 3, spans: [say("Description")] })
+    if item.description.trim().is_empty() {
+        out.push(page.Block { kind: "text", spans: [page.Span { text: "No description yet.", italic: true }] })
+    } else {
+        let blocks = page.md.render(item.description)
+        page.relink(mut blocks, { _, arg =>
+            let low = std.text.lower(arg)
+            if low.starts_with("http://") || low.starts_with("https://") { ("app.browse", arg.clone()) } else { ("", "") }
+        })
+        for i in 0..blocks.len() { if blocks[i].kind == "heading" && blocks[i].level < 4 { blocks[i].level = 4 } }
+        out.append_move(move blocks)
+    }
+
+    // Exit criteria.
+    let (done_n, total_n) = item.progress()
+    out.push(page.Block {
+        kind: "heading"
+        level: 3
+        spans: [say("Exit criteria"), say(if total_n > 0 { "  ($done_n/$total_n)" } else { "" })]
+        buttons: [btn("+ Add criterion", "kanban.item-mode", "$id\ncriterion", mode == .AddCriterion)]
+    })
+    if total_n > 0 {
+        out.push(page.Block { kind: "share", id: "item-$id-share", share: done_n.to_f32() / total_n.to_f32() })
+    }
+    if item.exit_criteria.is_empty() {
+        out.push(page.Block { kind: "text", spans: [page.Span { text: "No exit criteria yet.", italic: true }] })
+    } else {
+        for c in item.exit_criteria {
+            out.push(page.Block {
+                kind: "item"
+                mark: if c.done { "[x]" } else { "[ ]" }
+                spans: [
+                    page.Span {
+                        text: c.text.clone()
+                        strike: c.done
+                        run: "kanban.toggle-criterion"
+                        arg: "$id\n${c.id}"
+                        tip: if c.done { "Mark unchecked" } else { "Mark checked" }
+                    }
+                    say("  ")
+                    page.Span {
+                        text: "remove"
+                        italic: true
+                        run: "kanban.remove-criterion"
+                        arg: "$id\n${c.id}"
+                        tip: "Remove this exit criterion"
+                    }
+                ]
+            })
+        }
+    }
+
+    // Comments.
+    out.push(page.Block {
+        kind: "heading"
+        level: 3
+        spans: [say("Comments"), say(if !item.comments.is_empty() { "  (${item.comments.len()})" } else { "" })]
+    })
+    if item.comments.is_empty() {
+        out.push(page.Block { kind: "text", spans: [page.Span { text: "No comments yet. Write one in the box below.", italic: true }] })
+    } else {
+        for cm in item.comments {
+            out.push(page.Block {
+                kind: "note"
+                tone: if cm.author == "user" { "accent" } else { "call" }
+                spans: [
+                    page.Span { text: cm.author.clone(), bold: true }
+                    say("\n${cm.text}")
+                ]
+            })
+        }
+    }
+    out
+}
+
+/// Build the bottom input box for an item detail tab, switching hint/text/run with `mode` and `rev`.
+pub fn item_field(item: Item, mode: EditMode, rev: u64) -> hemogen_plugin.Field {
+    let id = "${item.id}"
+    let run = "kanban.item-submit/$id/${mode_name(mode)}/$rev"
+    let cancel = if mode == .Comment { "" } else { "kanban.item-cancel/$id" }
+    match mode {
+        .Comment => hemogen_plugin.Field { hint: "Add a comment on #$id", run, label: "Comment" }
+        .Title => hemogen_plugin.Field { hint: "Edit title", run, label: "Save title", text: item.title.clone(), cancel }
+        .Description => hemogen_plugin.Field { hint: "Edit Markdown description", run, label: "Save description", text: item.description.clone(), cancel }
+        .Tags => hemogen_plugin.Field { hint: "Comma-separated tags (e.g. backend, urgent)", run, label: "Save tags", text: std.text.join(item.tags, ", "), cancel }
+        .Assignee => hemogen_plugin.Field { hint: "Assignee name (empty to unassign)", run, label: "Save assignee", text: item.assignee.clone(), cancel }
+        .AddCriterion => hemogen_plugin.Field { hint: "New exit criterion (one per line to add several)", run, label: "Add criterion", cancel }
+    }
+}
+
+/// Build the channel customization page: reorder, rename, pick tone, toggle done-gate, remove, or reset defaults.
+pub fn channels_page(b: Board, mode: ChannelMode, notice: str) -> Vec<page.Block> {
+    let out: Vec<page.Block> = [
+        page.Block {
+            kind: "heading"
+            level: 2
+            spans: [say("Customize channels")]
+            buttons: [
+                btn("Back to board", "kanban.open", "", false)
+                btn("Reset defaults", "kanban.channel-reset", "", false)
+            ]
+        }
+        page.Block { kind: "text", spans: [say("Channels define the columns on this project's Kanban board. Channels marked with a done gate require all exit criteria to be checked before an item can move in.")] }
+    ]
+    if !notice.is_empty() {
+        out.push(page.Block { kind: "note", tone: "warn", spans: [say(notice)] })
+    }
+    for i in 0..b.channels.len() {
+        let ch: view Channel = b.channels[i]
+        let count = b.in_channel(ch.id).len()
+        let renaming = mode == .Rename(ch.id.clone())
+        let row_btns: Vec<page.Span> = []
+        if i > 0 { row_btns.push(btn("Up", "kanban.channel-move", "${ch.id}\nup", false)) }
+        if i + 1 < b.channels.len() { row_btns.push(btn("Down", "kanban.channel-move", "${ch.id}\ndown", false)) }
+        row_btns.push(btn("Rename", "kanban.channel-rename-mode", ch.id, renaming))
+        row_btns.push(btn(if ch.done { "Done gate: ON" } else { "Done gate: off" }, "kanban.channel-done", ch.id, ch.done))
+        if b.channels.len() > 1 { row_btns.push(btn("Remove", "kanban.channel-remove", ch.id, false)) }
+        out.push(page.Block {
+            kind: "heading"
+            level: 4
+            spans: [say(ch.title), say("  "), page.Span { text: ch.id.clone(), code: true }, say("  ($count ${if count == 1 { "item" } else { "items" }})")]
+            buttons: move row_btns
+        })
+        let tone_btns: Vec<page.Span> = []
+        for t in TONES { tone_btns.push(btn(t, "kanban.channel-tone", "${ch.id}\n$t", ch.tone == t)) }
+        out.push(page.Block { kind: "actions", buttons: move tone_btns })
+    }
+    out
+}
+
+/// Build the bottom input box for adding or renaming a channel.
+pub fn channels_field(b: Board, mode: ChannelMode, rev: u64) -> hemogen_plugin.Field {
+    match mode {
+        .Add => hemogen_plugin.Field {
+            hint: "Add a new channel (e.g. Blocked, Review, QA)"
+            run: "kanban.channel-submit/add/$rev"
+            label: "Add channel"
+        }
+        .Rename(id) => hemogen_plugin.Field {
+            hint: "New name for channel `$id`"
+            run: "kanban.channel-submit/rename/$id/$rev"
+            label: "Save name"
+            text: channel_title(b, id)
+            cancel: "kanban.channel-cancel"
+        }
+    }
+}

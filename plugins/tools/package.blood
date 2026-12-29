@@ -4,6 +4,7 @@ Package {
     version: "0.1.0"
     caps: [.Clock, .Fs, .Process, .Stdio]
     deps: [
+        Dep { name: "hemogen.kanban", source: .Path { path: "../kanban" }, caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "hemogen.review", source: .Path { path: "../review" }, caps: [.Fs, .Process, .Stdio] }
         Dep { name: "hemogen_plugin", source: .Path { path: "../../libs/hemogen_plugin" }, caps: [.Stdio] }
         Dep { name: "mcp", source: .Path { path: "../../libs/mcp" } }

@@ -10,6 +10,7 @@ Package {
         Dep { name: "hemogen.agents", source: .Path { path: "../plugins/agents" }, caps: [.Clock, .Env, .Fs, .Process, .Stdio] }
         Dep { name: "hemogen.coverage", source: .Path { path: "../plugins/coverage" }, caps: [.Env, .Fs, .Process, .Stdio] }
         Dep { name: "hemogen.git", source: .Path { path: "../plugins/git" }, caps: [.Fs, .Process, .Stdio] }
+        Dep { name: "hemogen.kanban", source: .Path { path: "../plugins/kanban" }, caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "hemogen.markdown", source: .Path { path: "../plugins/markdown" }, caps: [.Fs, .Stdio] }
         Dep { name: "hemogen.review", source: .Path { path: "../plugins/review" }, caps: [.Fs, .Process, .Stdio] }
         Dep { name: "hemogen.tools", source: .Path { path: "../plugins/tools" }, caps: [.Clock, .Fs, .Process, .Stdio] }

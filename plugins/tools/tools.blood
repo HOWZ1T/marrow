@@ -63,6 +63,9 @@ pub fn tools(places: Vec<Place>) -> Vec<mcp.Tool> {
         out.push(mcp.Tool { name: "notes", title: "Read the review notes", about: "The person's notes on your changes that still wait for an answer.", input: schema(places, []) })
         out.push(mcp.Tool { name: "answer_note", title: "Answer a review note", about: "Answer one of the person's review notes. They see it right away. Answering again replaces your answer.", input: schema(places, [("note", "\"type\":\"integer\",\"description\":\"The note's number.\"", true), ("answer", "\"type\":\"string\",\"enum\":[\"fixed\",\"explained\",\"disagreed\"],\"description\":\"`fixed` when you changed the code, `explained` for an answer, `disagreed` when you'd rather not.\"", true), ("text", "\"type\":\"string\",\"description\":\"What you changed, your answer, or why not. A sentence or two.\"", true)]), changes: true })
     }
+    if (places.any { p => !p.board.is_empty() }) {
+        out.append_move(board_tools(places))
+    }
     out
 }
 
@@ -131,6 +134,9 @@ pub fn State.use_tool(mut s: State, tool: str, args: std.json.Value) -> Said nee
             if (try hemogen.review.leave_answer(home, std.time.wall_ns(), hemogen.review.Left { note: id, verdict, text })).is_err() { return no("Couldn't save the answer") }
             let left = n.waiting().len()
             yes(if left == 0 { "Answered. No other notes wait." } else { "Answered. ${if left == 1 { "One more waits" } else { "$left more wait" }}." })
+        }
+        "board_list" | "board_get" | "board_create" | "board_update" | "board_move" | "board_criterion" | "board_comment" => {
+            use_board_tool(s.places[k].board, tool, args, std.time.wall_ns())
         }
         _ => no("There's no tool called $tool")
     }

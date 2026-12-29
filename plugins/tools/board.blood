@@ -1,0 +1,292 @@
+/// Kanban board MCP tools exposed by `hemogen --tools`.
+///
+/// Agents can read the board, create and update items, add or toggle exit criteria,
+/// post comments, and move items across channels (subject to done-channel exit criteria checks).
+/// Deleting items and customizing channels remain user-only actions in Hemogen.
+namespace hemogen.tools
+
+/// Tool definitions for the Kanban board (`board_list`, `board_get`, `board_create`, `board_update`, `board_move`, `board_criterion`, `board_comment`).
+fn board_tools(places: Vec<Place>) -> Vec<mcp.Tool> {
+    [
+        mcp.Tool {
+            name: "board_list"
+            title: "List the Kanban board"
+            about: "List the project's Kanban channels (in order, noting done-gated channels) and items, optionally filtered by channel, priority, tag, or assignee."
+            input: schema(places, [
+                ("channel", "\"type\":\"string\",\"description\":\"Filter to one channel id, such as `todo` or `in-progress`.\"", false)
+                ("priority", "\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\",\"urgent\"],\"description\":\"Filter by priority.\"", false)
+                ("tag", "\"type\":\"string\",\"description\":\"Filter to items with this tag.\"", false)
+                ("assignee", "\"type\":\"string\",\"description\":\"Filter to items assigned to this person or agent.\"", false)
+            ])
+        }
+        mcp.Tool {
+            name: "board_get"
+            title: "Read a Kanban item"
+            about: "Read full details of one Kanban item by id, including description, priority, tags, assignee, checkable exit criteria (with ids), and comments."
+            input: schema(places, [
+                ("id", "\"type\":\"integer\",\"description\":\"The item's numeric id.\"", true)
+            ])
+        }
+        mcp.Tool {
+            name: "board_create"
+            title: "Create a Kanban item"
+            about: "Add a new item to the Kanban board with a title and optional channel, description, priority, tags, assignee, and exit criteria."
+            input: schema(places, [
+                ("title", "\"type\":\"string\",\"description\":\"Short item title.\"", true)
+                ("channel", "\"type\":\"string\",\"description\":\"Channel id (defaults to `todo` or the first channel).\"", false)
+                ("description", "\"type\":\"string\",\"description\":\"Detailed Markdown description.\"", false)
+                ("priority", "\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\",\"urgent\"],\"description\":\"Priority (defaults to `medium`).\"", false)
+                ("tags", "\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Optional labels/tags.\"", false)
+                ("assignee", "\"type\":\"string\",\"description\":\"Optional assignee name.\"", false)
+                ("exit_criteria", "\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Checkable exit criteria required before moving to Done.\"", false)
+            ])
+            changes: true
+        }
+        mcp.Tool {
+            name: "board_update"
+            title: "Update a Kanban item"
+            about: "Update one or more fields (title, description, priority, tags, assignee) of an existing Kanban item."
+            input: schema(places, [
+                ("id", "\"type\":\"integer\",\"description\":\"The item's numeric id.\"", true)
+                ("title", "\"type\":\"string\",\"description\":\"New title.\"", false)
+                ("description", "\"type\":\"string\",\"description\":\"New Markdown description.\"", false)
+                ("priority", "\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\",\"urgent\"],\"description\":\"New priority.\"", false)
+                ("tags", "\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Replacement list of tags.\"", false)
+                ("assignee", "\"type\":\"string\",\"description\":\"New assignee (empty string to unassign).\"", false)
+            ])
+            changes: true
+        }
+        mcp.Tool {
+            name: "board_move"
+            title: "Move a Kanban item"
+            about: "Move a Kanban item to another channel by channel id. Moving into a done-gated channel fails if any exit criterion is unchecked."
+            input: schema(places, [
+                ("id", "\"type\":\"integer\",\"description\":\"The item's numeric id.\"", true)
+                ("channel", "\"type\":\"string\",\"description\":\"Destination channel id.\"", true)
+            ])
+            changes: true
+        }
+        mcp.Tool {
+            name: "board_criterion"
+            title: "Add or toggle an exit criterion"
+            about: "Add a new exit criterion to an item (provide `text`), or mark an existing exit criterion checked/unchecked (provide `criterion_id` and `done`)."
+            input: schema(places, [
+                ("item_id", "\"type\":\"integer\",\"description\":\"The item's numeric id.\"", true)
+                ("text", "\"type\":\"string\",\"description\":\"Text of a new exit criterion to append.\"", false)
+                ("criterion_id", "\"type\":\"integer\",\"description\":\"Existing exit criterion id to toggle.\"", false)
+                ("done", "\"type\":\"boolean\",\"description\":\"Whether the existing exit criterion is checked.\"", false)
+            ])
+            changes: true
+        }
+        mcp.Tool {
+            name: "board_comment"
+            title: "Comment on a Kanban item"
+            about: "Post a timestamped comment or progress note on a Kanban item."
+            input: schema(places, [
+                ("item_id", "\"type\":\"integer\",\"description\":\"The item's numeric id.\"", true)
+                ("text", "\"type\":\"string\",\"description\":\"Comment text.\"", true)
+                ("author", "\"type\":\"string\",\"description\":\"Author name (defaults to `agent`).\"", false)
+            ])
+            changes: true
+        }
+    ]
+}
+
+priv fn opt_str(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_view(key) is .Some(x) { if x.as_str() is .Some(s) { return .Some(s.clone()) } }
+    .None
+}
+
+priv fn opt_str_list(v: std.json.Value, key: str) -> Option<Vec<str>> {
+    if v.get_view(key) is .Some(l) && l.is_array() {
+        let out: Vec<str> = []
+        for i in 0..l.len() {
+            if l.at_view(i) is .Some(one) && one.as_str() is .Some(s) { out.push(s.clone()) }
+        }
+        return .Some(move out)
+    }
+    .None
+}
+
+priv fn opt_u64(v: std.json.Value, key: str) -> Option<u64> {
+    if v.get_view(key) is .Some(x) { x.as_u64() } else { .None }
+}
+
+priv fn opt_bool(v: std.json.Value, key: str) -> Option<bool> {
+    if v.get_view(key) is .Some(x) { x.as_bool() } else { .None }
+}
+
+priv fn commit_op(board_folder: str, mut b: hemogen.kanban.Board, op: hemogen.kanban.Op, now_ns: i64) -> Result<hemogen.kanban.Receipt, str> needs { std.sys.Fs } {
+    let rec = match (try b.apply_op(op)) {
+        .Ok(r) => r
+        .Err(why) => return .Err(why.say())
+    }
+    if (try hemogen.kanban.leave_op(board_folder, now_ns, op)).is_err() {
+        return .Err("Couldn't save the board update")
+    }
+    .Ok(rec)
+}
+
+/// Execute one Kanban board tool against `board_folder`, reading `board.json` with pending ops and leaving new ops in `ops/`.
+fn use_board_tool(board_folder: str, tool: str, args: std.json.Value, now_ns: i64) -> Said needs { std.sys.Fs } {
+    if board_folder.is_empty() { return no("There is no Kanban board for this project") }
+    let b = hemogen.kanban.load(board_folder)
+    b.peek_ops(board_folder)
+    let now_s = now_ns / 1_000_000_000
+
+    match tool {
+        "board_list" => yes(format_board_list(b, text_of(args, "channel"), text_of(args, "priority"), text_of(args, "tag"), text_of(args, "assignee")))
+        "board_get" => {
+            let id = opt_u64(args, "id") ?? return no("Say which item, by its numeric `id`")
+            let ii = b.find_item(id) ?? return no("There's no item #$id.")
+            yes(format_item(b, b.items[ii]))
+        }
+        "board_create" => {
+            let title = opt_str(args, "title") ?? return no("Provide a `title` for the item")
+            let op = hemogen.kanban.Op {
+                kind: "create"
+                at: now_s
+                channel: text_of(args, "channel")
+                title: .Some(move title)
+                description: opt_str(args, "description")
+                priority: opt_str(args, "priority")
+                tags: opt_str_list(args, "tags")
+                assignee: opt_str(args, "assignee")
+                exit_criteria: opt_str_list(args, "exit_criteria") ?? []
+            }
+            match commit_op(board_folder, mut b, op, now_ns) {
+                .Ok(r) => {
+                    let ii = b.find_item(r.item_id)
+                    if ii is .Some(idx) { yes("Created item #${r.item_id}.\n\n${format_item(b, b.items[idx])}") }
+                    else { yes("Created item #${r.item_id}.") }
+                }
+                .Err(msg) => no(msg)
+            }
+        }
+        "board_update" => {
+            let id = opt_u64(args, "id") ?? return no("Say which item to update, by `id`")
+            let op = hemogen.kanban.Op {
+                kind: "update"
+                at: now_s
+                item_id: id
+                title: opt_str(args, "title")
+                description: opt_str(args, "description")
+                priority: opt_str(args, "priority")
+                tags: opt_str_list(args, "tags")
+                assignee: opt_str(args, "assignee")
+            }
+            match commit_op(board_folder, mut b, op, now_ns) {
+                .Ok(_) => {
+                    let ii = b.find_item(id)
+                    if ii is .Some(idx) { yes("Updated item #$id.\n\n${format_item(b, b.items[idx])}") }
+                    else { yes("Updated item #$id.") }
+                }
+                .Err(msg) => no(msg)
+            }
+        }
+        "board_move" => {
+            let id = opt_u64(args, "id") ?? return no("Say which item to move, by `id`")
+            let ch = text_of(args, "channel")
+            if ch.is_empty() { return no("Say which `channel` to move the item to") }
+            let op = hemogen.kanban.Op { kind: "move", at: now_s, item_id: id, channel: ch.clone() }
+            match commit_op(board_folder, mut b, op, now_ns) {
+                .Ok(_) => yes("Moved item #$id to `$ch`.")
+                .Err(msg) => no(msg)
+            }
+        }
+        "board_criterion" => {
+            let item_id = opt_u64(args, "item_id") ?? return no("Say which item, by `item_id`")
+            let text = text_of(args, "text")
+            let cid = opt_u64(args, "criterion_id")
+            let done_opt = opt_bool(args, "done")
+            if !text.is_empty() && cid is .None {
+                let op = hemogen.kanban.Op { kind: "add_criterion", at: now_s, item_id, text }
+                return match commit_op(board_folder, mut b, op, now_ns) {
+                    .Ok(r) => yes("Added exit criterion #${r.sub_id} to item #$item_id.")
+                    .Err(msg) => no(msg)
+                }
+            }
+            if cid is .Some(c) && done_opt is .Some(d) {
+                let op = hemogen.kanban.Op { kind: "set_criterion", at: now_s, item_id, criterion_id: c, done: d }
+                return match commit_op(board_folder, mut b, op, now_ns) {
+                    .Ok(_) => yes("Marked exit criterion #$c on item #$item_id as ${if d { "checked" } else { "unchecked" }}.")
+                    .Err(msg) => no(msg)
+                }
+            }
+            no("Provide `text` to add a new exit criterion, or both `criterion_id` and `done` to toggle an existing one")
+        }
+        "board_comment" => {
+            let item_id = opt_u64(args, "item_id") ?? return no("Say which item, by `item_id`")
+            let text = text_of(args, "text")
+            if text.is_empty() { return no("Say something in `text`") }
+            let op = hemogen.kanban.Op { kind: "comment", at: now_s, item_id, author: text_of(args, "author"), text }
+            match commit_op(board_folder, mut b, op, now_ns) {
+                .Ok(r) => yes("Added comment #${r.sub_id} to item #$item_id.")
+                .Err(msg) => no(msg)
+            }
+        }
+        _ => no("There's no board tool called $tool")
+    }
+}
+
+/// Format the board's channels and matching items as concise plain text for an agent.
+fn format_board_list(b: hemogen.kanban.Board, channel: str, priority: str, tag: str, assignee: str) -> str {
+    let out = "Channels:"
+    for c in b.channels {
+        out.push("\n- ${c.id} (${c.title})${if c.done { " [done-gate: all exit criteria must be checked]" } else { "" }}")
+    }
+    let ch_f = channel.trim()
+    let pri_f = std.text.lower(priority.trim())
+    let tag_f = tag.trim()
+    let who_f = assignee.trim()
+    let shown: u64 = 0
+    for c in b.channels {
+        if !ch_f.is_empty() && c.id != ch_f { continue }
+        let items: Vec<hemogen.kanban.Item> = []
+        for item in b.items {
+            if item.channel != c.id { continue }
+            if !pri_f.is_empty() && item.priority != pri_f { continue }
+            if !tag_f.is_empty() && !item.tags.contains(tag_f) { continue }
+            if !who_f.is_empty() && item.assignee != who_f { continue }
+            items.push(item.clone())
+        }
+        if items.is_empty() && !ch_f.is_empty() {
+            out.push("\n\n## ${c.title} (${c.id})\n(no matching items)")
+            continue
+        }
+        if items.is_empty() { continue }
+        out.push("\n\n## ${c.title} (${c.id})")
+        for item in items {
+            shown += 1
+            let (done_n, total_n) = item.progress()
+            out.push("\n- #${item.id} [${item.priority}] ${item.title}")
+            if total_n > 0 { out.push(" (criteria $done_n/$total_n)") }
+            if !item.assignee.is_empty() { out.push(" @${item.assignee}") }
+            if !item.tags.is_empty() { out.push(" [${std.text.join(item.tags, ", ")}]") }
+        }
+    }
+    if shown == 0 && ch_f.is_empty() { out.push("\n\nNo matching items on the board.") }
+    out
+}
+
+/// Format one item's full details, checkable exit criteria, and comments for an agent.
+fn format_item(b: hemogen.kanban.Board, item: hemogen.kanban.Item) -> str {
+    let ch_title = item.channel.clone()
+    for c in b.channels { if c.id == item.channel { ch_title = "${c.title} (${c.id})" } }
+    let out = "#${item.id}: ${item.title}\nChannel: $ch_title\nPriority: ${item.priority}"
+    if !item.assignee.is_empty() { out.push("\nAssignee: ${item.assignee}") }
+    if !item.tags.is_empty() { out.push("\nTags: ${std.text.join(item.tags, ", ")}") }
+    if !item.description.is_empty() { out.push("\n\nDescription:\n${item.description}") }
+    let (done_n, total_n) = item.progress()
+    if total_n > 0 {
+        out.push("\n\nExit criteria ($done_n/$total_n):")
+        for c in item.exit_criteria { out.push("\n- [${if c.done { "x" } else { " " }}] (#${c.id}) ${c.text}") }
+    } else {
+        out.push("\n\nExit criteria: none")
+    }
+    if !item.comments.is_empty() {
+        out.push("\n\nComments (${item.comments.len()}):")
+        for cm in item.comments { out.push("\n- [${cm.author}] ${cm.text}") }
+    }
+    out
+}

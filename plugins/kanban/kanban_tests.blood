@@ -1,0 +1,219 @@
+namespace hemogen.kanban
+
+test "fresh board has default channels idea, todo, in-progress, and done with done gating" {
+    let b = Board.fresh()
+    assert b.channels.len() == 4
+    assert b.channels[0].id == "idea" && !b.channels[0].done
+    assert b.channels[1].id == "todo" && !b.channels[1].done
+    assert b.channels[2].id == "in-progress" && !b.channels[2].done
+    assert b.channels[3].id == "done" && b.channels[3].done
+}
+
+test "adding, updating, and deleting items tracks timestamps and rejects empty titles or bad priorities" {
+    let b = Board.fresh()
+    assert (try b.add_item(Draft { title: "   " }, 10)) == .Err(.EmptyTitle)
+    assert (try b.add_item(Draft { title: "x", priority: "critical" }, 10)) == .Err(.BadPriority("critical"))
+    assert (try b.add_item(Draft { title: "x", channel: "missing" }, 10)) == .Err(.NoChannel("missing"))
+    let id = b.add_item(Draft { title: "  Build parser  ", description: "Parse tokens", priority: "HIGH", tags: ["core", "core", "  "], assignee: "alice" }, 100)?
+    assert id == 1 && b.items.len() == 1
+    assert b.items[0].channel == "todo" && b.items[0].title == "Build parser" && b.items[0].priority == "high"
+    assert b.items[0].tags == ["core"] && b.items[0].assignee == "alice" && b.items[0].created_at == 100 && b.items[0].updated_at == 100
+    assert (try b.update_item(id, Patch { title: .Some("") }, 110)) == .Err(.EmptyTitle)
+    assert (try b.update_item(id, Patch { priority: .Some("nope") }, 110)) == .Err(.BadPriority("nope"))
+    b.update_item(id, Patch { title: .Some("Build lexer"), priority: .Some("urgent"), tags: .Some(["lexer", "v2"]) }, 150)?
+    assert b.items[0].title == "Build lexer" && b.items[0].priority == "urgent" && b.items[0].tags == ["lexer", "v2"] && b.items[0].updated_at == 150
+    b.delete_item(id)?
+    assert b.items.is_empty()
+    assert (try b.delete_item(id)) == .Err(.NoItem(id))
+}
+
+test "moving an item to a done channel is rejected while any exit criterion is unchecked" {
+    let b = Board.fresh()
+    let id = b.add_item(Draft { title: "Ship feature", exit_criteria: ["Tests pass", "Docs updated"] }, 10)?
+    b.move_item(id, "in-progress", 20)?
+    assert b.items[0].channel == "in-progress"
+    let r = try b.move_item(id, "done", 30)
+    assert r == .Err(.UnmetCriteria(["Tests pass", "Docs updated"]))
+    assert b.items[0].channel == "in-progress"
+    b.set_criterion(id, b.items[0].exit_criteria[0].id, true, 40)?
+    let r2 = try b.move_item(id, "done", 50)
+    assert r2 == .Err(.UnmetCriteria(["Docs updated"]))
+    assert Reject.UnmetCriteria(["Docs updated"]).say().contains("Docs updated")
+}
+
+test "moving an item to a done channel succeeds once all exit criteria are checked or when there are none" {
+    let b = Board.fresh()
+    let a = b.add_item(Draft { title: "Simple task" }, 10)?
+    b.move_item(a, "done", 20)?
+    assert b.items[0].channel == "done"
+
+    let c = b.add_item(Draft { title: "Gated task", exit_criteria: ["One", "Two"] }, 30)?
+    let cid1 = b.items[1].exit_criteria[0].id
+    let cid2 = b.items[1].exit_criteria[1].id
+    b.set_criterion(c, cid1, true, 40)?
+    b.set_criterion(c, cid2, true, 50)?
+    b.move_item(c, "done", 60)?
+    assert b.items[1].channel == "done" && b.items[1].updated_at == 60
+}
+
+test "adding, toggling, and removing exit criteria updates progress" {
+    let b = Board.fresh()
+    let id = b.add_item(Draft { title: "Task" }, 10)?
+    assert b.items[0].progress() == (0, 0)
+    assert (try b.add_criterion(id, "  ", 11)) == .Err(.EmptyText)
+    let c1 = b.add_criterion(id, "Compile cleanly", 12)?
+    let c2 = b.add_criterion(id, "Pass unit tests", 13)?
+    assert b.items[0].progress() == (0, 2)
+    b.set_criterion(id, c1, true, 14)?
+    assert b.items[0].progress() == (1, 2)
+    assert b.items[0].unchecked_criteria() == ["Pass unit tests"]
+    b.remove_criterion(id, c2, 15)?
+    assert b.items[0].progress() == (1, 1)
+    assert (try b.set_criterion(id, 999, true, 16)) == .Err(.NoCriterion(999))
+}
+
+test "adding timestamped comments preserves order and rejects empty text" {
+    let b = Board.fresh()
+    let id = b.add_item(Draft { title: "Investigate crash" }, 10)?
+    assert (try b.add_comment(id, "user", "   ", 11)) == .Err(.EmptyText)
+    let c1 = b.add_comment(id, "user", "Reproduced on Windows", 20)?
+    let c2 = b.add_comment(id, "agent", "Found root cause", 30)?
+    assert c1 == 1 && c2 == 2 && b.items[0].comments.len() == 2
+    assert b.items[0].comments[0].author == "user" && b.items[0].comments[0].at == 20
+    assert b.items[0].comments[1].author == "agent" && b.items[0].comments[1].text == "Found root cause" && b.items[0].comments[1].at == 30
+}
+
+test "customizing channels supports adding, renaming, reordering, changing tone, toggling done gate, and removing with item migration" {
+    let b = Board.fresh()
+    let rev = b.add_channel("In Review", "warn", false)?
+    assert rev.id == "in-review" && b.channels.len() == 5
+    assert (try b.add_channel("In Review", "warn", false)) is .Err(.ChannelExists("in-review"))
+    assert (try b.set_channel_tone("in-review", "rainbow")) == .Err(.BadTone("rainbow"))
+    b.rename_channel("in-review", "Code Review")?
+    assert b.channels[4].title == "Code Review" && b.channels[4].id == "in-review"
+    b.set_channel_tone("in-review", "kind")?
+    assert b.channels[4].tone == "kind"
+    b.set_channel_done("in-review", true)?
+    assert b.channels[4].done
+    b.move_channel("in-review", 2)?
+    assert b.channels[2].id == "in-review"
+    let id = b.add_item(Draft { title: "Check PR", channel: "in-review" }, 10)?
+    b.remove_channel("in-review", "todo")?
+    assert b.find_channel("in-review") is .None && b.items[0].channel == "todo" && b.items[0].id == id
+}
+
+test "removing the last channel is rejected" {
+    let b = Board { channels: [Channel { id: "only", title: "Only" }] }
+    assert (try b.remove_channel("only", "")) == .Err(.LastChannel)
+}
+
+test "agent_prompt formats title, description, priority, tags, and exit criteria" {
+    let b = Board.fresh()
+    let id = b.add_item(Draft { title: "Add dark mode", description: "Support dark palette.", priority: "high", tags: ["ui", "theme"], assignee: "gemini", exit_criteria: ["Palette loads", "Tests pass"] }, 10)?
+    let cid = b.items[0].exit_criteria[0].id
+    b.set_criterion(id, cid, true, 12)?
+    let p = b.items[0].agent_prompt()
+    assert p.contains("#1: Add dark mode") && p.contains("Priority: high") && p.contains("Tags: ui, theme") && p.contains("Assignee: gemini")
+    assert p.contains("Support dark palette.") && p.contains("- [x] Palette loads") && p.contains("- [ ] Tests pass")
+}
+
+test "board_dir is deterministic and separates distinct projects with the same folder name" {
+    let a = board_dir("/cfg/kanban", "C:\\work\\alpha\\app\\")
+    let a2 = board_dir("/cfg/kanban/", "c:/work/alpha/app")
+    let b = board_dir("/cfg/kanban", "C:/work/beta/app")
+    assert a == a2 && a != b && a.starts_with("/cfg/kanban/app-") && b.starts_with("/cfg/kanban/app-")
+}
+
+test "ops left by agent tools are peeked immediately and compacted into board.json by take_ops" {
+    provide { std.sys.MemFs } {
+        let dir = "/cfg/kanban/proj-1"
+        let b = Board.fresh()
+        assert save(dir, b)
+        leave_op(dir, 1000, Op { kind: "create", at: 10, title: .Some("From agent"), channel: "todo", exit_criteria: ["Check A"] })?
+        leave_op(dir, 1000, Op { kind: "comment", at: 11, item_id: 1, text: "Started work" })?
+        // Disk board.json still untouched until plugin calls take_ops.
+        let raw = load(dir)
+        assert raw.items.is_empty()
+        // Peek sees both ops immediately without removing them.
+        raw.peek_ops(dir)
+        assert raw.items.len() == 1 && raw.items[0].title == "From agent" && raw.items[0].comments.len() == 1
+        // Plugin compacts ops into board.json.
+        let live = load(dir)
+        assert live.take_ops(dir) && !live.take_ops(dir)
+        assert save(dir, live)
+        let saved = load(dir)
+        assert saved.items.len() == 1 && saved.items[0].comments[0].author == "agent"
+    }
+}
+
+test "panel_of groups items under channel headings with counts" {
+    let b = Board.fresh()
+    let _ = b.add_item(Draft { title: "Idea one", channel: "idea" }, 10)?
+    let _ = b.add_item(Draft { title: "Todo one", channel: "todo", priority: "urgent" }, 11)?
+    let act = panel_of(b)
+    assert act.verb == "panel" && act.id == "kanban" && act.badge == "2"
+    let headings: u64 = 0
+    let found_todo = false
+    for r in act.rows {
+        if r.heading { headings += 1 }
+        if r.text == "Todo one" && r.mark == "!!" { found_todo = true }
+    }
+    assert headings == 4 && found_todo
+}
+
+test "board_page builds a columns block with cards and quick move buttons" {
+    let b = Board.fresh()
+    let _ = b.add_item(Draft { title: "Build UI", channel: "todo", priority: "high", tags: ["ui"], exit_criteria: ["Done"] }, 10)?
+    let blocks = board_page(b, "", "", "")
+    let col_block: Option<page.Block> = .None
+    for blk in blocks { if blk.kind == "columns" { col_block = .Some(blk.clone()) } }
+    assert col_block is .Some(cb) && cb.columns.len() == 4 && cb.columns[1].cards.len() == 1
+    let cb = col_block ?? page.Block { kind: "columns" }
+    let card = cb.columns[1].cards[0].clone()
+    assert card.title == "Build UI" && card.run == "kanban.item" && card.arg == "1"
+    assert (card.buttons.any { x => x.run == "kanban.move" }) && (card.buttons.any { x => x.run == "kanban.start-agent" })
+}
+
+test "item_page renders checkable exit criteria, comments, and a start agent action" {
+    let b = Board.fresh()
+    let id = b.add_item(Draft { title: "Fix bug", description: "Details here", exit_criteria: ["Repro fixed"] }, 10)?
+    let _ = b.add_comment(id, "user", "Check edge case", 12)?
+    let blocks = item_page(b, b.items[0], .Comment, "")
+    assert (blocks[0].buttons.any { x => x.run == "kanban.start-agent" && x.arg == "1" })
+    assert (blocks.any { blk => blk.kind == "item" && blk.mark == "[ ]" && blk.spans[0].run == "kanban.toggle-criterion" })
+    assert (blocks.any { blk => blk.kind == "note" && blk.spans.len() >= 2 && blk.spans[1].text.contains("Check edge case") })
+}
+
+test "plugin serve loop handles create, move with done-gate rejection, toggle criterion, launch agent, and channel customization" {
+    provide { std.sys.MemFs } {
+        let s = State { now: 100 }
+        let start_acts = s.hear(hemogen_plugin.Event { on: "start", home: "/cfg/kanban", root: "/work/app" })
+        assert (start_acts.any { a => a.verb == "panel" && a.id == "kanban" })
+        assert (start_acts.any { a => a.verb == "command" && a.id == "kanban.open" })
+
+        let _ = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.open" })
+        let _ = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.quick-add", arg: "Ship v1\nFull details" })
+        assert s.board.items.len() == 1 && s.board.items[0].title == "Ship v1"
+
+        // Add criterion via item edit mode, then verify done-gate blocks move until toggled.
+        let _ = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.item-mode", arg: "1\ncriterion" })
+        let _ = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.item-submit/1/criterion/1", arg: "All tests pass" })
+        assert s.board.items[0].exit_criteria.len() == 1
+        let blocked = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.move", arg: "1\ndone" })
+        assert s.board.items[0].channel == "todo" && (blocked.any { a => a.verb == "note" && a.text.contains("unchecked") })
+
+        // Toggle criterion, then move to done succeeds.
+        let cid = s.board.items[0].exit_criteria[0].id
+        let _ = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.toggle-criterion", arg: "1\n$cid" })
+        let _ = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.move", arg: "1\ndone" })
+        assert s.board.items[0].channel == "done"
+
+        // Launch agent emits agents.new with pre-filled prompt.
+        let launch = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.start-agent", arg: "1" })
+        assert launch.len() == 1 && launch[0].verb == "run" && launch[0].run == "agents.new" && launch[0].arg.contains("Ship v1")
+
+        // Customize channels: add a new channel.
+        let _ = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.channel-submit/add/0", arg: "Blocked" })
+        assert s.board.find_channel("blocked") is .Some(_)
+    }
+}

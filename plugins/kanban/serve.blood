@@ -1,0 +1,446 @@
+/// The Kanban plugin process: keeps the project's board in sync with agent tool ops and handles all UI commands.
+namespace hemogen.kanban
+
+/// Live state of the Kanban plugin for one open project.
+pub struct State {
+    /// `<config>/kanban` from the IDE's `start` event.
+    pub home: str = ""
+    /// The open project's root folder.
+    pub root: str = ""
+    /// Per-project storage folder returned by `board_dir(home, root)`.
+    pub folder: str = ""
+    pub board: Board = Board {}
+    /// Current Unix time in seconds.
+    pub now: i64 = 0
+    pub board_open: bool = false
+    pub channels_open: bool = false
+    /// Channel id targeted by the board tab's quick-add input box.
+    pub add_channel: str = ""
+    pub filter_priority: str = ""
+    pub filter_tag: str = ""
+    /// Transient error or status message shown on the active Kanban page.
+    pub notice: str = ""
+    /// Item ids whose detail tabs have been opened.
+    pub open_items: Vec<u64> = []
+    /// Active bottom-box editing mode for each item tab.
+    pub modes: Map<u64, EditMode> = Map.new()
+    /// Revision counter per item tab so switching edit mode reloads the box text.
+    pub item_revs: Map<u64, u64> = Map.new()
+    pub channel_mode: ChannelMode = .Add
+    pub channel_rev: u64 = 0
+}
+
+/// Run the Kanban plugin loop over stdio until the IDE closes it.
+pub fn serve() needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let port = hemogen_plugin.Port.new()
+    let s = State {}
+    while port.next() is .Some(e) {
+        s.now = std.time.wall_ns() / 1_000_000_000
+        for a in s.hear(e) { hemogen_plugin.send(a) }
+    }
+}
+
+priv fn commands() -> Vec<hemogen_plugin.Act> {
+    [
+        hemogen_plugin.Act { verb: "command", id: "kanban.open", title: "Open Kanban board", keys: "Ctrl+Shift+K", menu: "Kanban" }
+        hemogen_plugin.Act { verb: "command", id: "kanban.channels", title: "Customize Kanban channels", menu: "Kanban" }
+    ]
+}
+
+priv fn note(text: str) -> hemogen_plugin.Act { hemogen_plugin.Act { verb: "note", text: text.clone() } }
+
+priv fn State.mode_of(s: State, id: u64) -> EditMode { s.modes.get(id) ?? .Comment }
+
+priv fn State.rev_of(s: State, id: u64) -> u64 { s.item_revs.get(id) ?? 0 }
+
+priv fn State.bump_item_rev(mut s: State, id: u64) {
+    let next = s.rev_of(id) + 1
+    let _ = s.item_revs.insert(id, next)
+}
+
+priv fn State.board_tab(s: State, verb: str) -> hemogen_plugin.Act {
+    hemogen_plugin.Act {
+        verb: verb.clone()
+        id: "kanban-board"
+        title: "Kanban"
+        blocks: board_page(s.board, s.filter_priority, s.filter_tag, s.notice)
+        field: .Some(board_field(s.board, s.add_channel))
+    }
+}
+
+priv fn State.channels_tab(s: State, verb: str) -> hemogen_plugin.Act {
+    hemogen_plugin.Act {
+        verb: verb.clone()
+        id: "kanban-channels"
+        title: "Kanban channels"
+        blocks: channels_page(s.board, s.channel_mode, s.notice)
+        field: .Some(channels_field(s.board, s.channel_mode, s.channel_rev))
+    }
+}
+
+priv fn State.item_tab(s: State, id: u64, verb: str) -> Option<hemogen_plugin.Act> {
+    let ii = s.board.find_item(id) ?? return .None
+    let item: view Item = s.board.items[ii]
+    let mode = s.mode_of(id)
+    let rev = s.rev_of(id)
+    .Some(hemogen_plugin.Act {
+        verb: verb.clone()
+        id: "kanban-item-$id"
+        title: "#$id ${item.title}"
+        blocks: item_page(s.board, item, mode, s.notice)
+        field: .Some(item_field(item, mode, rev))
+    })
+}
+
+priv fn State.redraw_all(s: State, mut out: Vec<hemogen_plugin.Act>) {
+    out.push(panel_of(s.board))
+    if s.board_open { out.push(s.board_tab("refresh")) }
+    if s.channels_open { out.push(s.channels_tab("refresh")) }
+    for id in s.open_items {
+        if s.item_tab(id, "refresh") is .Some(a) { out.push(a) }
+    }
+}
+
+priv fn State.sync_ops(mut s: State) -> bool needs { std.sys.Fs } {
+    if s.folder.is_empty() { return false }
+    if s.board.take_ops(s.folder) {
+        let _ = save(s.folder, s.board)
+        return true
+    }
+    false
+}
+
+priv fn State.persist(mut s: State, mut out: Vec<hemogen_plugin.Act>) needs { std.sys.Fs } {
+    let _ = save(s.folder, s.board)
+    s.redraw_all(mut out)
+}
+
+priv fn parse_mode(name: str) -> EditMode {
+    match name {
+        "title" => .Title
+        "description" => .Description
+        "tags" => .Tags
+        "assignee" => .Assignee
+        "criterion" => .AddCriterion
+        _ => .Comment
+    }
+}
+
+priv fn split_tags(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.replace("\n", ",").split(",") {
+        let t = part.trim()
+        if !t.is_empty() { out.push(move t) }
+    }
+    out
+}
+
+/// Handle one IDE event and return the plugin actions to send back.
+pub fn State.hear(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs } {
+    match e.on {
+        "start" => {
+            s.home = e.home.replace("\\", "/")
+            s.root = e.root.replace("\\", "/")
+            s.folder = if !s.home.is_empty() && !s.root.is_empty() { board_dir(s.home, s.root) } else { "" }
+            s.board = load(s.folder)
+            if s.board.take_ops(s.folder) { let _ = save(s.folder, s.board) }
+            let out = commands()
+            out.push(hemogen_plugin.Act { verb: "tick" })
+            out.push(panel_of(s.board))
+            out
+        }
+        "tick" | "focus" => {
+            let out: Vec<hemogen_plugin.Act> = []
+            if s.sync_ops() { s.redraw_all(mut out) }
+            out
+        }
+        "run" => s.obey(e)
+        _ => []
+    }
+}
+
+priv fn State.obey(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.Act> needs { std.sys.Fs } {
+    let out: Vec<hemogen_plugin.Act> = []
+    // Pull in any agent ops before acting on user commands so edits don't race.
+    let _ = s.sync_ops()
+    s.notice = ""
+
+    if e.run.starts_with("kanban.item-submit/") {
+        let segs = e.run.split("/")
+        if segs.len() < 3 { return out }
+        let id = (try std.num.parse_u64(segs[1])).ok() ?? return out
+        let mode = parse_mode(segs[2])
+        let res: Result<(), Reject> = match mode {
+            .Comment => try {
+                let _ = s.board.add_comment(id, "user", e.arg, s.now)?
+            }
+            .Title => try { s.board.update_item(id, Patch { title: .Some(e.arg.clone()) }, s.now)? }
+            .Description => try { s.board.update_item(id, Patch { description: .Some(e.arg.clone()) }, s.now)? }
+            .Tags => try { s.board.update_item(id, Patch { tags: .Some(split_tags(e.arg)) }, s.now)? }
+            .Assignee => try { s.board.update_item(id, Patch { assignee: .Some(e.arg.clone()) }, s.now)? }
+            .AddCriterion => try {
+                let added: u64 = 0
+                for line in e.arg.split("\n") {
+                    let t = line.trim()
+                    if t.is_empty() { continue }
+                    let _ = s.board.add_criterion(id, t, s.now)?
+                    added += 1
+                }
+                if added == 0 { fail Reject.EmptyText }
+            }
+        }
+        match res {
+            .Ok(_) => {
+                let _ = s.modes.insert(id, .Comment)
+                s.bump_item_rev(id)
+                out.push(hemogen_plugin.Act { verb: "clear", id: "kanban-item-$id" })
+                s.persist(mut out)
+            }
+            .Err(r) => {
+                s.notice = r.say()
+                out.push(note(s.notice))
+                s.redraw_all(mut out)
+            }
+        }
+        return out
+    }
+
+    if e.run.starts_with("kanban.item-cancel/") {
+        let id = (try std.num.parse_u64(e.run[19..e.run.len()])).ok() ?? return out
+        let _ = s.modes.insert(id, .Comment)
+        s.bump_item_rev(id)
+        if s.item_tab(id, "refresh") is .Some(a) { out.push(a) }
+        return out
+    }
+
+    if e.run.starts_with("kanban.channel-submit/") {
+        let segs = e.run.split("/")
+        if segs.len() < 2 { return out }
+        let res: Result<(), Reject> = if segs[1] == "rename" && segs.len() >= 3 {
+            try { s.board.rename_channel(segs[2], e.arg)? }
+        } else {
+            try { let _ = s.board.add_channel(e.arg, "accent", false)? }
+        }
+        match res {
+            .Ok(_) => {
+                s.channel_mode = .Add
+                s.channel_rev += 1
+                out.push(hemogen_plugin.Act { verb: "clear", id: "kanban-channels" })
+                s.persist(mut out)
+            }
+            .Err(r) => {
+                s.notice = r.say()
+                out.push(note(s.notice))
+                s.redraw_all(mut out)
+            }
+        }
+        return out
+    }
+
+    let parts = e.arg.split("\n")
+    let first = if parts.is_empty() { "" } else { parts[0].clone() }
+    let second = if parts.len() > 1 { parts[1].clone() } else { "" }
+
+    match e.run {
+        "kanban.open" => {
+            s.board_open = true
+            out.push(s.board_tab("show"))
+        }
+        "kanban.channels" => {
+            s.channels_open = true
+            out.push(s.channels_tab("show"))
+        }
+        "kanban.item" => {
+            let id = (try std.num.parse_u64(first)).ok() ?? return out
+            if !s.open_items.contains(id) { s.open_items.push(id) }
+            if s.item_tab(id, "show") is .Some(a) { out.push(a) } else { out.push(note("There's no item #$id.")) }
+        }
+        "kanban.quick-add-to" => {
+            if s.board.find_channel(first) is .Some(_) { s.add_channel = first.clone() }
+            s.board_open = true
+            out.push(s.board_tab("show"))
+        }
+        "kanban.quick-add" => {
+            let raw = e.arg.trim()
+            if raw.is_empty() { return out }
+            let cut = (try raw.find("\n")).ok()
+            let title = if cut is .Some(k) { raw[0..k].clone() } else { raw.clone() }
+            let desc = if cut is .Some(k) { raw[(k + 1)..raw.len()].clone() } else { "" }
+            match (try s.board.add_item(Draft { title, channel: s.add_channel.clone(), description: desc }, s.now)) {
+                .Ok(id) => {
+                    out.push(hemogen_plugin.Act { verb: "clear", id: "kanban-board" })
+                    out.push(note("Added #$id"))
+                    s.persist(mut out)
+                }
+                .Err(r) => {
+                    s.notice = r.say()
+                    out.push(note(s.notice))
+                    s.redraw_all(mut out)
+                }
+            }
+        }
+        "kanban.filter-priority" => {
+            s.filter_priority = first.clone()
+            if first.is_empty() { s.filter_tag = "" }
+            s.board_open = true
+            out.push(s.board_tab("show"))
+        }
+        "kanban.filter-tag" => {
+            s.filter_tag = first.clone()
+            s.board_open = true
+            out.push(s.board_tab("show"))
+        }
+        "kanban.move" => {
+            let id = (try std.num.parse_u64(first)).ok() ?? return out
+            match (try s.board.move_item(id, second, s.now)) {
+                .Ok(_) => s.persist(mut out)
+                .Err(r) => {
+                    s.notice = r.say()
+                    out.push(note(s.notice))
+                    s.redraw_all(mut out)
+                }
+            }
+        }
+        "kanban.priority" => {
+            let id = (try std.num.parse_u64(first)).ok() ?? return out
+            match (try s.board.update_item(id, Patch { priority: .Some(second) }, s.now)) {
+                .Ok(_) => s.persist(mut out)
+                .Err(r) => {
+                    s.notice = r.say()
+                    out.push(note(s.notice))
+                    s.redraw_all(mut out)
+                }
+            }
+        }
+        "kanban.toggle-criterion" => {
+            let id = (try std.num.parse_u64(first)).ok() ?? return out
+            let cid = (try std.num.parse_u64(second)).ok() ?? return out
+            let ii = s.board.find_item(id) ?? return out
+            let cur = false
+            for c in s.board.items[ii].exit_criteria { if c.id == cid { cur = c.done } }
+            match (try s.board.set_criterion(id, cid, !cur, s.now)) {
+                .Ok(_) => s.persist(mut out)
+                .Err(r) => {
+                    s.notice = r.say()
+                    out.push(note(s.notice))
+                    s.redraw_all(mut out)
+                }
+            }
+        }
+        "kanban.remove-criterion" => {
+            let id = (try std.num.parse_u64(first)).ok() ?? return out
+            let cid = (try std.num.parse_u64(second)).ok() ?? return out
+            match (try s.board.remove_criterion(id, cid, s.now)) {
+                .Ok(_) => s.persist(mut out)
+                .Err(r) => {
+                    s.notice = r.say()
+                    out.push(note(s.notice))
+                    s.redraw_all(mut out)
+                }
+            }
+        }
+        "kanban.delete" => {
+            let id = (try std.num.parse_u64(first)).ok() ?? return out
+            match (try s.board.delete_item(id)) {
+                .Ok(_) => {
+                    s.open_items.retain { x => x != id }
+                    let _ = s.modes.remove(id)
+                    let _ = s.item_revs.remove(id)
+                    out.push(hemogen_plugin.Act { verb: "close", id: "kanban-item-$id" })
+                    out.push(note("Deleted #$id"))
+                    s.persist(mut out)
+                }
+                .Err(r) => {
+                    s.notice = r.say()
+                    out.push(note(s.notice))
+                    s.redraw_all(mut out)
+                }
+            }
+        }
+        "kanban.start-agent" => {
+            let id = (try std.num.parse_u64(first)).ok() ?? return out
+            let ii = s.board.find_item(id) ?? return out
+            let prompt = s.board.items[ii].agent_prompt()
+            out.push(hemogen_plugin.Act { verb: "run", run: "agents.new", arg: move prompt })
+        }
+        "kanban.item-mode" => {
+            let id = (try std.num.parse_u64(first)).ok() ?? return out
+            let mode = parse_mode(second)
+            let _ = s.modes.insert(id, mode)
+            s.bump_item_rev(id)
+            if !s.open_items.contains(id) { s.open_items.push(id) }
+            if s.item_tab(id, "show") is .Some(a) { out.push(a) }
+        }
+        "kanban.channel-move" => {
+            let ci = s.board.find_channel(first) ?? return out
+            let to = if second == "up" { if ci > 0 { ci - 1 } else { 0 } } else { ci + 1 }
+            match (try s.board.move_channel(first, to)) {
+                .Ok(_) => s.persist(mut out)
+                .Err(r) => {
+                    s.notice = r.say()
+                    out.push(note(s.notice))
+                    s.redraw_all(mut out)
+                }
+            }
+        }
+        "kanban.channel-tone" => {
+            match (try s.board.set_channel_tone(first, second)) {
+                .Ok(_) => s.persist(mut out)
+                .Err(r) => {
+                    s.notice = r.say()
+                    out.push(note(s.notice))
+                    s.redraw_all(mut out)
+                }
+            }
+        }
+        "kanban.channel-done" => {
+            let ci = s.board.find_channel(first) ?? return out
+            let next = !s.board.channels[ci].done
+            match (try s.board.set_channel_done(first, next)) {
+                .Ok(_) => s.persist(mut out)
+                .Err(r) => {
+                    s.notice = r.say()
+                    out.push(note(s.notice))
+                    s.redraw_all(mut out)
+                }
+            }
+        }
+        "kanban.channel-rename-mode" => {
+            if s.board.find_channel(first) is .Some(_) {
+                s.channel_mode = .Rename(first.clone())
+                s.channel_rev += 1
+                s.channels_open = true
+                out.push(s.channels_tab("show"))
+            }
+        }
+        "kanban.channel-cancel" => {
+            s.channel_mode = .Add
+            s.channel_rev += 1
+            if s.channels_open { out.push(s.channels_tab("refresh")) }
+        }
+        "kanban.channel-remove" => {
+            match (try s.board.remove_channel(first, "")) {
+                .Ok(_) => {
+                    if s.channel_mode == .Rename(first) {
+                        s.channel_mode = .Add
+                        s.channel_rev += 1
+                    }
+                    s.persist(mut out)
+                }
+                .Err(r) => {
+                    s.notice = r.say()
+                    out.push(note(s.notice))
+                    s.redraw_all(mut out)
+                }
+            }
+        }
+        "kanban.channel-reset" => {
+            s.board.reset_channels()
+            s.channel_mode = .Add
+            s.channel_rev += 1
+            s.persist(mut out)
+        }
+        _ => {}
+    }
+    out
+}

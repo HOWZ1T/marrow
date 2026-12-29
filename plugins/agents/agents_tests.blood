@@ -375,3 +375,18 @@ test "Gemini is found where Google puts it, even before that's on the PATH" {
     // Any of the shells a terminal may open takes it: no dollar signs, and the pipe is in quotes.
     assert from_google(true).starts_with("powershell ") && from_google(true).ends_with("| iex\"") && !from_google(true).contains("$$")
 }
+
+test "agents.new pre-fills the task box when given a prompt argument" {
+    provide { std.sys.MemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let s = State { config: "/cfg", home: "/cfg/agents", store: "/cfg/review", root: "/work/app" }
+        let acts = s.hear(hemogen_plugin.Event { on: "run", run: "agents.new", arg: "Work on Kanban item #3: Add board", projects: ["/work/app"] })
+        let shown: Option<hemogen_plugin.Act> = .None
+        for a in acts { if a.verb == "show" && a.id == "agent-new" { shown = .Some(a.clone()) } }
+        assert shown is .Some(tab) && tab.field is .Some(f) && f.text == "Work on Kanban item #3: Add board" && f.run == "agents.start/1"
+        // Opening New agent with no argument clears the pre-filled prompt and bumps the box run so the box resets.
+        let plain = s.hear(hemogen_plugin.Event { on: "run", run: "agents.new", projects: ["/work/app"] })
+        let shown2: Option<hemogen_plugin.Act> = .None
+        for a in plain { if a.verb == "show" && a.id == "agent-new" { shown2 = .Some(a.clone()) } }
+        assert shown2 is .Some(tab2) && tab2.field is .Some(f2) && f2.text.is_empty() && f2.run == "agents.start/2"
+    }
+}

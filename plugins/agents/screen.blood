@@ -354,6 +354,10 @@ pub struct Form {
     known: Known = Known {}
     picks: Map<str, str> = Map.new()
     looking: bool = false
+    /// Pre-filled task prompt when opened from another plugin, such as a Kanban card.
+    prompt: str = ""
+    /// Incremented whenever `prompt` is replaced so the box reloads its initial text.
+    draft: u64 = 0
 }
 
 fn Form.chosen(f: Form) -> Option<u64> {
@@ -392,5 +396,6 @@ fn form_page(f: Form) -> Vec<page.Block> {
 fn form_field(f: Form, told: Told, now: i64) -> hemogen_plugin.Field {
     let model: str = ""
     for s in f.known.with(f.known.wishes(f.picks)) { if role_of(s) == "model" { model = "${s.now} ${name_of(s)}" } }
-    hemogen_plugin.Field { hint: "What should it do?", run: "agents.start", label: "Start", busy: !f.busy.is_empty(), tools: tools_of(f.known.with(f.known.wishes(f.picks)), "agents.wish", "new"), meters: if f.looking && f.known.offers.is_empty() { [hemogen_plugin.Meter { label: "Asking which models it has" }] } else { limit_meters(told, model, now) } }
+    let run = if f.draft == 0 { "agents.start" } else { "agents.start/${f.draft}" }
+    hemogen_plugin.Field { hint: "What should it do?", run, label: "Start", text: f.prompt.clone(), busy: !f.busy.is_empty(), tools: tools_of(f.known.with(f.known.wishes(f.picks)), "agents.wish", "new"), meters: if f.looking && f.known.offers.is_empty() { [hemogen_plugin.Meter { label: "Asking which models it has" }] } else { limit_meters(told, model, now) } }
 }

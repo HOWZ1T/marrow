@@ -1,0 +1,57 @@
+namespace pageview
+
+test "columns_grid fits columns side by side when wide and wraps when narrow" {
+    let (per4, w4) = columns_grid(4, 1000.0)
+    assert per4 == 4 && w4 >= COL_MIN
+    let (per2, w2) = columns_grid(4, 500.0)
+    assert per2 == 2 && w2 >= COL_MIN
+    let (per1, w1) = columns_grid(4, 200.0)
+    assert per1 == 1 && w1 >= 120.0
+    let (per_few, _) = columns_grid(2, 1200.0)
+    assert per_few == 2
+}
+
+test "paint_columns registers card button hits before the card body hit" {
+    let blocks: Vec<page.Block> = [
+        page.Block {
+            kind: "columns"
+            columns: [
+                page.Column {
+                    title: "Todo"
+                    badge: "1"
+                    tone: "accent"
+                    buttons: [page.Span { text: "+", run: "kanban.quick-add-to", arg: "todo" }]
+                    cards: [
+                        page.Card {
+                            title: "Build board"
+                            spans: [page.Span { text: "#ui" }]
+                            badge: "#1"
+                            run: "kanban.item"
+                            arg: "1"
+                            buttons: [page.Span { text: "->", run: "kanban.move", arg: "1\nin-progress" }]
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+    let scene = ui.Scene.open<u64>(128, 900.0, 600.0)
+    let shell = ui.FakeShell {}
+    let hits_box = Mutex.new(Vec.new<Hit>())
+    let pal = look.Palette.dark()
+    let _ = scene.step_with(0u64, mut shell, ui.OutlineText {}, { _, mut v =>
+        let l = lay_page("t", blocks, 0.0, "", pal, 900.0, 600.0, mut v)
+        hits_box.with { mut g => g = l.hits.clone() }
+    })
+    let hits = Mutex.into_inner(move hits_box)
+    let btn_i: Option<u64> = .None
+    let card_i: Option<u64> = .None
+    for i in 0..hits.len() {
+        if hits[i].run == "kanban.move" { btn_i = .Some(i) }
+        if hits[i].run == "kanban.item" { card_i = .Some(i) }
+    }
+    assert btn_i is .Some(bi) && card_i is .Some(ci) && bi < ci
+    let bi = btn_i ?? 0
+    let pressed = hit_at(hits, hits[bi].x + 2.0, hits[bi].y + 2.0)
+    assert pressed is .Some(.Run { run: "kanban.move", .. })
+}

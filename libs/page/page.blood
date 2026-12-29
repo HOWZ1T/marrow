@@ -51,6 +51,41 @@ pub struct DiffLine {
     @std.Json(omit_empty: true) pub links: Vec<Span> = []
 }
 
+/// One card inside a column of a `columns` block.
+@derive(std.Json)
+pub struct Card {
+    /// The card's title.
+    pub title: str
+    /// Optional detail below the title, such as a summary, tags or assignee.
+    @std.Json(omit_empty: true) pub spans: Vec<Span> = []
+    /// Color of the bar down its left edge. See `Block.tone`.
+    @std.Json(omit_empty: true) pub tone: str = ""
+    /// Short label at its top right, such as a priority or progress count.
+    @std.Json(omit_empty: true) pub badge: str = ""
+    /// What pressing the card itself does.
+    @std.Json(omit_empty: true) pub run: str = ""
+    @std.Json(omit_empty: true) pub arg: str = ""
+    /// What to say when the pointer rests on the card.
+    @std.Json(omit_empty: true) pub tip: str = ""
+    /// Small action buttons along its foot.
+    @std.Json(omit_empty: true) pub buttons: Vec<Span> = []
+}
+
+/// One column of a `columns` block.
+@derive(std.Json)
+pub struct Column {
+    pub title: str
+    /// Short label beside the title, such as the card count.
+    @std.Json(omit_empty: true) pub badge: str = ""
+    /// Color of the column's marker. See `Block.tone`.
+    @std.Json(omit_empty: true) pub tone: str = ""
+    /// Shown when the column has no cards.
+    @std.Json(omit_empty: true) pub empty: str = ""
+    /// Small buttons at the right end of the column's header.
+    @std.Json(omit_empty: true) pub buttons: Vec<Span> = []
+    @std.Json(omit_empty: true) pub cards: Vec<Card> = []
+}
+
 /// A piece of a page, one under the other.
 ///
 /// | `kind` | Shows | Fields |
@@ -67,8 +102,9 @@ pub struct DiffLine {
 /// | `said` | something a person said, set apart | `spans` |
 /// | `note` | a remark beside the code, and what was said back | `spans`, `tone` for the line down its side, `buttons`, `id` |
 /// | `step` | one thing that was done, in a line | `spans`, `mark` for a symbol, `tone` for its color, `run` and `arg` for a press on it, `open` for an arrow |
+/// | `columns` | side-by-side columns of cards | `columns` |
 ///
-/// A page with a `diff`, or with buttons beside a heading, is as wide as its window. Any other keeps to a width
+/// A page with a `diff`, `columns`, or buttons beside a heading, is as wide as its window. Any other keeps to a width
 /// that reads well.
 @derive(std.Json)
 pub struct Block {
@@ -97,6 +133,8 @@ pub struct Block {
     /// A step or a note that's going on right now. It moves.
     pub live: bool = false
     pub share: f32 = 0.0
+    /// Side-by-side columns of cards, for a `columns` block.
+    @std.Json(omit_empty: true) pub columns: Vec<Column> = []
 }
 
 /// A page's words without their styles.
@@ -106,13 +144,26 @@ pub fn plain(spans: Vec<Span>) -> str {
     out
 }
 
-/// Change every link on the page, table cells included. `f` gets the old `run` and `arg` and returns the new
+/// Change every link on the page, table cells and columns included. `f` gets the old `run` and `arg` and returns the new
 /// ones. An empty `run` makes it plain text.
 pub fn relink(mut blocks: Vec<Block>, f: |str, str| -> (str, str)) {
     for i in 0..blocks.len() {
         relink_spans(mut blocks[i].spans, f)
+        relink_spans(mut blocks[i].buttons, f)
         for r in 0..blocks[i].rows.len() {
             for c in 0..blocks[i].rows[r].cells.len() { relink_spans(mut blocks[i].rows[r].cells[c].spans, f) }
+        }
+        for c in 0..blocks[i].columns.len() {
+            relink_spans(mut blocks[i].columns[c].buttons, f)
+            for k in 0..blocks[i].columns[c].cards.len() {
+                relink_spans(mut blocks[i].columns[c].cards[k].spans, f)
+                relink_spans(mut blocks[i].columns[c].cards[k].buttons, f)
+                if !blocks[i].columns[c].cards[k].run.is_empty() {
+                    let (run, arg) = f(blocks[i].columns[c].cards[k].run, blocks[i].columns[c].cards[k].arg)
+                    blocks[i].columns[c].cards[k].arg = if run.is_empty() { "" } else { move arg }
+                    blocks[i].columns[c].cards[k].run = move run
+                }
+            }
         }
     }
 }

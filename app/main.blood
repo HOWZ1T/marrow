@@ -67,7 +67,7 @@ fn seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000
 fn plan_plugins(mut a: App) needs { std.sys.Fs, std.sys.Process } {
     let me = std.sys.Process.self_path() ?? ""
     let list: Vec<Plugin> = []
-    if !me.is_empty() { for n in ["git", "markdown", "agents", "review", "coverage"] { list.push(Plugin { name: n.clone(), folder: if a.config.is_empty() { "" } else { std.path.join(a.config, n) }, run: [me.clone(), "--plugin", n.clone()] }) } }
+    if !me.is_empty() { for n in ["git", "markdown", "agents", "review", "coverage", "kanban"] { list.push(Plugin { name: n.clone(), folder: if a.config.is_empty() { "" } else { std.path.join(a.config, n) }, run: [me.clone(), "--plugin", n.clone()] }) } }
     let (found, themes) = find_plugins(a.config)
     list.append_move(move found)
     for i in 0..list.len() { if a.settings.off.contains(list[i].name) { list[i].on = false } }
@@ -517,10 +517,11 @@ pub fn main() -> u8 {
             if args[1] == "agents" { hemogen.agents.serve() }
             if args[1] == "review" { hemogen.review.serve() }
             if args[1] == "coverage" { hemogen.coverage.serve() }
+            if args[1] == "kanban" { hemogen.kanban.serve() }
             return 0
         }
         if args.len() > 0 && args[0] == "--tools" {
-            hemogen.tools.serve(args[1..args.len()].to_vec())
+            hemogen.tools.serve_in(args[1..args.len()].to_vec(), config_dir())
             return 0
         }
         let o = Options.read(args)

@@ -30,3 +30,40 @@ test "the README's example works" {
     let json = std.json.encode(p[1])
     assert page.plain(p[1].spans) == "See the site"
 }
+
+test "columns and cards survive JSON and relink updates their links" {
+    let p: Vec<Block> = [
+        Block {
+            kind: "columns"
+            columns: [
+                Column {
+                    title: "Todo"
+                    badge: "1"
+                    tone: "accent"
+                    buttons: [link("add", "todo")]
+                    cards: [
+                        Card {
+                            title: "Ship it"
+                            spans: [link("tag", "v1"), Span { text: " plain" }]
+                            tone: "warn"
+                            badge: "#1"
+                            run: "open"
+                            arg: "1"
+                            buttons: [link("move", "done"), link("drop", "bad")]
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+    let json = std.json.encode(p[0])
+    assert json.contains("\"columns\"") && !json.contains("\"rows\"")
+    let back = std.json.decode<Block>(json)?
+    assert back.columns.len() == 1 && back.columns[0].cards[0].title == "Ship it" && back.columns[0].cards[0].badge == "#1"
+    relink(mut p, { run, arg => if arg == "bad" { ("", "") } else { ("x.$run", arg.clone()) } })
+    assert p[0].columns[0].buttons[0].run == "x.add"
+    assert p[0].columns[0].cards[0].run == "x.open" && p[0].columns[0].cards[0].arg == "1"
+    assert p[0].columns[0].cards[0].spans[0].run == "x.tag"
+    assert p[0].columns[0].cards[0].buttons[0].run == "x.move"
+    assert p[0].columns[0].cards[0].buttons[1].run == "" && p[0].columns[0].cards[0].buttons[1].arg == ""
+}

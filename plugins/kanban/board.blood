@@ -1,0 +1,445 @@
+/// Kanban board model: customizable channels, items with checkable exit criteria, priority, tags, assignee and comments.
+namespace hemogen.kanban
+
+/// Allowed priority values for an item, from lowest to highest.
+pub const PRIORITIES: [str; 4] = ["low", "medium", "high", "urgent"]
+
+/// Theme tones available for channels.
+pub const TONES: [str; 7] = ["muted", "accent", "call", "good", "warn", "bad", "kind"]
+
+/// One column on the Kanban board.
+@derive(std.Json)
+pub struct Channel {
+    /// Stable slug identifier, such as `idea`, `todo`, `in-progress`, or `done`.
+    pub id: str
+    /// Display title shown in the UI.
+    pub title: str
+    /// Optional theme tone for the channel marker.
+    @std.Json(omit_empty: true) pub tone: str = ""
+    /// When true, items cannot move into this channel while any exit criterion is unchecked.
+    pub done: bool = false
+}
+
+/// One checkable exit criterion on an item.
+@derive(std.Json)
+pub struct Criterion {
+    pub id: u64
+    pub text: str
+    pub done: bool = false
+}
+
+/// One timestamped note or comment on an item.
+@derive(std.Json)
+pub struct Comment {
+    pub id: u64
+    /// Who wrote it, such as `user` or an agent name.
+    pub author: str
+    pub text: str
+    /// Unix timestamp in seconds.
+    pub at: i64 = 0
+}
+
+/// One work item on the board.
+@derive(std.Json)
+pub struct Item {
+    pub id: u64
+    /// Identifier of the `Channel` this item currently belongs to.
+    pub channel: str
+    pub title: str
+    @std.Json(omit_empty: true) pub description: str = ""
+    /// One of `PRIORITIES`.
+    @std.Json(omit_empty: true) pub priority: str = "medium"
+    @std.Json(omit_empty: true) pub tags: Vec<str> = []
+    @std.Json(omit_empty: true) pub assignee: str = ""
+    @std.Json(omit_empty: true) pub exit_criteria: Vec<Criterion> = []
+    @std.Json(omit_empty: true) pub comments: Vec<Comment> = []
+    /// Unix timestamps in seconds.
+    pub created_at: i64 = 0
+    pub updated_at: i64 = 0
+}
+
+/// The complete Kanban board state for one project.
+@derive(std.Json)
+pub struct Board {
+    pub channels: Vec<Channel> = []
+    pub items: Vec<Item> = []
+    pub next_item: u64 = 1
+    pub next_criterion: u64 = 1
+    pub next_comment: u64 = 1
+}
+
+/// Inputs for creating a new item.
+pub struct Draft {
+    pub title: str = ""
+    /// Target channel id; defaults to `todo` or the first channel when empty.
+    pub channel: str = ""
+    pub description: str = ""
+    /// Priority name; defaults to `medium` when empty.
+    pub priority: str = ""
+    pub tags: Vec<str> = []
+    pub assignee: str = ""
+    /// Initial exit criteria texts, created unchecked.
+    pub exit_criteria: Vec<str> = []
+}
+
+/// Partial update for an existing item. `.None` leaves the field unchanged.
+pub struct Patch {
+    pub title: Option<str> = .None
+    pub description: Option<str> = .None
+    pub priority: Option<str> = .None
+    pub tags: Option<Vec<str>> = .None
+    pub assignee: Option<str> = .None
+}
+
+/// Why a board mutation was refused.
+@derive(Eq, Show)
+pub enum Reject {
+    EmptyTitle
+    BadPriority(str)
+    BadTone(str)
+    NoChannel(str)
+    ChannelExists(str)
+    LastChannel
+    NoItem(u64)
+    NoCriterion(u64)
+    EmptyText
+    /// Moving to a `done` channel while these exit criteria are still unchecked.
+    UnmetCriteria(Vec<str>)
+}
+
+/// Default channels for a new board: `idea`, `todo`, `in-progress`, and `done` (with `done: true`).
+pub fn default_channels() -> Vec<Channel> {
+    [
+        Channel { id: "idea", title: "Idea", tone: "muted", done: false }
+        Channel { id: "todo", title: "Todo", tone: "accent", done: false }
+        Channel { id: "in-progress", title: "In progress", tone: "call", done: false }
+        Channel { id: "done", title: "Done", tone: "good", done: true }
+    ]
+}
+
+/// A new empty board initialized with `default_channels()`.
+pub fn Board.fresh() -> Board { Board { channels: default_channels() } }
+
+/// Whether `p` is one of `PRIORITIES`.
+pub fn is_priority(p: str) -> bool {
+    for one in PRIORITIES { if one == p { return true } }
+    false
+}
+
+/// Whether `t` is empty or one of `TONES`.
+pub fn is_tone(t: str) -> bool {
+    if t.is_empty() { return true }
+    for one in TONES { if one == t { return true } }
+    false
+}
+
+/// Turn a channel title into a URL-safe lowercase slug identifier.
+pub fn slug(title: str) -> str {
+    let out: str = ""
+    for c in std.text.lower(title).chars() {
+        if out.len() >= 32 { break }
+        if c < 128 && std.text.is_ascii_alnum(c.to_u8()) { std.text.push_char(mut out, c) }
+        else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    while out.ends_with("-") { out = out[0..(out.len() - 1)].clone() }
+    if out.is_empty() { "channel" } else { out }
+}
+
+/// A human-readable explanation of why a mutation was refused.
+pub fn Reject.say(r: Reject) -> str {
+    match r {
+        .EmptyTitle => "Title can't be empty."
+        .BadPriority(p) => "Unknown priority `$p`. Use low, medium, high, or urgent."
+        .BadTone(t) => "Unknown tone `$t`."
+        .NoChannel(c) => "There's no channel called `$c`."
+        .ChannelExists(c) => "A channel with id `$c` already exists."
+        .LastChannel => "Can't remove the last channel on the board."
+        .NoItem(id) => "There's no item #$id."
+        .NoCriterion(id) => "There's no exit criterion #$id."
+        .EmptyText => "Text can't be empty."
+        .UnmetCriteria(list) => {
+            let out = "Can't move to Done while ${if list.len() == 1 { "an exit criterion is" } else { "${list.len()} exit criteria are" }} unchecked:"
+            for c in list { out.push("\n- [ ] $c") }
+            out
+        }
+    }
+}
+
+/// Find the index of a channel by its id.
+pub fn Board.find_channel(b: Board, id: str) -> Option<u64> {
+    for i in 0..b.channels.len() { if b.channels[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Find the index of an item by its id.
+pub fn Board.find_item(b: Board, id: u64) -> Option<u64> {
+    for i in 0..b.items.len() { if b.items[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// All items currently in `channel`, in board order.
+pub fn Board.in_channel(b: Board, channel: str) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for item in b.items { if item.channel == channel { out.push(item.clone()) } }
+    out
+}
+
+/// Texts of all unchecked exit criteria on `item`.
+pub fn Item.unchecked_criteria(item: Item) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in item.exit_criteria { if !c.done { out.push(c.text.clone()) } }
+    out
+}
+
+/// `(checked, total)` exit criteria count on `item`.
+pub fn Item.progress(item: Item) -> (u64, u64) {
+    let done: u64 = 0
+    for c in item.exit_criteria { if c.done { done += 1 } }
+    (done, item.exit_criteria.len())
+}
+
+/// Format an item's title, description, priority, tags, and exit criteria into a task prompt for launching an agent.
+pub fn Item.agent_prompt(item: Item) -> str {
+    let out = "Work on Kanban item #${item.id}: ${item.title}"
+    let meta: Vec<str> = []
+    if !item.priority.is_empty() { meta.push("Priority: ${item.priority}") }
+    if !item.assignee.is_empty() { meta.push("Assignee: ${item.assignee}") }
+    if !item.tags.is_empty() { meta.push("Tags: ${std.text.join(item.tags, ", ")}") }
+    if !meta.is_empty() { out.push("\n${std.text.join(meta, " | ")}") }
+    if !item.description.trim().is_empty() { out.push("\n\nDescription:\n${item.description.trim()}") }
+    if !item.exit_criteria.is_empty() {
+        out.push("\n\nExit criteria:")
+        for c in item.exit_criteria { out.push("\n- [${if c.done { "x" } else { " " }}] ${c.text}") }
+    }
+    out.push("\n\nUpdate item #${item.id} on the Kanban board as you make progress, check off each exit criterion once verified, and move it to Done when complete.")
+    out
+}
+
+priv fn clean_tags(tags: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in tags {
+        let t = raw.trim()
+        if !t.is_empty() && !out.contains(t) { out.push(move t) }
+    }
+    out
+}
+
+/// Create a new item from `draft` and return its assigned id.
+pub fn Board.add_item(mut b: Board, draft: Draft, now: i64) -> u64 fails { Reject } {
+    if b.channels.is_empty() { b.channels = default_channels() }
+    let title = draft.title.trim()
+    if title.is_empty() { fail Reject.EmptyTitle }
+    let pri = if draft.priority.trim().is_empty() { "medium" } else { std.text.lower(draft.priority.trim()) }
+    if !is_priority(pri) { fail Reject.BadPriority(pri) }
+    let ch_id = if draft.channel.trim().is_empty() {
+        if b.find_channel("todo") is .Some(_) { "todo" } else { b.channels[0].id.clone() }
+    } else { draft.channel.trim() }
+    let ci = b.find_channel(ch_id) ?? fail Reject.NoChannel(ch_id)
+    let criteria: Vec<Criterion> = []
+    let unmet: Vec<str> = []
+    for raw in draft.exit_criteria {
+        let text = raw.trim()
+        if text.is_empty() { continue }
+        unmet.push(text.clone())
+        criteria.push(Criterion { id: 0, text: move text, done: false })
+    }
+    if b.channels[ci].done && !unmet.is_empty() { fail Reject.UnmetCriteria(move unmet) }
+    for i in 0..criteria.len() {
+        criteria[i].id = b.next_criterion
+        b.next_criterion += 1
+    }
+    let id = b.next_item
+    b.next_item += 1
+    b.items.push(Item {
+        id
+        channel: b.channels[ci].id.clone()
+        title: move title
+        description: draft.description.trim()
+        priority: move pri
+        tags: clean_tags(draft.tags)
+        assignee: draft.assignee.trim()
+        exit_criteria: move criteria
+        comments: []
+        created_at: now
+        updated_at: now
+    })
+    id
+}
+
+/// Update fields of an existing item.
+pub fn Board.update_item(mut b: Board, id: u64, patch: Patch, now: i64) fails { Reject } {
+    let ii = b.find_item(id) ?? fail Reject.NoItem(id)
+    if patch.title is .Some(raw) {
+        let t = raw.trim()
+        if t.is_empty() { fail Reject.EmptyTitle }
+        b.items[ii].title = move t
+    }
+    if patch.priority is .Some(raw) {
+        let pri = std.text.lower(raw.trim())
+        if !is_priority(pri) { fail Reject.BadPriority(pri) }
+        b.items[ii].priority = move pri
+    }
+    if patch.description is .Some(raw) { b.items[ii].description = raw.trim() }
+    if patch.tags is .Some(raw) { b.items[ii].tags = clean_tags(raw) }
+    if patch.assignee is .Some(raw) { b.items[ii].assignee = raw.trim() }
+    b.items[ii].updated_at = now
+}
+
+/// Move an item to `channel`. Refuses with `Reject.UnmetCriteria` if the target channel has `done: true` and any exit criterion is unchecked.
+pub fn Board.move_item(mut b: Board, id: u64, channel: str, now: i64) fails { Reject } {
+    let ii = b.find_item(id) ?? fail Reject.NoItem(id)
+    let ch = channel.trim()
+    let ci = b.find_channel(ch) ?? fail Reject.NoChannel(ch)
+    if b.channels[ci].done {
+        let unmet = b.items[ii].unchecked_criteria()
+        if !unmet.is_empty() { fail Reject.UnmetCriteria(move unmet) }
+    }
+    b.items[ii].channel = b.channels[ci].id.clone()
+    b.items[ii].updated_at = now
+}
+
+/// Permanently remove an item from the board.
+pub fn Board.delete_item(mut b: Board, id: u64) fails { Reject } {
+    let ii = b.find_item(id) ?? fail Reject.NoItem(id)
+    let _ = try b.items.remove(ii)
+}
+
+/// Append an unchecked exit criterion to an item and return its id.
+pub fn Board.add_criterion(mut b: Board, item_id: u64, text: str, now: i64) -> u64 fails { Reject } {
+    let ii = b.find_item(item_id) ?? fail Reject.NoItem(item_id)
+    let t = text.trim()
+    if t.is_empty() { fail Reject.EmptyText }
+    let cid = b.next_criterion
+    b.next_criterion += 1
+    b.items[ii].exit_criteria.push(Criterion { id: cid, text: move t, done: false })
+    b.items[ii].updated_at = now
+    cid
+}
+
+/// Mark an exit criterion as checked or unchecked.
+pub fn Board.set_criterion(mut b: Board, item_id: u64, criterion_id: u64, done: bool, now: i64) fails { Reject } {
+    let ii = b.find_item(item_id) ?? fail Reject.NoItem(item_id)
+    for k in 0..b.items[ii].exit_criteria.len() {
+        if b.items[ii].exit_criteria[k].id == criterion_id {
+            b.items[ii].exit_criteria[k].done = done
+            b.items[ii].updated_at = now
+            return
+        }
+    }
+    fail Reject.NoCriterion(criterion_id)
+}
+
+/// Remove an exit criterion from an item.
+pub fn Board.remove_criterion(mut b: Board, item_id: u64, criterion_id: u64, now: i64) fails { Reject } {
+    let ii = b.find_item(item_id) ?? fail Reject.NoItem(item_id)
+    for k in 0..b.items[ii].exit_criteria.len() {
+        if b.items[ii].exit_criteria[k].id == criterion_id {
+            let _ = try b.items[ii].exit_criteria.remove(k)
+            b.items[ii].updated_at = now
+            return
+        }
+    }
+    fail Reject.NoCriterion(criterion_id)
+}
+
+/// Append a timestamped comment to an item and return its id.
+pub fn Board.add_comment(mut b: Board, item_id: u64, author: str, text: str, now: i64) -> u64 fails { Reject } {
+    let ii = b.find_item(item_id) ?? fail Reject.NoItem(item_id)
+    let t = text.trim()
+    if t.is_empty() { fail Reject.EmptyText }
+    let who = author.trim()
+    let cid = b.next_comment
+    b.next_comment += 1
+    b.items[ii].comments.push(Comment { id: cid, author: if who.is_empty() { "user" } else { move who }, text: move t, at: now })
+    b.items[ii].updated_at = now
+    cid
+}
+
+/// Add a custom channel at the end of the board.
+pub fn Board.add_channel(mut b: Board, title: str, tone: str, done: bool) -> Channel fails { Reject } {
+    let t = title.trim()
+    if t.is_empty() { fail Reject.EmptyTitle }
+    let tn = tone.trim()
+    if !is_tone(tn) { fail Reject.BadTone(tn) }
+    let id = slug(t)
+    if b.find_channel(id) is .Some(_) { fail Reject.ChannelExists(id) }
+    let ch = Channel { id, title: move t, tone: move tn, done }
+    b.channels.push(ch.clone())
+    ch
+}
+
+/// Rename a channel's display title (its stable `id` stays the same so items remain linked).
+pub fn Board.rename_channel(mut b: Board, id: str, title: str) fails { Reject } {
+    let ci = b.find_channel(id) ?? fail Reject.NoChannel(id.clone())
+    let t = title.trim()
+    if t.is_empty() { fail Reject.EmptyTitle }
+    b.channels[ci].title = move t
+}
+
+/// Change a channel's display tone.
+pub fn Board.set_channel_tone(mut b: Board, id: str, tone: str) fails { Reject } {
+    let ci = b.find_channel(id) ?? fail Reject.NoChannel(id.clone())
+    let tn = tone.trim()
+    if !is_tone(tn) { fail Reject.BadTone(tn) }
+    b.channels[ci].tone = move tn
+}
+
+/// Enable or disable exit-criteria gating (`done`) on a channel.
+pub fn Board.set_channel_done(mut b: Board, id: str, done: bool) fails { Reject } {
+    let ci = b.find_channel(id) ?? fail Reject.NoChannel(id.clone())
+    b.channels[ci].done = done
+}
+
+/// Reorder a channel to index `to` (clamped to the channel list bounds).
+pub fn Board.move_channel(mut b: Board, id: str, to: u64) fails { Reject } {
+    let ci = b.find_channel(id) ?? fail Reject.NoChannel(id.clone())
+    if b.channels.len() <= 1 { return }
+    let dest = if to >= b.channels.len() { b.channels.len() - 1 } else { to }
+    if dest == ci { return }
+    let ch = b.channels[ci].clone()
+    let _ = try b.channels.remove(ci)
+    let out: Vec<Channel> = []
+    for i in 0..b.channels.len() {
+        if i == dest { out.push(ch.clone()) }
+        out.push(b.channels[i].clone())
+    }
+    if dest >= b.channels.len() { out.push(move ch) }
+    b.channels = move out
+}
+
+/// Remove a channel and migrate any items in it to `move_to` (or the first remaining non-done channel when `move_to` is empty).
+pub fn Board.remove_channel(mut b: Board, id: str, move_to: str) fails { Reject } {
+    let ci = b.find_channel(id) ?? fail Reject.NoChannel(id.clone())
+    if b.channels.len() <= 1 { fail Reject.LastChannel }
+    let dest: str = ""
+    let asked = move_to.trim()
+    if !asked.is_empty() {
+        if asked == id || b.find_channel(asked) is .None { fail Reject.NoChannel(asked) }
+        dest = move asked
+    } else {
+        for c in b.channels {
+            if c.id != id && !c.done {
+                dest = c.id.clone()
+                break
+            }
+        }
+        if dest.is_empty() {
+            for c in b.channels {
+                if c.id != id {
+                    dest = c.id.clone()
+                    break
+                }
+            }
+        }
+    }
+    for i in 0..b.items.len() { if b.items[i].channel == id { b.items[i].channel = dest.clone() } }
+    let _ = try b.channels.remove(ci)
+}
+
+/// Restore the default four channels, migrating items whose channel no longer exists to `todo`.
+pub fn Board.reset_channels(mut b: Board) {
+    b.channels = default_channels()
+    for i in 0..b.items.len() {
+        if b.find_channel(b.items[i].channel) is .None { b.items[i].channel = "todo" }
+    }
+}

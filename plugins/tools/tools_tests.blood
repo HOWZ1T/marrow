@@ -79,3 +79,63 @@ test "an agent reads its notes and answers one, and the review takes the answer 
         assert now.list[0].words.len() == 2 && now.list[0].words[1].text == "Said so." && now.stage(now.list[1]) is .Answered
     }
 }
+
+test "board tools are listed when a project has a board folder and exclude delete or channel edits" {
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs } {
+        let s = State { places: places_in(["/work/app"], "/cfg") }
+        let listed = s.hear("{\"id\":1,\"method\":\"tools/list\"}")
+        for name in ["board_list", "board_get", "board_create", "board_update", "board_move", "board_criterion", "board_comment"] {
+            assert listed.contains("\"$name\"")
+        }
+        assert !listed.contains("board_delete") && !listed.contains("board_channel")
+    }
+}
+
+test "an agent creates, reads, updates, checks criteria, comments, and moves items via board tools" {
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs } {
+        let s = State { places: places_in(["/work/app"], "/cfg") }
+        let created = use_it(mut s, "{\"name\":\"board_create\",\"arguments\":{\"title\":\"Write API\",\"channel\":\"todo\",\"description\":\"REST endpoints\",\"priority\":\"high\",\"tags\":[\"api\"],\"assignee\":\"agent\",\"exit_criteria\":[\"Endpoints work\"]}}")
+        assert !created.contains("\"isError\":true") && created.contains("Created item #1")
+        let list = use_it(mut s, "{\"name\":\"board_list\",\"arguments\":{\"channel\":\"todo\"}}")
+        assert list.contains("Write API") && list.contains("criteria 0/1")
+        let upd = use_it(mut s, "{\"name\":\"board_update\",\"arguments\":{\"id\":1,\"priority\":\"urgent\",\"tags\":[\"api\",\"v1\"]}}")
+        assert upd.contains("Updated item #1") && upd.contains("urgent")
+        let added = use_it(mut s, "{\"name\":\"board_criterion\",\"arguments\":{\"item_id\":1,\"text\":\"Docs written\"}}")
+        assert added.contains("Added exit criterion #2")
+        let c1 = use_it(mut s, "{\"name\":\"board_criterion\",\"arguments\":{\"item_id\":1,\"criterion_id\":1,\"done\":true}}")
+        let c2 = use_it(mut s, "{\"name\":\"board_criterion\",\"arguments\":{\"item_id\":1,\"criterion_id\":2,\"done\":true}}")
+        assert c1.contains("checked") && c2.contains("checked")
+        let cmt = use_it(mut s, "{\"name\":\"board_comment\",\"arguments\":{\"item_id\":1,\"text\":\"All verified\",\"author\":\"gemini\"}}")
+        assert cmt.contains("Added comment #1")
+        let mv = use_it(mut s, "{\"name\":\"board_move\",\"arguments\":{\"id\":1,\"channel\":\"done\"}}")
+        assert !mv.contains("\"isError\":true") && mv.contains("Moved item #1 to `done`")
+        let got = use_it(mut s, "{\"name\":\"board_get\",\"arguments\":{\"id\":1}}")
+        assert got.contains("Done (done)") && got.contains("[x] (#1) Endpoints work") && got.contains("[gemini] All verified")
+    }
+}
+
+test "board_move refuses moving an item to done while exit criteria remain unchecked" {
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs } {
+        let s = State { places: places_in(["/work/app"], "/cfg") }
+        let _ = use_it(mut s, "{\"name\":\"board_create\",\"arguments\":{\"title\":\"Gated\",\"exit_criteria\":[\"Must pass\"]}}")
+        let mv = use_it(mut s, "{\"name\":\"board_move\",\"arguments\":{\"id\":1,\"channel\":\"done\"}}")
+        assert mv.contains("\"isError\":true") && mv.contains("Must pass")
+        let got = use_it(mut s, "{\"name\":\"board_get\",\"arguments\":{\"id\":1}}")
+        assert got.contains("Todo (todo)")
+    }
+}
+
+test "board ops left by tools work across proposal copies and resolve to the real project's board" {
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/cfg/review/1-task/copy/shop")?
+        std.sys.write_text("/cfg/review/1-task/proposal.json", "{\"id\":\"1-task\",\"title\":\"Task\",\"root\":\"/work/shop\",\"copy\":\"/cfg/review/1-task/copy/shop\",\"left\":[]}")?
+        let expected = hemogen.kanban.board_dir("/cfg/kanban", "/work/shop")
+        let ps = places(["/cfg/review/1-task/copy/shop"])
+        assert ps[0].board == expected
+        let s = State { places: ps }
+        let _ = use_it(mut s, "{\"name\":\"board_create\",\"arguments\":{\"title\":\"From copy\"}}")
+        // Kanban plugin running on the real project compacts the op into board.json.
+        let b = hemogen.kanban.load(expected)
+        assert b.take_ops(expected) && b.items.len() == 1 && b.items[0].title == "From copy"
+    }
+}

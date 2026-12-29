@@ -1,0 +1,11 @@
+/// `hemogen.kanban`: a per-project Kanban board shared live with coding agents.
+Package {
+    name: "hemogen.kanban"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Stdio]
+    deps: [
+        Dep { name: "hemogen_plugin", source: .Path { path: "../../libs/hemogen_plugin" }, caps: [.Stdio] }
+        Dep { name: "page", source: .Path { path: "../../libs/page" } }
+        Dep { name: "page.md", source: .Path { path: "../../libs/page/md" } }
+    ]
+}

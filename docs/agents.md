@@ -89,6 +89,13 @@ Every agent that Hemogen starts gets these, over the [Model Context Protocol](ht
 | `test` | runs tests in Blood's interpreter, on a thousand inputs each if asked, or on one that failed |
 | `notes` | reads your review notes that wait for an answer |
 | `answer_note` | answers one, which shows in the review right away |
+| `board_list` | lists the project's Kanban channels and items, with optional filters |
+| `board_get` | reads full details, checkable exit criteria, and comments of one Kanban item |
+| `board_create` | creates a new Kanban item with title, channel, description, priority, tags, assignee, and exit criteria |
+| `board_update` | updates an existing Kanban item's title, description, priority, tags, or assignee |
+| `board_move` | moves a Kanban item to another channel (enforces exit criteria on done-gated channels) |
+| `board_criterion` | adds a new exit criterion or checks/unchecks an existing one |
+| `board_comment` | posts a timestamped comment on a Kanban item |
 
 `test` leaves out every test that could reach the real disk, network, clock or another program, and lists them. Blood works
 that out from what a test's code can do. So an agent can't use it to get around its own sandbox or your permission settings.
