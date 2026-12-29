@@ -1,0 +1,218 @@
+/// End-to-end window tests for dragging and dropping editor tabs.
+namespace hemogen
+
+priv fn tab_id(i: u64) -> ui.Id { ui.key("root").child("body").child("main").child("editor").child("bar").child("tabs").index(i) }
+
+priv fn tab_names(r: Rig) -> Vec<str> { r.held.app.desk.editor.docs.map { d => d.name.clone() } }
+
+priv fn Rig.open_tabs(files: Vec<str>) -> Rig needs { std.sys.Fs } {
+    let r = Rig.open("fn main() {}")
+    for f in files {
+        let full = "/p/$f"
+        let _ = try std.sys.write_text(full, "fn f() {}")
+        let _ = r.held.app.open_file(full)
+    }
+    r.held.app.rebuild()
+    r.scene.invalidate()
+    r.frame()
+    r
+}
+
+priv fn Rig.tab_rect(r: Rig, i: u64) -> ui.Rect { r.scene.rect_of(tab_id(i)) ?? ui.Rect.zero() }
+
+priv fn Rig.right_click(mut r: Rig, x: f32, y: f32) needs { std.sys.Fs } {
+    let (drv, pump) = ui.engine.InputDriver.begin_input_with_meta(mut r.scene, .Down { x, y }, 0u64, ui.engine.InputMeta { button: .Right })
+    let done = false
+    defer { if !done { drv.abort(mut r.scene) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                draw(r.held.app, mut r.scene.draft)
+                pump = drv.after_draw(mut r.scene)
+            }
+            .On { msg } => {
+                r.held.sent.push(move msg)
+                pump = .Draw
+            }
+        }
+    }
+    done = true
+    let asks: Vec<Ask> = []
+    for m in move std.mem.take(mut r.held.sent) { update(mut r.held.app, move m, mut asks) }
+    r.scene.invalidate()
+    r.frame()
+}
+
+test "dragging a tab right reorders tabs and keeps the dragged tab active" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_tabs(["a.blood", "b.blood", "c.blood"])
+        assert tab_names(r) == ["a.blood", "b.blood", "c.blood"]
+        let r0 = r.tab_rect(0)
+        let r2 = r.tab_rect(2)
+        let y = r0.y + r0.h / 2.0
+        r.send(.Down { x: r0.x + 20.0, y })
+        assert r.held.app.desk.editor.active == 0
+        r.send(.Move { x: r2.x + r2.w - 10.0, y })
+        assert r.held.app.desk.editor.tab_drag == .Some(editor.TabDrag { from: 0, to: 2, moved: true })
+        r.send(.Up { x: r2.x + r2.w - 10.0, y })
+        assert r.held.app.desk.editor.tab_drag is .None
+        assert tab_names(r) == ["b.blood", "c.blood", "a.blood"]
+        assert r.held.app.desk.editor.active == 2
+        assert r.held.app.desk.editor.docs[r.held.app.desk.editor.active].name == "a.blood"
+    }
+}
+
+test "dragging a tab left reorders tabs and keeps the dragged tab active" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_tabs(["a.blood", "b.blood", "c.blood"])
+        let r0 = r.tab_rect(0)
+        let r2 = r.tab_rect(2)
+        let y = r2.y + r2.h / 2.0
+        r.send(.Down { x: r2.x + 20.0, y })
+        r.send(.Move { x: r0.x + 10.0, y })
+        assert r.held.app.desk.editor.tab_drag == .Some(editor.TabDrag { from: 2, to: 0, moved: true })
+        r.send(.Up { x: r0.x + 10.0, y })
+        assert r.held.app.desk.editor.tab_drag is .None
+        assert tab_names(r) == ["c.blood", "a.blood", "b.blood"]
+        assert r.held.app.desk.editor.active == 0
+        assert r.held.app.desk.editor.docs[r.held.app.desk.editor.active].name == "c.blood"
+    }
+}
+
+test "clicking an inactive tab without crossing the drag threshold switches without reordering" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_tabs(["a.blood", "b.blood", "c.blood"])
+        assert r.held.app.desk.editor.active == 2
+        let r0 = r.tab_rect(0)
+        let y = r0.y + r0.h / 2.0
+        r.send(.Down { x: r0.x + 20.0, y })
+        r.send(.Move { x: r0.x + 22.0, y })
+        assert r.held.app.desk.editor.tab_drag == .Some(editor.TabDrag { from: 0, to: 0, moved: false })
+        r.send(.Up { x: r0.x + 22.0, y })
+        assert r.held.app.desk.editor.tab_drag is .None
+        assert r.held.app.desk.editor.active == 0
+        assert tab_names(r) == ["a.blood", "b.blood", "c.blood"]
+    }
+}
+
+test "dragging a tab past the left or right end of the bar moves it to the first or last slot" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_tabs(["a.blood", "b.blood", "c.blood"])
+        let r1 = r.tab_rect(1)
+        let y = r1.y + r1.h / 2.0
+        // Drag middle tab far past the right end -> moves to last slot.
+        r.send(.Down { x: r1.x + 20.0, y })
+        r.send(.Move { x: r1.x + 900.0, y })
+        r.send(.Up { x: r1.x + 900.0, y })
+        assert tab_names(r) == ["a.blood", "c.blood", "b.blood"]
+        assert r.held.app.desk.editor.active == 2
+
+        // Drag last tab far past the left end -> moves to first slot.
+        let r2 = r.tab_rect(2)
+        r.send(.Down { x: r2.x + 20.0, y })
+        r.send(.Move { x: 0.0, y })
+        r.send(.Up { x: 0.0, y })
+        assert tab_names(r) == ["b.blood", "a.blood", "c.blood"]
+        assert r.held.app.desk.editor.active == 0
+    }
+}
+
+test "pressing Escape or cancelling a tab drag leaves tab order unchanged" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_tabs(["a.blood", "b.blood", "c.blood"])
+        let r0 = r.tab_rect(0)
+        let r2 = r.tab_rect(2)
+        let y = r0.y + r0.h / 2.0
+
+        // Cancel via Escape while dragging, then keep moving and release.
+        r.send(.Down { x: r0.x + 20.0, y })
+        r.send(.Move { x: r2.x + r2.w - 10.0, y })
+        assert r.held.app.desk.editor.tab_drag is .Some(_)
+        r.send(.Key { key: .Escape })
+        assert r.held.app.desk.editor.tab_drag is .None
+        r.send(.Move { x: r2.x + r2.w - 5.0, y })
+        assert r.held.app.desk.editor.tab_drag is .None
+        r.send(.Up { x: r2.x + r2.w - 5.0, y })
+        assert tab_names(r) == ["a.blood", "b.blood", "c.blood"]
+
+        // Cancel via ui.Input.Cancel.
+        r.send(.Down { x: r0.x + 20.0, y })
+        r.send(.Move { x: r2.x + r2.w - 10.0, y })
+        assert r.held.app.desk.editor.tab_drag is .Some(_)
+        r.send(.Cancel)
+        assert r.held.app.desk.editor.tab_drag is .None
+        assert tab_names(r) == ["a.blood", "b.blood", "c.blood"]
+    }
+}
+
+test "clicking a tab close button closes the tab without starting a drag" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_tabs(["a.blood", "b.blood", "c.blood"])
+        let x1 = r.scene.rect_of(tab_id(1).child("x")) ?? ui.Rect.zero()
+        assert x1.w > 0.0
+        r.send(.Down { x: x1.x + x1.w / 2.0, y: x1.y + x1.h / 2.0 })
+        assert r.held.app.desk.editor.tab_drag is .None
+        r.send(.Up { x: x1.x + x1.w / 2.0, y: x1.y + x1.h / 2.0 })
+        assert tab_names(r) == ["a.blood", "c.blood"]
+    }
+}
+
+test "right-clicking and hovering a tab still open its menu and tooltip" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_tabs(["a.blood", "b.blood"])
+        let r0 = r.tab_rect(0)
+        let y = r0.y + r0.h / 2.0
+        assert r.rest(r0.x + 20.0, y) == "a.blood|"
+        r.right_click(r0.x + 20.0, y)
+        assert r.held.app.context is .Some(_)
+        assert r.held.app.desk.editor.tab_drag is .None
+        assert tab_names(r) == ["a.blood", "b.blood"]
+    }
+}
+
+test "dragging a tab reorders accurately when the tab bar is crowded and on glass" {
+    provide { std.sys.MemFs } {
+        let files: Vec<str> = [
+            "first_long_module_name.blood"
+            "second_long_module_name.blood"
+            "third_long_module_name.blood"
+            "fourth_long_module_name.blood"
+            "fifth_long_module_name.blood"
+            "sixth_long_module_name.blood"
+        ]
+        let r = Rig.open_tabs(files)
+        glassy(mut r.held.app)
+        r.scene.invalidate()
+        r.frame()
+        let r0 = r.tab_rect(0)
+        let r4 = r.tab_rect(4)
+        let y = r0.y + r0.h / 2.0
+        r.send(.Down { x: r0.x + 15.0, y })
+        r.send(.Move { x: r4.x + r4.w - 4.0, y })
+        r.send(.Up { x: r4.x + r4.w - 4.0, y })
+        assert tab_names(r) == [
+            "second_long_module_name.blood"
+            "third_long_module_name.blood"
+            "fourth_long_module_name.blood"
+            "fifth_long_module_name.blood"
+            "first_long_module_name.blood"
+            "sixth_long_module_name.blood"
+        ]
+        assert r.held.app.desk.editor.active == 4
+    }
+}
+
+test "starting a tab drag takes keyboard focus away from the terminal" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_tabs(["a.blood", "b.blood"])
+        r.held.app.desk.terms.on = true
+        r.held.app.desk.panels.typing = "files"
+        let r0 = r.tab_rect(0)
+        let y = r0.y + r0.h / 2.0
+        r.send(.Down { x: r0.x + 20.0, y })
+        assert !r.held.app.desk.terms.on
+        assert r.held.app.desk.panels.typing.is_empty()
+        r.send(.Up { x: r0.x + 20.0, y })
+    }
+}

@@ -377,7 +377,7 @@ pub fn update(mut a: App, move msg: Msg, mut asks: Vec<Ask>) needs { std.sys.Fs 
         }
         .Text { text, ext } => type_into(mut a, text, ext)
         .Edit(m) => {
-            if m is .Press { .. } | .BoxPress { .. } | .Touch | .Tab(_) { a.take_keys() }
+            if m is .Press { .. } | .BoxPress { .. } | .Touch | .Tab(_) | .TabDragStart(_) { a.take_keys() }
             // Ctrl and a press on a name goes to its definition.
             let look_up = m is .Press { clicks: 1, mods, gutter: false, .. } && mods.cmd && !mods.shift && !mods.opt
             let sized = m is .BoxSized | .BoxGrip(true)

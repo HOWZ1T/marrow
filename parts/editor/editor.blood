@@ -38,6 +38,17 @@ pub struct Search {
     at: u64 = 0
 }
 
+/// An editor tab currently being dragged to a new position in the tab bar.
+@derive(Copy, Eq)
+pub struct TabDrag {
+    /// Index of the tab where the drag began.
+    pub from: u64
+    /// Current target index where the tab will land on release.
+    pub to: u64
+    /// True once pointer travel has crossed `TAB_DRAG_THRESHOLD`.
+    pub moved: bool = false
+}
+
 /// The open files, and what's going on in the front one.
 pub struct Editor {
     pub docs: Vec<Doc> = []
@@ -47,6 +58,8 @@ pub struct Editor {
     pub selecting: bool = false
     /// Lines on a page that are being picked by dragging.
     pub pick: Option<pageview.Pick> = .None
+    /// A tab being dragged to reorder the tab bar.
+    pub tab_drag: Option<TabDrag> = .None
     /// Marks on lines, and buttons beside the tabs, that plugins put there.
     pub marks: Vec<Tag> = []
     pub tools: Vec<Tools> = []
@@ -78,6 +91,11 @@ pub enum Msg {
     Wheel { dx: f32, dy: f32, end: f32, wide: f32 }
     Scroll(look.ScrollMsg)
     Tab(u64)
+    /// Dragging a tab to reorder it: press on a tab, move toward a target slot, drop, or cancel.
+    TabDragStart(u64)
+    TabDragMove { to: u64 }
+    TabDragEnd
+    TabDragCancel
     CloseAt(u64)
     /// What the pointer is on. A `run` of `@tab` is a tab, by its place, and `@name` a name in the code, by its line and byte.
     Hint(look.HintMsg)
@@ -140,14 +158,29 @@ pub fn Editor.front(mut e: Editor, path: str) -> bool {
 }
 
 pub fn Editor.add(mut e: Editor, move d: Doc) {
+    e.tab_drag = .None
     e.docs.push(move d)
     e.active = e.docs.len() - 1
 }
 
 /// Close a tab, whatever is in it.
 pub fn Editor.remove(mut e: Editor, i: u64) {
+    e.tab_drag = .None
     let _ = try e.docs.remove(i)
     if e.active > i || (e.active == e.docs.len() && e.active > 0) { e.active -= 1 }
+}
+
+/// Move the tab at `from` to `to`, keeping the same document active.
+/// Returns `false` when either index is out of range or `from == to`.
+pub fn Editor.move_tab(mut e: Editor, from: u64, to: u64) -> bool {
+    let n = e.docs.len()
+    if from >= n || to >= n || from == to { return false }
+    let .Ok(doc) = try e.docs.remove(from) else { return false }
+    let .Ok(_) = try e.docs.insert(to, move doc) else { return false }
+    if e.active == from { e.active = to }
+    else if from < e.active && e.active <= to { e.active -= 1 }
+    else if to <= e.active && e.active < from { e.active += 1 }
+    true
 }
 
 /// Step through the tabs.
@@ -168,6 +201,7 @@ pub fn Editor.update(mut e: Editor, move msg: Msg) {
             e.selecting = false
             e.sizing = false
             e.pick = .None
+            e.tab_drag = .None
         }
         .PickFrom(k) => e.pick = .Some(move k)
         .PickTo { last, to, top } => {
@@ -175,6 +209,17 @@ pub fn Editor.update(mut e: Editor, move msg: Msg) {
             if e.has_doc() { e.docs[e.active].top = top }
         }
         .Tab(i) => if i < e.docs.len() { e.active = i }
+        .TabDragStart(i) => if i < e.docs.len() {
+            e.active = i
+            e.tab_drag = .Some(TabDrag { from: i, to: i, moved: false })
+        }
+        .TabDragMove { to } => if e.tab_drag is .Some(d) && to < e.docs.len() {
+            e.tab_drag = .Some(TabDrag { from: d.from, to, moved: true })
+        }
+        .TabDragEnd => if std.mem.take(mut e.tab_drag) is .Some(d) && d.moved && d.from != d.to {
+            let _ = e.move_tab(d.from, d.to)
+        }
+        .TabDragCancel => e.tab_drag = .None
         _ if !e.has_doc() => {}
         .Press { line, cell, clicks, mods, gutter } => {
             let i = e.active
@@ -409,6 +454,10 @@ priv fn run_history(mut d: Doc, redo: bool) {
 
 /// A key that isn't a shortcut. Enter in a box answers with a command to run.
 pub fn Editor.key(mut e: Editor, key: ui.KeyIn, mods: ui.Mods, ext: Extent) -> Option<Msg> {
+    if key is .Escape && e.tab_drag is .Some(_) {
+        e.tab_drag = .None
+        return .None
+    }
     if e.search is .Some(_) && search_key(mut e, key, mods) { return .None }
     if !e.has_doc() { return .None }
     let i = e.active

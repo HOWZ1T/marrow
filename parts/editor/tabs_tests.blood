@@ -1,0 +1,212 @@
+/// Unit tests for reordering editor tabs and tab drag geometry.
+namespace editor
+
+priv fn editor_with(names: Vec<str>) -> Editor {
+    let e = Editor {}
+    for name in names { e.add(Doc.open("/p/$name", "")) }
+    e
+}
+
+priv fn doc_names(e: Editor) -> Vec<str> { e.docs.map { d => d.name.clone() } }
+
+test "move_tab moves a tab forward and keeps the active document" {
+    let e = editor_with(["a.blood", "b.blood", "c.blood"])
+    e.active = 0
+    assert e.move_tab(0, 2)
+    assert doc_names(e) == ["b.blood", "c.blood", "a.blood"]
+    assert e.active == 2
+    assert e.docs[e.active].name == "a.blood"
+
+    e.active = 0
+    assert e.move_tab(0, 1)
+    assert doc_names(e) == ["c.blood", "b.blood", "a.blood"]
+    assert e.active == 1
+    assert e.docs[e.active].name == "b.blood"
+}
+
+test "move_tab moves a tab backward and keeps the active document" {
+    let e = editor_with(["a.blood", "b.blood", "c.blood"])
+    e.active = 2
+    assert e.move_tab(2, 0)
+    assert doc_names(e) == ["c.blood", "a.blood", "b.blood"]
+    assert e.active == 0
+    assert e.docs[e.active].name == "c.blood"
+
+    e.active = 2
+    assert e.move_tab(2, 1)
+    assert doc_names(e) == ["c.blood", "b.blood", "a.blood"]
+    assert e.active == 1
+    assert e.docs[e.active].name == "b.blood"
+}
+
+test "move_tab preserves the active document when moving an inactive tab across it" {
+    let e = editor_with(["a.blood", "b.blood", "c.blood", "d.blood"])
+    e.active = 1
+    // Move before-active past active: active shifts left by 1.
+    assert e.move_tab(0, 2)
+    assert doc_names(e) == ["b.blood", "c.blood", "a.blood", "d.blood"]
+    assert e.active == 0 && e.docs[e.active].name == "b.blood"
+
+    // Move after-active before active: active shifts right by 1.
+    e.active = 2
+    assert e.move_tab(3, 1)
+    assert doc_names(e) == ["b.blood", "d.blood", "c.blood", "a.blood"]
+    assert e.active == 3 && e.docs[e.active].name == "a.blood"
+
+    // Move entirely on one side of active: active stays put.
+    e.active = 0
+    assert e.move_tab(2, 3)
+    assert doc_names(e) == ["b.blood", "d.blood", "a.blood", "c.blood"]
+    assert e.active == 0 && e.docs[e.active].name == "b.blood"
+}
+
+test "move_tab leaves tabs untouched for equal or out-of-range indices" {
+    let e = editor_with(["a.blood", "b.blood"])
+    e.active = 1
+    assert !e.move_tab(1, 1)
+    assert !e.move_tab(2, 0)
+    assert !e.move_tab(0, 2)
+    assert doc_names(e) == ["a.blood", "b.blood"]
+    assert e.active == 1
+
+    let empty = Editor {}
+    assert !empty.move_tab(0, 0)
+}
+
+test "tab_spans lays out tab positions with and without glass and shrinks when crowded" {
+    assert tab_spans([], [], 400.0, false).is_empty()
+
+    // Uncrowded without glass: no padding, no gap; live tab adds 20pt spinner room.
+    let plain = tab_spans([50.0, 80.0], [false, true], 500.0, false)
+    assert plain.len() == 2
+    assert plain[0].0 == 0.0 && plain[0].1 == 50.0 + TAB_PAD
+    assert plain[1].0 == 50.0 + TAB_PAD && plain[1].1 == 80.0 + TAB_PAD + 20.0
+
+    // Uncrowded with glass: 6pt left pad and 3pt gap between pills.
+    let glass = tab_spans([50.0, 80.0], [false, false], 500.0, true)
+    assert glass[0].0 == 6.0 && glass[0].1 == 50.0 + TAB_PAD
+    assert glass[1].0 == 6.0 + 50.0 + TAB_PAD + 3.0 && glass[1].1 == 80.0 + TAB_PAD
+
+    // Crowded: long tab shrinks while staying >= 24 + TAB_PAD.
+    let tight = tab_spans([200.0, 200.0, 200.0], [false, false, false], 240.0, false)
+    assert tight.len() == 3
+    assert tight[0].1 == 80.0 && tight[1].0 == 80.0 && tight[2].0 == 160.0
+    assert tight[2].0 + tight[2].1 <= 240.01
+}
+
+test "tab_drop_target picks the landing slot across tab midpoints, edges, and unequal widths" {
+    // Degenerate cases.
+    assert tab_drop_target([], 0, 10.0) == 0
+    assert tab_drop_target([(0.0, 100.0)], 0, 200.0) == 0
+    assert tab_drop_target([(0.0, 100.0), (100.0, 100.0)], 5, 10.0) == 5
+
+    // Unequal widths: [0..60] (mid 30), [60..260] (mid 160), [260..320] (mid 290).
+    let spans: Vec<(f32, f32)> = [(0.0, 60.0), (60.0, 200.0), (260.0, 60.0)]
+    // Dragging tab 0 right across a wide tab 1 and narrow tab 2.
+    assert tab_drop_target(spans, 0, -20.0) == 0
+    assert tab_drop_target(spans, 0, 159.0) == 0
+    assert tab_drop_target(spans, 0, 160.0) == 1
+    assert tab_drop_target(spans, 0, 289.0) == 1
+    assert tab_drop_target(spans, 0, 290.0) == 2
+    assert tab_drop_target(spans, 0, 500.0) == 2
+
+    // Dragging tab 2 left across wide tab 1 and narrow tab 0.
+    assert tab_drop_target(spans, 2, 500.0) == 2
+    assert tab_drop_target(spans, 2, 160.0) == 2
+    assert tab_drop_target(spans, 2, 159.0) == 1
+    assert tab_drop_target(spans, 2, 30.0) == 1
+    assert tab_drop_target(spans, 2, 29.0) == 0
+    assert tab_drop_target(spans, 2, -50.0) == 0
+
+    // Dragging middle tab 1 left or right.
+    assert tab_drop_target(spans, 1, 29.0) == 0
+    assert tab_drop_target(spans, 1, 30.0) == 1
+    assert tab_drop_target(spans, 1, 289.0) == 1
+    assert tab_drop_target(spans, 1, 290.0) == 2
+}
+
+test "tab_drop_edge shows the indicator only on the landing edge when moved" {
+    // Not moved yet: no indicator anywhere.
+    let still = TabDrag { from: 0, to: 2, moved: false }
+    assert tab_drop_edge(still, 0) is .None
+    assert tab_drop_edge(still, 2) is .None
+
+    // Moved but pointing back at origin: no indicator.
+    let same = TabDrag { from: 1, to: 1, moved: true }
+    assert tab_drop_edge(same, 1) is .None
+
+    // Moving right (0 -> 2): right edge of tab 2 only.
+    let right = TabDrag { from: 0, to: 2, moved: true }
+    assert tab_drop_edge(right, 0) is .None
+    assert tab_drop_edge(right, 1) is .None
+    assert tab_drop_edge(right, 2) == .Some(.Right)
+
+    // Moving left (2 -> 0): left edge of tab 0 only.
+    let left = TabDrag { from: 2, to: 0, moved: true }
+    assert tab_drop_edge(left, 0) == .Some(.Left)
+    assert tab_drop_edge(left, 1) is .None
+    assert tab_drop_edge(left, 2) is .None
+}
+
+test "tab drag messages reorder on drop and ignore cancel or unmoved release" {
+    let e = editor_with(["a.blood", "b.blood", "c.blood"])
+    e.active = 2
+
+    // Press and release without moving activates the tab and leaves order unchanged.
+    e.update(.TabDragStart(0))
+    assert e.active == 0
+    assert e.tab_drag == .Some(TabDrag { from: 0, to: 0, moved: false })
+    e.update(.TabDragEnd)
+    assert e.tab_drag is .None
+    assert doc_names(e) == ["a.blood", "b.blood", "c.blood"]
+    assert e.active == 0
+
+    // Press, move to 2, and drop reorders [a, b, c] -> [b, c, a].
+    e.update(.TabDragStart(0))
+    e.update(.TabDragMove { to: 2 })
+    assert e.tab_drag == .Some(TabDrag { from: 0, to: 2, moved: true })
+    e.update(.TabDragEnd)
+    assert e.tab_drag is .None
+    assert doc_names(e) == ["b.blood", "c.blood", "a.blood"]
+    assert e.active == 2
+
+    // Press, move, and cancel restores no change.
+    e.update(.TabDragStart(2))
+    e.update(.TabDragMove { to: 0 })
+    e.update(.TabDragCancel)
+    assert e.tab_drag is .None
+    assert doc_names(e) == ["b.blood", "c.blood", "a.blood"]
+    assert e.active == 2
+
+    // Move without active drag is ignored.
+    e.update(.TabDragMove { to: 0 })
+    assert e.tab_drag is .None
+}
+
+test "pressing Escape during a tab drag cancels the drag without reordering" {
+    let e = editor_with(["a.blood", "b.blood", "c.blood"])
+    e.update(.TabDragStart(0))
+    e.update(.TabDragMove { to: 2 })
+    assert e.tab_drag is .Some(_)
+    let _ = e.key(.Escape, ui.Mods {}, Extent {})
+    assert e.tab_drag is .None
+    // Subsequent release does not reorder.
+    e.update(.TabDragEnd)
+    assert doc_names(e) == ["a.blood", "b.blood", "c.blood"]
+    assert e.active == 0
+}
+
+test "adding or removing a tab clears any active tab drag" {
+    let e = editor_with(["a.blood", "b.blood"])
+    e.update(.TabDragStart(0))
+    e.update(.TabDragMove { to: 1 })
+    assert e.tab_drag is .Some(_)
+    e.add(Doc.open("/p/c.blood", ""))
+    assert e.tab_drag is .None
+
+    e.update(.TabDragStart(0))
+    e.update(.TabDragMove { to: 2 })
+    assert e.tab_drag is .Some(_)
+    e.remove(1)
+    assert e.tab_drag is .None
+}
