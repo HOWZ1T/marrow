@@ -4,6 +4,7 @@ Package {
     version: "0.2.0"
     caps: []
     deps: [
+        Dep { name: "motion" }
         Dep { name: "syntax", source: .Blood }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.tokens" }

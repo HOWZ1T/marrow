@@ -96,3 +96,19 @@ test "glass atlas placement maps both open and through halves without clamping a
         }
     }
 }
+
+test "motion helpers use spring curves normally and snap when Palette.still is set" {
+    for base in [Palette.dark(), Palette.light()] {
+        let moving = base.clone()
+        moving.still = false
+        assert reflow(moving) is .Curve(_)
+        assert settle(moving) is .Curve(_)
+        assert motion_pref(moving) == .Full
+
+        let still = base.clone()
+        still.still = true
+        assert reflow(still) == .Snap
+        assert settle(still) == .Snap
+        assert motion_pref(still) == .Reduced
+    }
+}

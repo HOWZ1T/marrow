@@ -210,3 +210,114 @@ test "adding or removing a tab clears any active tab drag" {
     e.remove(1)
     assert e.tab_drag is .None
 }
+
+test "tab_key uses a stable doc id that survives reordering and falls back to index" {
+    let e = editor_with(["a.blood", "b.blood", "c.blood"])
+    let ka = tab_key(e.docs[0], 0)
+    let kb = tab_key(e.docs[1], 1)
+    let kc = tab_key(e.docs[2], 2)
+    assert e.docs[0].id > 0 && e.docs[1].id > 0 && e.docs[2].id > 0
+    assert ka != kb && kb != kc && ka != kc
+
+    // Moving tabs preserves each document's key regardless of its new array index.
+    assert e.move_tab(0, 2)
+    assert tab_key(e.docs[0], 0) == kb
+    assert tab_key(e.docs[1], 1) == kc
+    assert tab_key(e.docs[2], 2) == ka
+
+    // Refreshing an existing plugin tab in place preserves its id.
+    let act = hemogen_plugin.Act { verb: "show", id: "out", title: "Out", text: "one" }
+    assert e.take(7, act)
+    let idx = e.docs.len() - 1
+    let plugin_id = e.docs[idx].id
+    assert plugin_id > 0
+    let refresh = hemogen_plugin.Act { verb: "refresh", id: "out", title: "Out", text: "two" }
+    assert e.take(7, refresh)
+    assert e.docs[idx].id == plugin_id
+
+    // Direct Doc without Editor.add falls back cleanly to its index.
+    let bare = Doc.open("/p/bare.blood", "")
+    assert bare.id == 0
+    assert tab_key(bare, 3) == "tab-ix-3"
+}
+
+test "tab_drag_x tracks pointer delta and clamps within tab strip and bar bounds" {
+    assert tab_drag_x([], 0, 20.0, 400.0, false) == 0.0
+    assert tab_drag_x([(0.0, 100.0)], 3, 20.0, 400.0, false) == 0.0
+
+    // Plain bar: three tabs spanning [0..300] inside room 800.
+    let plain: Vec<(f32, f32)> = [(0.0, 100.0), (100.0, 100.0), (200.0, 100.0)]
+    assert tab_drag_x(plain, 0, 45.0, 800.0, false) == 45.0
+    assert tab_drag_x(plain, 0, -30.0, 800.0, false) == 0.0
+    assert tab_drag_x(plain, 0, 500.0, 800.0, false) == 200.0
+    assert tab_drag_x(plain, 2, -75.0, 800.0, false) == 125.0
+    assert tab_drag_x(plain, 2, -400.0, 800.0, false) == 0.0
+
+    // Glass bar: 6pt left/right padding and 3pt gap, spanning [6..209].
+    let glass: Vec<(f32, f32)> = [(6.0, 100.0), (109.0, 100.0)]
+    assert tab_drag_x(glass, 0, -20.0, 800.0, true) == 6.0
+    assert tab_drag_x(glass, 0, 50.0, 800.0, true) == 56.0
+    assert tab_drag_x(glass, 0, 300.0, 800.0, true) == 109.0
+
+    // Narrow bar where tabs overflow room: clamps to bar bounds rather than past room.
+    let tight: Vec<(f32, f32)> = [(0.0, 80.0), (80.0, 80.0), (160.0, 80.0)]
+    assert tab_drag_x(tight, 0, 300.0, 200.0, false) == 120.0
+    // Room narrower than one tab clamps cleanly to min_x.
+    assert tab_drag_x(tight, 0, 50.0, 50.0, false) == 0.0
+}
+
+test "tab_drag_positions shifts neighbors aside to open a gap matching the dragged tab width" {
+    // Unequal widths without glass: A(60) at 0, B(200) at 60, C(80) at 260.
+    let spans: Vec<(f32, f32)> = [(0.0, 60.0), (60.0, 200.0), (260.0, 80.0)]
+
+    // Idle or unmoved drag keeps every tab at its resting position.
+    assert tab_drag_positions(spans, .None, 800.0, false) == [0.0, 60.0, 260.0]
+    assert tab_drag_positions(spans, .Some(TabDrag { from: 0, to: 2, moved: false, dx: 120.0 }), 800.0, false) == [0.0, 60.0, 260.0]
+
+    // Dragging A(60) right to slot 1: B slides left to 0, gap [200..260], C stays at 260.
+    let p1 = tab_drag_positions(spans, .Some(TabDrag { from: 0, to: 1, moved: true, dx: 170.0 }), 800.0, false)
+    assert p1 == [170.0, 0.0, 260.0]
+
+    // Dragging A(60) right to slot 2: B at 0, C slides left to 200, gap [280..340].
+    let p2 = tab_drag_positions(spans, .Some(TabDrag { from: 0, to: 2, moved: true, dx: 290.0 }), 800.0, false)
+    assert p2 == [280.0, 0.0, 200.0]
+
+    // Dragging C(80) left to slot 0 with glass (pad 6, gap 3): matches post-drop tab_spans of [C, A, B].
+    let gspans = tab_spans([12.0, 152.0, 32.0], [false, false, false], 800.0, true)
+    let gpos = tab_drag_positions(gspans, .Some(TabDrag { from: 2, to: 0, moved: true, dx: -250.0 }), 800.0, true)
+    let after = tab_spans([32.0, 12.0, 152.0], [false, false, false], 800.0, true)
+    assert gpos[0] == after[1].0
+    assert gpos[1] == after[2].0
+    assert gpos[2] == gspans[2].0 - 250.0
+    let gclamped = tab_drag_positions(gspans, .Some(TabDrag { from: 2, to: 0, moved: true, dx: -400.0 }), 800.0, true)
+    assert gclamped[2] == gspans[0].0
+}
+
+test "tab_paint_order puts the actively dragged tab last above its neighbors" {
+    assert tab_paint_order(0, .None).is_empty()
+    assert tab_paint_order(3, .None) == [0, 1, 2]
+    assert tab_paint_order(3, .Some(TabDrag { from: 0, to: 2, moved: false })) == [0, 1, 2]
+    assert tab_paint_order(3, .Some(TabDrag { from: 0, to: 2, moved: true })) == [1, 2, 0]
+    assert tab_paint_order(4, .Some(TabDrag { from: 1, to: 3, moved: true })) == [0, 2, 3, 1]
+    assert tab_paint_order(3, .Some(TabDrag { from: 5, to: 0, moved: true })) == [0, 1, 2]
+}
+
+test "tab drag move updates pointer travel dx alongside the live target slot" {
+    let e = editor_with(["a.blood", "b.blood", "c.blood"])
+    e.update(.TabDragStart(0))
+    assert e.tab_drag == .Some(TabDrag { from: 0, to: 0, moved: false, dx: 0.0 })
+
+    // Updating dx while target slot stays the same records the new pointer delta.
+    e.update(.TabDragMove { to: 0, dx: 18.0 })
+    assert e.tab_drag == .Some(TabDrag { from: 0, to: 0, moved: true, dx: 18.0 })
+    e.update(.TabDragMove { to: 0, dx: 42.5 })
+    assert e.tab_drag == .Some(TabDrag { from: 0, to: 0, moved: true, dx: 42.5 })
+    e.update(.TabDragMove { to: 2, dx: 190.0 })
+    assert e.tab_drag == .Some(TabDrag { from: 0, to: 2, moved: true, dx: 190.0 })
+
+    // Cancelling clears drag state and starting again resets dx to 0.
+    e.update(.TabDragCancel)
+    assert e.tab_drag is .None
+    e.update(.TabDragStart(1))
+    assert e.tab_drag == .Some(TabDrag { from: 1, to: 1, moved: false, dx: 0.0 })
+}

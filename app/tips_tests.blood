@@ -21,7 +21,7 @@ test "a tab says where its file is, its cross which key closes it, and a press p
         // The window draws again for what it's told, and nobody told it of the file.
         r.click(code_id(), 90.0, 200.0)
         r.frame()
-        let tab = ui.key("root").child("body").child("main").child("editor").child("bar").child("tabs").index(0)
+        let tab = ui.key("root").child("body").child("main").child("editor").child("bar").child("tabs").child(editor.tab_key(r.held.app.desk.editor.docs[0], 0)).child("tab")
         let at = r.scene.rect_of(tab) ?? ui.Rect.zero()
         assert r.rest(at.x + 20.0, at.y + 10.0) == "src/other.blood|"
         let cross = r.middle(tab.child("x"))

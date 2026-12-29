@@ -2,6 +2,8 @@
 namespace editor
 
 pub struct Doc {
+    /// Stable identity for this tab across reorders, assigned by `Editor.add` (`0` if pushed directly).
+    pub id: u64 = 0
     path: str
     name: str
     buf: textbuf.Buffer

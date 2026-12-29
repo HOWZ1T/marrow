@@ -45,3 +45,12 @@ pub fn sweep<M>(p: Palette, key: str, width: f32, color: ui.Color, mut v: ui.Vie
         c.line(a, b, ui.canvas.StrokeStyle { width: 2.8, ink: color, s0: 0.0, s1: 0.34, tail_feather_px: width * 0.25, caps: ui.CAP_ROUND, drift: .Slide { period_ns: if width > 200.0 { 1_900_000_000 } else { 1_300_000_000 } } })
     }
 }
+
+/// Layout transition for sibling items sliding aside to open a gap, or `.Snap` when `Palette.still` is set.
+pub fn reflow(p: Palette) -> ui.Transition { if p.still { .Snap } else { .Curve(motion.SNAP.enter) } }
+
+/// Layout transition for a dragged item settling into its resting slot on drop or cancel, or `.Snap` when `Palette.still` is set.
+pub fn settle(p: Palette) -> ui.Transition { if p.still { .Snap } else { .Curve(motion.SWIFT.enter) } }
+
+/// Window motion preference matching `Palette.still`: `.Reduced` when still, `.Full` otherwise.
+pub fn motion_pref(p: Palette) -> ui.MotionPref { if p.still { .Reduced } else { .Full } }

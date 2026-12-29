@@ -1,7 +1,10 @@
 /// End-to-end window tests for dragging and dropping editor tabs.
 namespace hemogen
 
-priv fn tab_id(i: u64) -> ui.Id { ui.key("root").child("body").child("main").child("editor").child("bar").child("tabs").index(i) }
+priv fn tab_id(r: Rig, i: u64) -> ui.Id {
+    let d: view editor.Doc = r.held.app.desk.editor.docs[i]
+    ui.key("root").child("body").child("main").child("editor").child("bar").child("tabs").child(editor.tab_key(d, i)).child("tab")
+}
 
 priv fn tab_names(r: Rig) -> Vec<str> { r.held.app.desk.editor.docs.map { d => d.name.clone() } }
 
@@ -18,7 +21,17 @@ priv fn Rig.open_tabs(files: Vec<str>) -> Rig needs { std.sys.Fs } {
     r
 }
 
-priv fn Rig.tab_rect(r: Rig, i: u64) -> ui.Rect { r.scene.rect_of(tab_id(i)) ?? ui.Rect.zero() }
+priv fn Rig.tab_rect(r: Rig, i: u64) -> ui.Rect { r.scene.rect_of(tab_id(r, i)) ?? ui.Rect.zero() }
+
+priv fn Rig.tick(mut r: Rig, now_ns: u64) {
+    r.scene.input_with(mut r.held, .Tick { now_ns }, { h, mut v => draw(h.app, mut v) }, { mut h, move m, move c =>
+        h.sent.push(move m)
+        move c
+    })
+    r.frame()
+}
+
+priv fn close_f(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.5 }
 
 priv fn Rig.right_click(mut r: Rig, x: f32, y: f32) needs { std.sys.Fs } {
     let (drv, pump) = ui.engine.InputDriver.begin_input_with_meta(mut r.scene, .Down { x, y }, 0u64, ui.engine.InputMeta { button: .Right })
@@ -40,6 +53,10 @@ priv fn Rig.right_click(mut r: Rig, x: f32, y: f32) needs { std.sys.Fs } {
     done = true
     let asks: Vec<Ask> = []
     for m in move std.mem.take(mut r.held.sent) { update(mut r.held.app, move m, mut asks) }
+    ui.dispatch_with(mut r.scene, mut r.held, .Edit(.Release), { h, mut v => draw(h.app, mut v) }, { mut h, move _m, move c =>
+        c.focus(focus_id(h.app))
+        move c
+    })
     r.scene.invalidate()
     r.frame()
 }
@@ -54,7 +71,7 @@ test "dragging a tab right reorders tabs and keeps the dragged tab active" {
         r.send(.Down { x: r0.x + 20.0, y })
         assert r.held.app.desk.editor.active == 0
         r.send(.Move { x: r2.x + r2.w - 10.0, y })
-        assert r.held.app.desk.editor.tab_drag == .Some(editor.TabDrag { from: 0, to: 2, moved: true })
+        assert r.held.app.desk.editor.tab_drag is .Some(d) && d.from == 0 && d.to == 2 && d.moved && d.dx > 0.0
         r.send(.Up { x: r2.x + r2.w - 10.0, y })
         assert r.held.app.desk.editor.tab_drag is .None
         assert tab_names(r) == ["b.blood", "c.blood", "a.blood"]
@@ -71,7 +88,7 @@ test "dragging a tab left reorders tabs and keeps the dragged tab active" {
         let y = r2.y + r2.h / 2.0
         r.send(.Down { x: r2.x + 20.0, y })
         r.send(.Move { x: r0.x + 10.0, y })
-        assert r.held.app.desk.editor.tab_drag == .Some(editor.TabDrag { from: 2, to: 0, moved: true })
+        assert r.held.app.desk.editor.tab_drag is .Some(d) && d.from == 2 && d.to == 0 && d.moved && d.dx < 0.0
         r.send(.Up { x: r0.x + 10.0, y })
         assert r.held.app.desk.editor.tab_drag is .None
         assert tab_names(r) == ["c.blood", "a.blood", "b.blood"]
@@ -135,6 +152,7 @@ test "pressing Escape or cancelling a tab drag leaves tab order unchanged" {
         assert r.held.app.desk.editor.tab_drag is .None
         r.send(.Up { x: r2.x + r2.w - 5.0, y })
         assert tab_names(r) == ["a.blood", "b.blood", "c.blood"]
+        r.tick(1_000_000_000)
 
         // Cancel via ui.Input.Cancel.
         r.send(.Down { x: r0.x + 20.0, y })
@@ -149,7 +167,7 @@ test "pressing Escape or cancelling a tab drag leaves tab order unchanged" {
 test "clicking a tab close button closes the tab without starting a drag" {
     provide { std.sys.MemFs } {
         let r = Rig.open_tabs(["a.blood", "b.blood", "c.blood"])
-        let x1 = r.scene.rect_of(tab_id(1).child("x")) ?? ui.Rect.zero()
+        let x1 = r.scene.rect_of(tab_id(r, 1).child("x")) ?? ui.Rect.zero()
         assert x1.w > 0.0
         r.send(.Down { x: x1.x + x1.w / 2.0, y: x1.y + x1.h / 2.0 })
         assert r.held.app.desk.editor.tab_drag is .None
@@ -214,5 +232,190 @@ test "starting a tab drag takes keyboard focus away from the terminal" {
         assert !r.held.app.desk.terms.on
         assert r.held.app.desk.panels.typing.is_empty()
         r.send(.Up { x: r0.x + 20.0, y })
+    }
+}
+
+test "dragging a tab tracks the pointer horizontally within the tab bar bounds" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_tabs(["a.blood", "b.blood", "c.blood"])
+        let r0 = r.tab_rect(0)
+        let r2 = r.tab_rect(2)
+        let y = r0.y + r0.h / 2.0
+        let start_x = r0.x + 20.0
+        let min_x = r0.x
+        let max_x = r2.x + r2.w - r0.w
+
+        r.send(.Down { x: start_x, y })
+        // Within threshold: tab stays at origin.
+        r.send(.Move { x: start_x + 2.0, y })
+        assert close_f(r.tab_rect(0).x, min_x)
+
+        // Past threshold: dragged tab tracks pointer delta 1:1.
+        r.send(.Move { x: start_x + 40.0, y })
+        assert close_f(r.tab_rect(0).x, min_x + 40.0)
+        r.send(.Move { x: start_x + 115.0, y })
+        assert close_f(r.tab_rect(0).x, min_x + 115.0)
+
+        // Past right and left ends: clamped strictly within tab strip bounds.
+        r.send(.Move { x: start_x + 900.0, y })
+        assert close_f(r.tab_rect(0).x, max_x)
+        r.send(.Move { x: min_x - 300.0, y })
+        assert close_f(r.tab_rect(0).x, min_x)
+
+        r.send(.Cancel)
+    }
+}
+
+test "neighboring tabs smoothly animate aside during drag and settle smoothly on drop and cancel" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_tabs(["a.blood", "b.blood", "c.blood"])
+        let r0 = r.tab_rect(0)
+        let r1 = r.tab_rect(1)
+        let r2 = r.tab_rect(2)
+        let y = r0.y + r0.h / 2.0
+        let start_x = r0.x + 20.0
+
+        // Drag tab 0 past tab 1's midpoint: tab 1 begins smoothly sliding left toward r0.x.
+        r.send(.Down { x: start_x, y })
+        let cross_x = r1.x + r1.w / 2.0 + 10.0
+        r.send(.Move { x: cross_x, y })
+        assert r.scene.wants_frame_now()
+        // At t = 0, tab 1 starts from its previous position (no pop).
+        assert close_f(r.tab_rect(1).x, r1.x)
+        // Mid-flight at 60ms: tab 1 is strictly between its old x and its target r0.x.
+        r.tick(60_000_000)
+        let mid_b = r.tab_rect(1).x
+        assert mid_b < r1.x - 1.0 && mid_b > r0.x + 1.0
+        // Settled at 1s: tab 1 sits cleanly at r0.x, opening the gap for tab 0.
+        r.tick(1_000_000_000)
+        assert close_f(r.tab_rect(1).x, r0.x)
+        assert !r.scene.wants_frame_now()
+
+        // Drop tab 0 while offset from its exact landing slot: tab 0 (now index 1) settles smoothly.
+        let drop_x = r.tab_rect(0).x
+        assert !close_f(drop_x, r1.x)
+        r.send(.Up { x: cross_x, y })
+        assert tab_names(r) == ["b.blood", "a.blood", "c.blood"]
+        assert r.scene.wants_frame_now()
+        assert close_f(r.tab_rect(1).x, drop_x)
+        // Tab 0 (b.blood) stayed put at r0.x without jumping.
+        assert close_f(r.tab_rect(0).x, r0.x)
+        r.tick(1_050_000_000)
+        let mid_drop = r.tab_rect(1).x
+        let lo = std.num.min(drop_x, r1.x)
+        let hi = std.num.max(drop_x, r1.x)
+        assert mid_drop > lo + 0.5 && mid_drop < hi - 0.5
+        r.tick(2_000_000_000)
+        assert close_f(r.tab_rect(1).x, r1.x)
+        assert !r.scene.wants_frame_now()
+
+        // Drag tab 0 (b.blood) past tab 1 then cancel via Escape: both smoothly settle back.
+        let b0 = r.tab_rect(0)
+        let a1 = r.tab_rect(1)
+        r.send(.Down { x: b0.x + 20.0, y })
+        r.send(.Move { x: a1.x + a1.w / 2.0 + 12.0, y })
+        r.tick(3_000_000_000)
+        assert close_f(r.tab_rect(1).x, b0.x)
+        let dragged_at = r.tab_rect(0).x
+        r.send(.Key { key: .Escape })
+        assert tab_names(r) == ["b.blood", "a.blood", "c.blood"]
+        assert r.scene.wants_frame_now()
+        r.tick(3_050_000_000)
+        let back0 = r.tab_rect(0).x
+        let back1 = r.tab_rect(1).x
+        assert back0 > b0.x + 0.5 && back0 < dragged_at - 0.5
+        assert back1 > b0.x + 0.5 && back1 < a1.x - 0.5
+        r.tick(4_000_000_000)
+        assert close_f(r.tab_rect(0).x, b0.x)
+        assert close_f(r.tab_rect(1).x, a1.x)
+        assert !r.scene.wants_frame_now()
+    }
+}
+
+test "reduced motion snaps tab drag gaps and settle positions immediately without animating" {
+    provide { std.sys.MemFs } {
+        let r = Rig.open_tabs(["a.blood", "b.blood", "c.blood"])
+        r.held.app.settings.animate = false
+        r.scene.invalidate()
+        r.frame()
+
+        let r0 = r.tab_rect(0)
+        let r1 = r.tab_rect(1)
+        let y = r0.y + r0.h / 2.0
+        let cross_x = r1.x + r1.w / 2.0 + 10.0
+
+        // Crossing midpoint snaps neighbor immediately with no active animation frames.
+        r.send(.Down { x: r0.x + 20.0, y })
+        r.send(.Move { x: cross_x, y })
+        assert close_f(r.tab_rect(1).x, r0.x)
+        assert !r.scene.wants_frame_now()
+
+        // Dropping snaps the dragged tab straight to its landing slot.
+        r.send(.Up { x: cross_x, y })
+        assert tab_names(r) == ["b.blood", "a.blood", "c.blood"]
+        assert close_f(r.tab_rect(1).x, r1.x)
+        assert !r.scene.wants_frame_now()
+
+        // System-level reduced motion (`still = true`) also snaps cleanly on cancel.
+        r.held.app.settings.animate = true
+        r.held.app.still = true
+        r.scene.invalidate()
+        r.frame()
+        r.send(.Down { x: r0.x + 20.0, y })
+        r.send(.Move { x: cross_x, y })
+        assert close_f(r.tab_rect(1).x, r0.x)
+        r.send(.Key { key: .Escape })
+        assert close_f(r.tab_rect(0).x, r0.x)
+        assert close_f(r.tab_rect(1).x, r1.x)
+        assert !r.scene.wants_frame_now()
+    }
+}
+
+test "switching, close buttons, tooltips, right-click menus, and narrow tabs work after animated drags" {
+    provide { std.sys.MemFs } {
+        let files: Vec<str> = [
+            "first_long_module_name.blood"
+            "second_long_module_name.blood"
+            "third_long_module_name.blood"
+            "fourth_long_module_name.blood"
+            "fifth_long_module_name.blood"
+            "sixth_long_module_name.blood"
+        ]
+        let r = Rig.open_tabs(files)
+        let r0 = r.tab_rect(0)
+        let r3 = r.tab_rect(3)
+        let y = r0.y + r0.h / 2.0
+
+        // Drag first narrow tab to index 3 and let animations settle.
+        r.send(.Down { x: r0.x + 15.0, y })
+        r.send(.Move { x: r3.x + r3.w - 4.0, y })
+        r.send(.Up { x: r3.x + r3.w - 4.0, y })
+        r.tick(1_000_000_000)
+        assert r.held.app.desk.editor.docs[3].name == "first_long_module_name.blood"
+        assert r.held.app.desk.editor.active == 3
+
+        // Clicking another tab switches to it cleanly.
+        let r1 = r.tab_rect(1)
+        r.send(.Down { x: r1.x + 15.0, y })
+        r.send(.Up { x: r1.x + 15.0, y })
+        assert r.held.app.desk.editor.active == 1
+
+        // Hovering the moved tab shows its tooltip.
+        let moved = r.tab_rect(3)
+        assert r.rest(moved.x + 15.0, y) == "first_long_module_name.blood|"
+
+        // Right-clicking the moved tab opens its tab menu.
+        r.right_click(moved.x + 15.0, y)
+        assert r.held.app.context is .Some(_)
+
+        // Clicking the moved tab's close button closes that exact tab.
+        r.send(.Key { key: .Escape })
+        assert r.held.app.context is .None
+        let close_x = r.scene.rect_of(tab_id(r, 3).child("x")) ?? ui.Rect.zero()
+        assert close_x.w > 0.0
+        r.send(.Down { x: close_x.x + close_x.w / 2.0, y: close_x.y + close_x.h / 2.0 })
+        r.send(.Up { x: close_x.x + close_x.w / 2.0, y: close_x.y + close_x.h / 2.0 })
+        assert r.held.app.desk.editor.docs.len() == 5
+        assert !(tab_names(r).contains("first_long_module_name.blood"))
     }
 }

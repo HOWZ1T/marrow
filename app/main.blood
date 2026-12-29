@@ -339,7 +339,7 @@ fn title_of(a: App) -> str { if a.desk.project.root.is_empty() { "Hemogen" } els
 /// What the window needs besides its drawing: a title, a theme and a few timers.
 fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let kind = ui.app.WindowKind.Standard { initial_size: ui.app.Size { w: 1280.0, h: 820.0 }, min: .Some(ui.app.Size { w: 640.0, h: 420.0 }) }
-    sh.window_with(ui.app.MAIN, title_of(a), ui.app.WindowSpec { kind, theme: if a.light { .Light } else { .Dark }, capacity: 512 })
+    sh.window_with(ui.app.MAIN, title_of(a), ui.app.WindowSpec { kind, theme: if a.light { .Light } else { .Dark }, motion: look.motion_pref(a.palette()), capacity: 512 })
     sh.on_close(.Run(.Quit))
     // The first message also puts the keyboard where it belongs, so typing works before any click.
     if !a.desk.started { sh.every("start", std.time.millis(20), if a.desk.project.root.is_empty() { .Focus } else { .Run(.RunChecks) }) }
@@ -351,7 +351,7 @@ fn shell(a: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
 }
 
 fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>, crew: Mutex<Crews>, host: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, ui.desktop.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
-    let quiet = msg is .Run(.FollowTheme) | .Scroll(.PanTick) | .Hint(_)
+    let quiet = msg is .Run(.FollowTheme) | .Scroll(.PanTick) | .Hint(_) | .Edit(.TabDragMove { .. })
     let asks: Vec<Ask> = []
     update(mut a, move msg, mut asks)
     if asks.len() > 0 {

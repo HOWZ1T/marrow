@@ -91,6 +91,69 @@ pub fn tab_drop_edge(drag: TabDrag, tab: u64) -> Option<TabEdge> {
     if drag.to < drag.from { .Some(.Left) } else { .Some(.Right) }
 }
 
+/// Stable view key for tab `d` so `ui` preserves its identity and FLIP animation tracks across reorders.
+/// Uses `d.id` when assigned (`> 0`), falling back to `index`.
+pub fn tab_key(d: Doc, index: u64) -> str {
+    if d.id > 0 { "tab-${d.id}" } else { "tab-ix-$index" }
+}
+
+/// Bar-local left x coordinate for the dragged tab `from` displaced by `dx`,
+/// clamped within the horizontal bounds of the tab strip and `room`.
+/// Returns `0.0` when `spans` is empty or `from` is out of range.
+pub fn tab_drag_x(spans: Vec<(f32, f32)>, from: u64, dx: f32, room: f32, sees: bool) -> f32 {
+    let n = spans.len()
+    if n == 0 || from >= n { return 0.0 }
+    let pad: f32 = if sees { 6.0 } else { 0.0 }
+    let min_x = spans[0].0
+    let tabs_right = spans[n - 1].0 + spans[n - 1].1
+    let bar_right = std.num.max(min_x, room - pad)
+    let limit = std.num.min(tabs_right, bar_right)
+    let max_x = std.num.max(min_x, limit - spans[from].1)
+    let safe_dx: f32 = if std.f32.is_finite(dx) { dx } else { 0.0 }
+    look.clamp_f(spans[from].0 + safe_dx, min_x, max_x)
+}
+
+/// Bar-local left x coordinate for each tab index `0..spans.len()`.
+/// When `drag` is active (`moved == true`), neighboring tabs shift aside to open a gap of the
+/// dragged tab's width at `drag.to`, and the dragged tab tracks `tab_drag_x`.
+/// Otherwise every tab stays at its resting `spans[i].0`.
+pub fn tab_drag_positions(spans: Vec<(f32, f32)>, drag: Option<TabDrag>, room: f32, sees: bool) -> Vec<f32> {
+    let n = spans.len()
+    let out: Vec<f32> = []
+    for i in 0..n { out.push(spans[i].0) }
+    let .Some(d) = drag else { return out }
+    if !d.moved || n <= 1 || d.from >= n { return out }
+    let to = if d.to < n { d.to } else { n - 1 }
+    let gap: f32 = if sees { 3.0 } else { 0.0 }
+    let x = spans[0].0
+    let slot: u64 = 0
+    for k in 0..n {
+        if k == d.from { continue }
+        if slot == to {
+            x += spans[d.from].1 + gap
+            slot += 1
+        }
+        out[k] = x
+        x += spans[k].1 + gap
+        slot += 1
+    }
+    out[d.from] = tab_drag_x(spans, d.from, d.dx, room, sees)
+    out
+}
+
+/// Draw order for tab indices `0..count` inside the tab bar stack.
+/// Keeps natural order at rest, and moves the actively dragged tab last so it paints above neighbors.
+pub fn tab_paint_order(count: u64, drag: Option<TabDrag>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if drag is .Some(d) && d.moved && d.from < count {
+        for i in 0..count { if i != d.from { out.push(i) } }
+        out.push(d.from)
+        return out
+    }
+    for i in 0..count { out.push(i) }
+    out
+}
+
 /// How near the edge of a page a drag has to come to scroll it.
 const EDGE: f32 = 28.0
 
@@ -123,9 +186,11 @@ pub fn Editor.draw_tabs(e: Editor, p: look.Palette, width: f32, mut v: ui.View<M
     let bar = v.style(ui.Style { bg: .Some(p.ground()), clip_children: true, radii: p.corners(true) })
     // On glass a tab is a pill, like the ones in the panels. Without, the front one joins the code below it.
     let tall: f32 = if p.sees { 26.0 } else { TAB_H }
-    let on = v.style(ui.Style { bg: .Some(if p.sees { p.raised } else { p.code_bg }), clip_children: true, radius: if p.sees { 7.0 } else { 0.0 } })
-    let off = v.style(ui.Style { hover_bg: .Some(p.hover), clip_children: true, radius: if p.sees { 7.0 } else { 0.0 } })
-    let dragged = v.style(ui.Style { bg: .Some(if p.sees { p.raised } else { p.code_bg }), border: .Some(p.accent.with_alpha(0.6)), border_w: 1.0, opacity: 0.72, clip_children: true, radius: if p.sees { 7.0 } else { 0.0 } })
+    let dragging = e.tab_drag is .Some(d) && d.moved
+    let base_trans = if dragging { look.reflow(p) } else { look.settle(p) }
+    let on = v.style(ui.Style { bg: .Some(if p.sees { p.raised } else { p.code_bg }), clip_children: true, radius: if p.sees { 7.0 } else { 0.0 }, transition: base_trans })
+    let off = v.style(ui.Style { hover_bg: .Some(p.hover), clip_children: true, radius: if p.sees { 7.0 } else { 0.0 }, transition: base_trans })
+    let dragged = v.style(ui.Style { bg: .Some(if p.sees { p.raised } else { p.code_bg }), border: .Some(p.accent.with_alpha(0.6)), border_w: 1.0, opacity: 0.94, shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.22, clip_children: true, radius: if p.sees { 7.0 } else { 0.0 }, transition: .Snap })
     let shut = v.style(ui.Style { hover_bg: .Some(p.line), radius: 4.0 })
     let clip = v.style(ui.Style { clip_children: true })
     // Tabs are as wide as their names until they no longer fit. Then the long ones give way.
@@ -142,59 +207,60 @@ pub fn Editor.draw_tabs(e: Editor, p: look.Palette, width: f32, mut v: ui.View<M
     let room = width - side
     let spans = tab_spans(wides, lives, room, p.sees)
     let count = e.docs.len()
+    let positions = tab_drag_positions(spans, e.tab_drag, room, p.sees)
+    let order = tab_paint_order(count, e.tab_drag)
     v.row("bar", ui.Box { style: bar, ..ui.Box.fixed(width, TAB_H) }) { mut v =>
-    v.row("tabs", ui.Box { style: bar, align: .Center, gap: if p.sees { 3.0 } else { 0.0 }, pad: ui.Insets.xy(if p.sees { 6.0 } else { 0.0 }, 0.0), ..ui.Box.fixed(room, TAB_H) }) { mut v =>
-        for i in 0..count {
+    v.stack("tabs", ui.Box { style: bar, ..ui.Box.fixed(room, TAB_H) }) { mut v =>
+        for i in order {
             let live = i == e.active
             let dirty = e.docs[i].buf.is_dirty()
             let extra: f32 = if e.docs[i].live { TAB_LIVE_W } else { 0.0 }
             let name_w = spans[i].1 - TAB_PAD - extra
             let is_dragged = e.tab_drag is .Some(d) && d.moved && d.from == i
             let style = if is_dragged { dragged } else if live { on } else { off }
-            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: tall }, align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 }, style }) { mut v =>
-                v.on_click(.Tab(i))
-                if e.tab_drag is .Some(d) && tab_drop_edge(d, i) is .Some(edge) {
-                    let ix: f32 = if edge is .Left { 0.0 } else { spans[i].1 - 2.0 }
-                    look.round(mut v, ix, 4.0, 2.0, tall - 8.0, p.accent, 1.0)
-                }
-                if e.docs[i].live { look.spinner(p, "busy", 12.0, p.call, mut v) }
-                v.stack("n", ui.Box { style: clip, ..ui.Box.fixed(name_w, 20.0) }) { mut v =>
-                    look.put(mut v, e.docs[i].name, 0.0, 0.0, wides[i] + 8.0, 20.0, if live { p.text } else { p.muted }, ui.Font { line_height: 20.0, trim_line_height: false, ..look.face(13.0) })
-                }
-                v.stack("x", ui.Box { style: shut, ..ui.Box.fixed(18.0, 18.0) }) { mut v =>
-                    v.on_click(.CloseAt(i))
-                    if dirty { look.round(mut v, 5.5, 5.5, 7.0, 7.0, p.accent, 3.5) } else {
-                        v.canvas_static("c", ui.Size { w: 18.0, h: 18.0 }, { mut c =>
-                            let st = ui.canvas.StrokeStyle { width: 1.2, ink: p.faint, caps: ui.CAP_ROUND }
-                            c.line(ui.canvas.Pt { x: 6.0, y: 6.0 }, ui.canvas.Pt { x: 12.0, y: 12.0 }, st)
-                            c.line(ui.canvas.Pt { x: 12.0, y: 6.0 }, ui.canvas.Pt { x: 6.0, y: 12.0 }, st)
-                        })
+            let key = tab_key(e.docs[i], i)
+            v.row(key, ui.Box { align: .Center, pad: ui.Insets { left: positions[i], top: 0.0, right: 0.0, bottom: 0.0 }, ..ui.Box.fixed(room, TAB_H) }) { mut v =>
+                v.row("tab", ui.Box { w: .Fixed { pt: spans[i].1 }, h: .Fixed { pt: tall }, align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 }, style }) { mut v =>
+                    v.on_click(.Tab(i))
+                    if e.docs[i].live { look.spinner(p, "busy", 12.0, p.call, mut v) }
+                    v.stack("n", ui.Box { style: clip, ..ui.Box.fixed(name_w, 20.0) }) { mut v =>
+                        look.put(mut v, e.docs[i].name, 0.0, 0.0, wides[i] + 8.0, 20.0, if live { p.text } else { p.muted }, ui.Font { line_height: 20.0, trim_line_height: false, ..look.face(13.0) })
                     }
+                    v.stack("x", ui.Box { style: shut, ..ui.Box.fixed(18.0, 18.0) }) { mut v =>
+                        v.on_click(.CloseAt(i))
+                        if dirty { look.round(mut v, 5.5, 5.5, 7.0, 7.0, p.accent, 3.5) } else {
+                            v.canvas_static("c", ui.Size { w: 18.0, h: 18.0 }, { mut c =>
+                                let st = ui.canvas.StrokeStyle { width: 1.2, ink: p.faint, caps: ui.CAP_ROUND }
+                                c.line(ui.canvas.Pt { x: 6.0, y: 6.0 }, ui.canvas.Pt { x: 12.0, y: 12.0 }, st)
+                                c.line(ui.canvas.Pt { x: 12.0, y: 6.0 }, ui.canvas.Pt { x: 6.0, y: 12.0 }, st)
+                            })
+                        }
+                    }
+                    look.tip(look.Tip { text: if dirty { "Not saved yet. Press to save and close" } else { "Close" }, run: if live { "file.close" } else { "" } }, { move m => Msg.Hint(move m) }, mut v)
                 }
-                look.tip(look.Tip { text: if dirty { "Not saved yet. Press to save and close" } else { "Close" }, run: if live { "file.close" } else { "" } }, { move m => Msg.Hint(move m) }, mut v)
+                let drag_spans = spans.clone()
+                let tab_left = spans[i].0
+                let cur_drag = e.tab_drag
+                v.on_drag({ ev =>
+                    match ev.kind {
+                        .Start => .Some(Msg.TabDragStart(i))
+                        .Move => {
+                            if count <= 1 { return .None }
+                            let .Some(d) = cur_drag else { return .None }
+                            let moved = d.moved || std.f32.abs(ev.dx) >= TAB_DRAG_THRESHOLD
+                            if !moved { return .None }
+                            let local_x = tab_left + (ev.x - ev.rect.x)
+                            let to = tab_drop_target(drag_spans, i, local_x)
+                            if d.moved && d.to == to && d.dx == ev.dx { return .None }
+                            .Some(Msg.TabDragMove { to, dx: ev.dx })
+                        }
+                        .End => .Some(Msg.TabDragEnd)
+                        .Cancel => .Some(Msg.TabDragCancel)
+                    }
+                })
+                let tip = look.Tip { run: "@tab", arg: "$i" }
+                v.on_input({ move e => if !dragging && tip.hear(e) is .Some(m) { .Send(Msg.Hint(move m)) } else if e.kind is .Down { button: .Right, .. } { .Send(Msg.TabMenu { tab: i, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } })
             }
-            let drag_spans = spans.clone()
-            let tab_left = spans[i].0
-            let cur_drag = e.tab_drag
-            v.on_drag({ ev =>
-                match ev.kind {
-                    .Start => .Some(Msg.TabDragStart(i))
-                    .Move => {
-                        if count <= 1 { return .None }
-                        let .Some(d) = cur_drag else { return .None }
-                        let moved = d.moved || std.f32.abs(ev.dx) >= TAB_DRAG_THRESHOLD
-                        if !moved { return .None }
-                        let local_x = tab_left + (ev.x - ev.rect.x)
-                        let to = tab_drop_target(drag_spans, i, local_x)
-                        if d.moved && d.to == to { return .None }
-                        .Some(Msg.TabDragMove { to })
-                    }
-                    .End => .Some(Msg.TabDragEnd)
-                    .Cancel => .Some(Msg.TabDragCancel)
-                }
-            })
-            let tip = look.Tip { run: "@tab", arg: "$i" }
-            v.on_input({ move e => if tip.hear(e) is .Some(m) { .Send(Msg.Hint(move m)) } else if e.kind is .Down { button: .Right, .. } { .Send(Msg.TabMenu { tab: i, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } })
         }
     }
         if tools is .Some(i) { draw_tools(e.tools[i], p, side, mut v) }

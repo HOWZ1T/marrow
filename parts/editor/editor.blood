@@ -47,12 +47,16 @@ pub struct TabDrag {
     pub to: u64
     /// True once pointer travel has crossed `TAB_DRAG_THRESHOLD`.
     pub moved: bool = false
+    /// Horizontal pointer travel in points since the drag started.
+    pub dx: f32 = 0.0
 }
 
 /// The open files, and what's going on in the front one.
 pub struct Editor {
     pub docs: Vec<Doc> = []
     pub active: u64 = 0
+    /// Next unique tab id assigned by `Editor.add`.
+    next_tab: u64 = 1
     pub search: Option<Search> = .None
     /// The mouse button went down in the code and is still held.
     pub selecting: bool = false
@@ -93,7 +97,7 @@ pub enum Msg {
     Tab(u64)
     /// Dragging a tab to reorder it: press on a tab, move toward a target slot, drop, or cancel.
     TabDragStart(u64)
-    TabDragMove { to: u64 }
+    TabDragMove { to: u64, dx: f32 = 0.0 }
     TabDragEnd
     TabDragCancel
     CloseAt(u64)
@@ -159,6 +163,12 @@ pub fn Editor.front(mut e: Editor, path: str) -> bool {
 
 pub fn Editor.add(mut e: Editor, move d: Doc) {
     e.tab_drag = .None
+    if d.id == 0 {
+        d.id = e.next_tab
+        e.next_tab += 1
+    } else if d.id >= e.next_tab {
+        e.next_tab = d.id + 1
+    }
     e.docs.push(move d)
     e.active = e.docs.len() - 1
 }
@@ -211,10 +221,11 @@ pub fn Editor.update(mut e: Editor, move msg: Msg) {
         .Tab(i) => if i < e.docs.len() { e.active = i }
         .TabDragStart(i) => if i < e.docs.len() {
             e.active = i
-            e.tab_drag = .Some(TabDrag { from: i, to: i, moved: false })
+            e.tab_drag = .Some(TabDrag { from: i, to: i, moved: false, dx: 0.0 })
         }
-        .TabDragMove { to } => if e.tab_drag is .Some(d) && to < e.docs.len() {
-            e.tab_drag = .Some(TabDrag { from: d.from, to, moved: true })
+        .TabDragMove { to, dx } => if e.tab_drag is .Some(d) && to < e.docs.len() {
+            let safe_dx: f32 = if std.f32.is_finite(dx) { dx } else { d.dx }
+            e.tab_drag = .Some(TabDrag { from: d.from, to, moved: true, dx: safe_dx })
         }
         .TabDragEnd => if std.mem.take(mut e.tab_drag) is .Some(d) && d.moved && d.from != d.to {
             let _ = e.move_tab(d.from, d.to)
@@ -768,6 +779,7 @@ priv fn Editor.show(mut e: Editor, owner: u64, act: hemogen_plugin.Act, front: b
     d.refresh()
     for k in 0..e.docs.len() {
         if e.docs[k].path == path {
+            d.id = e.docs[k].id
             d.top = e.docs[k].top
             // One that follows its end goes back there only when it's shown anew.
             if d.goal.is_empty() || (d.follows && !front) { d.goal = e.docs[k].goal.clone() }
