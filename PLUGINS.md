@@ -214,6 +214,7 @@ preview is made this way, and so can any page of your own.
 | `step` | one thing that was done, in a line | `spans`, `mark` for a symbol, `tone` for its color, `run` and `arg` for a press on it, `open` for an arrow, `live` while it goes on |
 | `share` | how far something is, as a bar | `share` from 0 to 1, `indent` |
 | `columns` | side-by-side columns of cards, such as a Kanban board | `columns`, each with `title`, `badge`, `tone`, `empty`, `buttons`, and `cards` (`title`, `spans`, `tone`, `badge`, `run`, `arg`, `tip`, `buttons`) |
+| `picture` | a picture | `source` (project file path or web address), `text` for its description, `indent`, and optional `run` and `arg` when pressed |
 
 A line of a `diff` has `side` (`cut`, `add`, `gap` for lines left out, or none for a line on both sides), `old` and `new` for
 its numbers, `text`, and `marks`: pairs of bytes to highlight. A `gap` can have a `run` and an `arg`, and so can a line. Lines
@@ -254,7 +255,7 @@ one, so they don't suit keys.
   `font_size=15`, `glass=60`, `flow=off`, `panel.git=right` or `plugin.todos=off`
 - **Terminal:** `terminal.show`, `terminal.new`, `terminal.next`, `terminal.close`, `terminal.open` (folder), `terminal.run`
   (a command to type in a new one)
-- **The rest:** `check.run`, `plugins.reload`, `plugins.start` (name),
+- **The rest:** `check.run`, `picture.load` (web address), `plugins.reload`, `plugins.start` (name),
   `plugins.stop` (name), `app.quit`
 - **Git:** `git.commit`, `git.stage-all`, `git.stage-file`, `git.diff-file`, `git.pull`, `git.push`,
   `git.fetch`, `git.refresh`, `git.init`

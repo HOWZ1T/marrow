@@ -1,6 +1,6 @@
 # page
 
-Formatted text as data. A page is a `Vec<page.Block>`: headings, paragraphs, list items, code, tables, rules, diffs with
+Formatted text as data. A page is a `Vec<page.Block>`: headings, paragraphs, list items, code, tables, rules, pictures, diffs with
 marks and buttons, steps, notes and progress bars.
 What makes a page and what shows it needn't know each other, and the types turn into JSON, so they can be
 separate programs.

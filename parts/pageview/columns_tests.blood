@@ -40,7 +40,7 @@ test "paint_columns registers card button hits before the card body hit" {
     let hits_box = Mutex.new(Vec.new<Hit>())
     let pal = look.Palette.dark()
     let _ = scene.step_with(0u64, mut shell, ui.OutlineText {}, { _, mut v =>
-        let l = lay_page("t", blocks, 0.0, "", pal, 900.0, 600.0, mut v)
+        let l = lay_page("t", blocks, Pictures {}, 0.0, "", pal, 900.0, 600.0, mut v)
         hits_box.with { mut g => g = l.hits.clone() }
     })
     let hits = Mutex.into_inner(move hits_box)

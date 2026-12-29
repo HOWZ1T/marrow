@@ -30,6 +30,14 @@ pub enum Order {
     Stop { plugin: u64, id: str }
 }
 
+/// A web picture download running in the background (`curl`). Must be closed or aborted, never dropped.
+linear struct PictureFetch {
+    url: str
+    child: std.sys.IoChild
+    out: std.bytes.Bytes
+    err: std.bytes.Bytes
+}
+
 /// Every program that runs for one project.
 linear struct Crew {
     desk: u64
@@ -40,14 +48,15 @@ linear struct Crew {
     shells: Vec<Shell>
     guide: Option<Guide>
     hunt: job.Job
+    fetches: Vec<PictureFetch>
 }
 
 /// A plugin that sends or ignores more than this in one go is broken.
 const TOO_MUCH: u64 = 32_000_000
 
-fn Crew.new(desk: u64) -> Crew { Crew { desk, job: .None, out: std.bytes.Bytes.new(), workers: Vec.new_linear<Worker>(), helpers: Vec.new_linear<Helper>(), shells: Vec.new_linear<Shell>(), guide: .None, hunt: job.Job.new() } }
+fn Crew.new(desk: u64) -> Crew { Crew { desk, job: .None, out: std.bytes.Bytes.new(), workers: Vec.new_linear<Worker>(), helpers: Vec.new_linear<Helper>(), shells: Vec.new_linear<Shell>(), guide: .None, hunt: job.Job.new(), fetches: Vec.new_linear<PictureFetch>() } }
 
-fn Crew.busy(c: Crew) -> bool { c.workers.len() > 0 || (c.job is .Some(_)) || (c.guide is .Some(_)) || c.hunt.busy() }
+fn Crew.busy(c: Crew) -> bool { c.workers.len() > 0 || (c.job is .Some(_)) || (c.guide is .Some(_)) || c.hunt.busy() || c.fetches.len() > 0 }
 
 fn put_job(mut c: Crew, move next: Option<std.sys.IoChild>) needs { std.sys.Process } {
     let old = std.mem.replace(mut c.job, move next)
@@ -344,11 +353,96 @@ fn last_words(mut child: std.sys.IoChild) -> str {
     out
 }
 
+/// Start downloading a web picture in the background via `curl`, without blocking the UI loop.
+/// Returns `.None` once started, or a plain reason it couldn't start.
+fn Crew.start_fetch(mut c: Crew, url: str) -> Option<str> needs { std.sys.Process } {
+    if !pageview.is_web_source(url) || has_control_chars(url) { return .Some("Not a valid web address") }
+    for f in c.fetches { if f.url == url { return .None } }
+    let cmd = std.sys.command("curl")
+    for arg in ["-fsSL", "--max-redirs", "5", "--max-time", "15", "--max-filesize", "16777216", "--", url.clone()] {
+        std.sys.arg(mut cmd, arg)
+    }
+    let got = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true })
+    match move got {
+        .Ok(child) => {
+            c.fetches.push_linear(PictureFetch { url: url.clone(), child: move child, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() })
+            .None
+        }
+        .Err(_) => .Some("Can't run curl to load web pictures")
+    }
+}
+
+priv fn summarize_fetch_error(raw: str) -> str {
+    let low = std.text.lower(raw)
+    if low.contains("404") { return "Picture not found on server (404)" }
+    if low.contains("403") { return "Server refused access (403)" }
+    if low.contains("could not resolve") { return "Couldn't reach the host" }
+    if low.contains("timed out") || low.contains("timeout") { return "Timed out loading picture" }
+    if low.contains("maximum file size") { return "Picture is too large" }
+    for line in textbuf.split_lines(raw) {
+        let t = line.trim()
+        if !t.is_empty() { return t }
+    }
+    "Couldn't load picture from the web"
+}
+
+/// Drain finished background web picture downloads into `a.pictures.pending`. Returns true if any finished.
+fn Crew.poll_fetches(mut c: Crew, mut a: App) -> bool needs { std.sys.Process } {
+    let changed = false
+    let i: u64 = 0
+    while i < c.fetches.len() {
+        let ended = read_some(mut c.fetches[i].child, mut c.fetches[i].out)
+        for _ in 0..16u64 {
+            let n = try { c.fetches[i].child.read_stderr_within(mut c.fetches[i].err, 0)? } catch { std.sys.IoError { .. } => break }
+            if n == 0 { break }
+        }
+        if c.fetches[i].err.len() > LAST_WORDS * 2 {
+            let rest = c.fetches[i].err.view_of()[(c.fetches[i].err.len() - LAST_WORDS)..].to_vec()
+            c.fetches[i].err.clear()
+            c.fetches[i].err.push_bytes(rest)
+        }
+        let too_big = c.fetches[i].out.len() > MAX_PICTURE_BYTES
+        if !ended && !too_big {
+            i += 1
+            continue
+        }
+        let got = try c.fetches.remove(i)
+        match move got {
+            .Ok(f) => {
+                let PictureFetch { url, child, out, err } = move f
+                if too_big {
+                    child.abort()
+                    a.pictures.pending.push(FetchedPicture { url, error: "Picture is too large" })
+                } else {
+                    let status = try child.close_exit()
+                    let ok = match status {
+                        .Ok(std.sys.Exit.Code { code }) => code == 0
+                        _ => false
+                    }
+                    if ok {
+                        a.pictures.pending.push(FetchedPicture { url, bytes: std.bytes.Bytes.into_vec(move out) })
+                    } else {
+                        let why = summarize_fetch_error(std.text.from_utf8_lossy(err.view_of()))
+                        a.pictures.pending.push(FetchedPicture { url, error: move why })
+                    }
+                }
+                changed = true
+            }
+            .Err(_) => i += 1
+        }
+    }
+    changed
+}
+
 fn Crew.close(move c: Crew) needs { std.sys.Process, pty.PtySys, std.os.Libc } {
     while c.shells.len() > 0 { c.end_shell(0) }
     while c.helpers.len() > 0 { c.end_helper(0) }
     put_guide(mut c, .None)
-    let Crew { desk: _, job: work, out: _, workers, helpers, shells, guide, hunt } = move c
+    let Crew { desk: _, job: work, out: _, workers, helpers, shells, guide, hunt, fetches } = move c
+    Vec.drain_with(move fetches) { move f =>
+        let PictureFetch { url: _, child, out: _, err: _ } = move f
+        child.abort()
+    }
     job.Job.close(move hunt)
     match move guide {
         .Some(g) => {

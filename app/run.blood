@@ -164,6 +164,7 @@ pub fn App.act(mut a: App, run: str, arg: str, owner: Option<u64>, mut asks: Vec
             a.desk.note = "Copied"
         }
         "app.browse" => asks.push(.Url(arg.clone()))
+        "picture.load" => if a.pictures.request_web(arg) { asks.push(.FetchPicture(arg.clone())) }
         "app.about" => a.desk.note = "Hemogen $VERSION, an IDE for Blood written in Blood"
         "window.open" => asks.push(.Window(arg.clone()))
         "go.line" => if a.desk.editor.has_doc() {

@@ -24,3 +24,28 @@ test "links on Windows keep the drive" {
     assert got.any { s => s.arg == "C:/p/a.md" }
     assert got.any { s => s.arg == "C:/p/b.txt" }
 }
+
+test "picture addresses resolve local paths, keep web addresses, and drop other schemes" {
+    assert picture_source("shot.png", "/p/docs", "/p") == "/p/docs/shot.png"
+    assert picture_source("../brand/logo.png?v=2#top", "/p/docs", "/p") == "/p/brand/logo.png"
+    assert picture_source("/assets/my%20pic.jpg", "/p/docs", "/p") == "/p/assets/my pic.jpg"
+    assert picture_source("https://example.com/a.png", "/p/docs", "/p") == "https://example.com/a.png"
+    assert picture_source("HTTP://example.com/b.jpg", "/p/docs", "/p") == "HTTP://example.com/b.jpg"
+    assert picture_source("mailto:hi@example.com", "/p/docs", "/p") == ""
+    assert picture_source("ftp://example.com/a.png", "/p/docs", "/p") == ""
+    assert picture_source("", "/p/docs", "/p") == ""
+}
+
+test "pictures on Windows keep the drive and resolve relative paths" {
+    let got = render("![One](../img/a.png)\n\n![Two](/brand/b.jpg)", "C:/p/docs", "C:/p")
+    assert got.len() == 2
+    assert got[0].kind == "picture" && got[0].source == "C:/p/img/a.png"
+    assert got[1].kind == "picture" && got[1].source == "C:/p/brand/b.jpg"
+}
+
+test "a linked picture resolves both its picture source and its link command" {
+    let got = render("[![Diagram](../arch.png)](../README.md)", "/p/docs", "/p")
+    assert got.len() == 1
+    assert got[0].kind == "picture" && got[0].source == "/p/arch.png" && got[0].text == "Diagram"
+    assert got[0].run == "markdown.open" && got[0].arg == "/p/README.md"
+}

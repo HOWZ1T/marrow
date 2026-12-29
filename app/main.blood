@@ -246,6 +246,7 @@ fn settle(mut a: App, mut c: Crew, asks: Vec<Ask>, host: u64) -> bool needs { st
             .Reveal(path) => reveal(path)
             .Bin(path) => a.binned(path, to_bin(path))
             .Url(url) => ui.desktop.open_url(url) catch { _ => a.desk.note = "Can't open $url" }
+            .FetchPicture(url) => if c.start_fetch(url) is .Some(why) { a.pictures.pending.push(FetchedPicture { url: url.clone(), error: move why }) }
             .Window(path) => if !open_window(path) { a.desk.note = "Can't open another window" }
             .Shell(id) => {
                 let why = c.open_shell(mut a, id)
@@ -324,6 +325,7 @@ fn turn(mut a: App, mut c: Crew, now: i64, tick: bool, host: u64) -> bool needs 
     a.desk.terms.paint(a.light)
     if c.serve(mut a) { changed = true }
     if c.ask_around(mut a) { changed = true }
+    if c.poll_fetches(mut a) { changed = true }
     if std.mem.take(mut a.desk.recheck) { let _ = settle(mut a, mut c, [.Check], host) }
     if asks.len() > 0 { let _ = settle(mut a, mut c, asks, host) }
     if changed { a.rebuild() }
@@ -447,10 +449,14 @@ fn live(mut a: App, crew: Mutex<Crews>) -> bool needs { std.sys.Fs, std.sys.Proc
         if a.desk.terms.fit(room.with({ mut g => g })) { r.invalidate(ui.app.MAIN) }
         let (list, w, h) = seen.with({ mut g => (g.0.clone(), g.1, g.2) })
         let moved = false
-        let _ = r.with_window(ui.app.MAIN, { mut sh => moved = back.turn(mut a, mut sh, list, w, h, std.time.wall_ns()) })
+        let _ = r.with_window(ui.app.MAIN, { mut sh =>
+            moved = back.turn(mut a, mut sh, list, w, h, std.time.wall_ns())
+            if sync_pictures(mut a, mut sh) { moved = true }
+        })
         if moved { r.invalidate(ui.app.MAIN) }
         if crew.with({ mut cs => round(mut a, mut cs, host) }) { r.invalidate(ui.app.MAIN) }
     }
+    let _ = r.with_window(ui.app.MAIN, { mut sh => a.pictures.release_all(mut sh) })
     let _ = Mutex.into_inner(move room)
     let _ = Mutex.into_inner(move seen)
     r.close()
@@ -488,9 +494,11 @@ fn capture(mut a: App, crew: Mutex<Crews>, path: str) -> bool needs { std.sys.Fs
             scene.invalidate()
         }
     }
+    let _ = sync_pictures(mut a, mut sh)
     let kind = scene.step_host_with(a, mut sh, draw)
     if !(kind is .Idle) { let _ = sh.present_offscreen(mut scene, kind, false) }
     let ok = sh.screenshot(path)
+    a.pictures.release_all(mut sh)
     sh.close()
     ok
 }

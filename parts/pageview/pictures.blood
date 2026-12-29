@@ -1,0 +1,203 @@
+/// Pictures on a page: sizing, states handed in by the shell, and placeholders for missing or web pictures.
+namespace pageview
+
+/// Maximum height of a picture on a page, in points, so tall pictures still fit comfortably.
+pub const MAX_PICTURE_H: f32 = 560.0
+
+/// Command run when the user asks to load a web picture. Its `arg` is the picture's address.
+pub const LOAD_PICTURE: str = "picture.load"
+
+const PIC_PAD: f32 = 12.0
+const PIC_TITLE: f32 = 13.5
+const PIC_TITLE_LINE: f32 = 20.0
+const PIC_DETAIL: f32 = 12.5
+const PIC_DETAIL_LINE: f32 = 18.0
+
+/// How a picture on a page stands right now. The shell loads and decodes pictures and passes this in.
+pub enum PictureState {
+    /// Decoded and uploaded to the window, with its original pixel dimensions.
+    Ready { id: ui.ImageId, w: u64, h: u64 }
+    /// A web picture that hasn't been loaded yet, waiting for the user to ask.
+    Web
+    /// A web picture currently being downloaded.
+    Loading
+    /// Missing, outside the project, or unreadable, with a plain reason.
+    Broken(str)
+}
+
+/// Known picture states, keyed by `page.Block.source`.
+pub struct Pictures {
+    pub items: Map<str, PictureState> = Map.new()
+}
+
+/// A ready picture placed on the page, emitted as a `ui.View.image` node after painted primitives.
+@derive(Copy)
+struct PlacedPicture {
+    id: ui.ImageId
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+}
+
+/// Look up the state of a picture by `source`. An empty source is broken; an unknown web address is `Web`;
+/// any other unknown source is broken until the shell loads it.
+pub fn Pictures.state(pics: Pictures, source: str) -> PictureState {
+    if source.trim().is_empty() { return .Broken("Picture has no address") }
+    if pics.items.get_view(source) is .Some(st) { return st.to_owned() }
+    if is_web_source(source) { .Web } else { .Broken("Picture not loaded") }
+}
+
+/// Fit a picture of `pw` by `ph` pixels into a column `room` points wide without stretching it up
+/// or letting it exceed `MAX_PICTURE_H`, keeping its aspect ratio.
+pub fn picture_size(pw: u64, ph: u64, room: f32) -> (f32, f32) {
+    if pw == 0 || ph == 0 || !(room > 0.0) { return (0.0, 0.0) }
+    let w = pw.to_f32()
+    let h = ph.to_f32()
+    if w > room {
+        h = h * room / w
+        w = room
+    }
+    if h > MAX_PICTURE_H {
+        w = w * MAX_PICTURE_H / h
+        h = MAX_PICTURE_H
+    }
+    (std.num.max(std.f32.round(w), 1.0), std.num.max(std.f32.round(h), 1.0))
+}
+
+/// Whether `source` is an `http://` or `https://` web address.
+pub fn is_web_source(source: str) -> bool {
+    let low = std.text.lower(source.trim())
+    low.starts_with("http://") || low.starts_with("https://")
+}
+
+/// Short host or label for a web address, for the unloaded placeholder.
+pub fn web_host(source: str) -> str {
+    let s = source.trim()
+    let low = std.text.lower(s)
+    let rest: view str = if low.starts_with("https://") { s[8..s.len()] } else if low.starts_with("http://") { s[7..s.len()] } else { s }
+    let end = rest.len()
+    for sep in ["/", "?", "#"] {
+        let i = rest.find(sep) ?? end
+        if i < end { end = i }
+    }
+    if end == 0 { "the web" } else { rest[0..end].clone() }
+}
+
+priv fn pic_title(b: page.Block, fallback: str) -> str {
+    if b.text.trim().is_empty() { fallback.clone() } else { b.text.clone() }
+}
+
+priv fn web_buttons(b: page.Block) -> page.Block {
+    let btns: Vec<page.Span> = [page.Span { text: "Load picture", bold: true, run: LOAD_PICTURE.clone(), arg: b.source.clone(), tip: "Load ${b.source}" }]
+    page.Block { kind: "actions", buttons: move btns }
+}
+
+priv fn placeholder_height(title: str, detail: str, btns: Option<page.Block>, room: f32, w: Widths) -> f32 {
+    let inner = std.num.max(room - PIC_PAD * 2.0 - 24.0, 60.0)
+    let t_lines = lines_of([page.Span { text: title.clone() }], PIC_TITLE, true, inner, w)
+    let d_lines = lines_of([page.Span { text: detail.clone() }], PIC_DETAIL, false, inner, w)
+    let h = PIC_PAD + t_lines.to_f32() * PIC_TITLE_LINE + 3.0 + d_lines.to_f32() * PIC_DETAIL_LINE + PIC_PAD
+    if btns is .Some(row) { h += 10.0 + actions_height(row, inner, w) }
+    h
+}
+
+/// Height of a `picture` block within `room`, given current picture states.
+fn picture_height(b: page.Block, pics: Pictures, room: f32, w: Widths) -> f32 {
+    match pics.state(b.source) {
+        .Ready { id: _, w: pw, h: ph } => {
+            let (_, h) = picture_size(pw, ph, std.num.max(room - 2.0, 1.0))
+            h + 2.0
+        }
+        .Web => placeholder_height(pic_title(b, "Web picture"), "Picture from ${web_host(b.source)} isn't loaded until you ask.", .Some(web_buttons(b)), room, w)
+        .Loading => placeholder_height(pic_title(b, "Web picture"), "Loading picture from ${web_host(b.source)}...", .None, room, w)
+        .Broken(why) => placeholder_height(pic_title(b, "Missing picture"), why, .None, room, w)
+    }
+}
+
+/// Paint a `picture` block (or its web/loading/broken placeholder) and record any hits or placed images.
+fn paint_picture<M>(b: page.Block, pics: Pictures, x: f32, y: f32, room: f32, tall: f32, w: Widths, mut pen: Pen, mut v: ui.View<M>) {
+    let p = pen.p.clone()
+    match pics.state(b.source) {
+        .Ready { id, w: pw, h: ph } => {
+            let (dw, dh) = picture_size(pw, ph, std.num.max(room - 2.0, 1.0))
+            pen.round(mut v, x, y, dw + 2.0, dh + 2.0, p.line, 7.0)
+            pen.round(mut v, x + 1.0, y + 1.0, dw, dh, p.raised, 6.0)
+            if !pen.quiet { pen.pictures.push(PlacedPicture { id, x: x + 1.0, y: y + 1.0, w: dw, h: dh }) }
+            if !b.run.is_empty() {
+                pen.hits.push(Hit { x, y, w: dw + 2.0, h: dh + 2.0, run: b.run.clone(), arg: b.arg.clone(), tip: b.text.clone() })
+            }
+        }
+        .Web => {
+            let title = pic_title(b, "Web picture")
+            let detail = "Picture from ${web_host(b.source)} isn't loaded until you ask."
+            let btns = web_buttons(b)
+            paint_placeholder(b, title, detail, p.accent, "globe", false, .Some(btns), x, y, room, tall, w, mut pen, mut v)
+        }
+        .Loading => {
+            let title = pic_title(b, "Web picture")
+            let detail = "Loading picture from ${web_host(b.source)}..."
+            paint_placeholder(b, title, detail, p.call, "note", true, .None, x, y, room, tall, w, mut pen, mut v)
+        }
+        .Broken(why) => {
+            let title = pic_title(b, "Missing picture")
+            paint_placeholder(b, title, why, p.warn, "cross", false, .None, x, y, room, tall, w, mut pen, mut v)
+        }
+    }
+}
+
+priv fn paint_placeholder<M>(
+    b: page.Block, title: str, detail: str, tone: ui.Color, icon: str, live: bool, btns: Option<page.Block>,
+    x: f32, y: f32, room: f32, tall: f32, w: Widths, mut pen: Pen, mut v: ui.View<M>,
+) {
+    let p = pen.p.clone()
+    pen.round(mut v, x, y, room, tall, p.line, 7.0)
+    pen.round(mut v, x + 1.0, y + 1.0, room - 2.0, tall - 2.0, p.raised, 6.0)
+    pen.round(mut v, x, y, 4.0, tall, tone, 2.0)
+    pen.symbols.push(Symbol { name: icon.clone(), x: x + room - PIC_PAD - look.ICON, y: y + PIC_PAD + (PIC_TITLE_LINE - look.ICON) / 2.0, tone: .Some(tone), live })
+    let inner = std.num.max(room - PIC_PAD * 2.0 - 24.0, 60.0)
+    let saved_back = pen.back
+    pen.back = p.raised
+    let t_spans: Vec<page.Span> = [page.Span { text: title.clone() }]
+    let t_flow = flow(t_spans, PIC_TITLE, true, inner, w)
+    paint_flow(t_flow, t_spans, PIC_TITLE, true, false, PIC_TITLE_LINE, p.text, x + PIC_PAD, y + PIC_PAD, mut pen, mut v)
+    let dy = y + PIC_PAD + t_flow.lines.to_f32() * PIC_TITLE_LINE + 3.0
+    let d_spans: Vec<page.Span> = [page.Span { text: detail.clone() }]
+    let d_flow = flow(d_spans, PIC_DETAIL, false, inner, w)
+    paint_flow(d_flow, d_spans, PIC_DETAIL, false, false, PIC_DETAIL_LINE, p.muted, x + PIC_PAD, dy, mut pen, mut v)
+    if btns is .Some(row) {
+        let by = dy + d_flow.lines.to_f32() * PIC_DETAIL_LINE + 10.0
+        paint_buttons(row, x + PIC_PAD, by, inner, w, mut pen, mut v)
+    }
+    pen.back = saved_back
+    if !b.run.is_empty() {
+        pen.hits.push(Hit { x, y, w: room, h: tall, run: b.run.clone(), arg: b.arg.clone(), tip: b.text.clone() })
+    }
+}
+
+/// Emit a `ui.View.image` node for a ready picture, clipping smoothly if scrolled partially above the viewport.
+fn paint_placed_picture<M>(pic: PlacedPicture, i: u64, height: f32, mut v: ui.View<M>) {
+    if pic.id.is_none() || !(pic.w > 0.0) || !(pic.h > 0.0) { return }
+    if pic.y + pic.h <= 1.0 || pic.y >= height { return }
+    if pic.y >= 0.0 {
+        let clip = v.style(ui.Style { radius: 6.0, clip_children: true })
+        v.row("pic-$i", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: pic.x, top: pic.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.stack("f", ui.Box { style: clip, ..ui.Box.fixed(pic.w, pic.h) }) { mut v =>
+                v.image("img", ui.Size { w: pic.w, h: pic.h }, pic.id)
+            }
+        }
+    } else {
+        let vis = pic.y + pic.h
+        let grow = std.num.max(256.0, pic.h / vis + 2.0)
+        let sw = pic.w / grow
+        let sh = pic.h / grow
+        let anchor_y = (-pic.y) / (sh * (grow - 1.0))
+        let place = v.style(ui.Style { scale: grow, anchor_x: 0.0, anchor_y })
+        let clip = v.style(ui.Style { clip_children: true })
+        v.row("pic-$i", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: pic.x, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.stack("f", ui.Box { style: clip, ..ui.Box.fixed(pic.w, vis) }) { mut v =>
+                v.image_styled("img", ui.Size { w: sw, h: sh }, pic.id, place)
+            }
+        }
+    }
+}

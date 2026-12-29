@@ -20,14 +20,22 @@ priv struct Style {
     strike: u64 = 0
     run: str = ""
     arg: str = ""
+    /// Whether the current link came from an image fallback rather than an outer link.
+    img_link: bool = false
+}
+
+/// One piece of a paragraph: either formatted text spans or a picture block.
+priv enum ParaPart {
+    Text(Vec<page.Span>)
+    Pic { source: str, alt: str, run: str, arg: str }
 }
 
 /// Turn GitHub's Markdown into a page.
 ///
 /// A link's `run` is `LINK` and its `arg` the address as written. Addresses that could run something, such as
 /// `javascript:`, aren't links at all. Use `page.relink` to turn links into what your program does with them.
-/// Pictures come out as a link to the picture. Settings between two `---` lines at the top show as code, and
-/// HTML leaves only its words.
+/// Pictures come out as `picture` blocks with their description in `text` and address in `source` (empty when unsafe).
+/// Settings between two `---` lines at the top show as code, and HTML leaves only its words.
 pub fn render(text: str) -> Vec<page.Block> {
     let out: Vec<page.Block> = []
     let body = text.clone()
@@ -68,9 +76,29 @@ pub fn render(text: str) -> Vec<page.Block> {
                     out.push(page.Block { kind: "heading", level, id, quote: at.quotes, spans: move spans })
                 }
                 .Para { text, parent: _ } => {
-                    let spans = read_line(text.slice(batch.text), mut lines)
-                    if at.fresh { out.push(item(mut at, spans)) }
-                    else if !spans.is_empty() { out.push(page.Block { kind: "text", indent: at.lists, quote: at.quotes, spans: move spans }) }
+                    let parts = read_para(text.slice(batch.text), mut lines)
+                    let has_pic = parts.any { p => p is .Pic { .. } }
+                    if !has_pic {
+                        let spans: Vec<page.Span> = []
+                        for p in move parts { if p is .Text(s) { spans = move s } }
+                        if at.fresh { out.push(item(mut at, spans)) }
+                        else if !spans.is_empty() { out.push(page.Block { kind: "text", indent: at.lists, quote: at.quotes, spans: move spans }) }
+                    } else {
+                        for p in move parts {
+                            match move p {
+                                .Text(spans) => {
+                                    let trimmed = trim_spans(spans)
+                                    if trimmed.is_empty() { continue }
+                                    if at.fresh { out.push(item(mut at, trimmed)) }
+                                    else { out.push(page.Block { kind: "text", indent: at.lists, quote: at.quotes, spans: move trimmed }) }
+                                }
+                                .Pic { source, alt, run, arg } => {
+                                    if at.fresh { out.push(item(mut at, [])) }
+                                    out.push(page.Block { kind: "picture", source, text: alt, indent: at.lists, quote: at.quotes, run, arg })
+                                }
+                            }
+                        }
+                    }
                 }
                 .Rule => out.push(page.Block { kind: "rule", quote: at.quotes })
                 .Code { info, text } => {
@@ -142,6 +170,68 @@ pub fn without_tags(html: str) -> str {
     out
 }
 
+priv fn read_para(text: [u8], mut lines: md.Inlines) -> Vec<ParaPart> {
+    let parts: Vec<ParaPart> = []
+    let spans: Vec<page.Span> = []
+    let now = Style {}
+    let img_depth: u64 = 0
+    let img_source: str = ""
+    let img_alt: str = ""
+    let img_run: str = ""
+    let img_arg: str = ""
+    lines.parse(text) { e =>
+        if img_depth > 0 {
+            match e {
+                .Image { .. } => img_depth += 1
+                .EndImage => {
+                    img_depth -= 1
+                    if img_depth == 0 {
+                        if !spans.is_empty() {
+                            parts.push(.Text(std.mem.take(mut spans)))
+                        }
+                        parts.push(.Pic { source: img_source.clone(), alt: img_alt.trim(), run: img_run.clone(), arg: img_arg.clone() })
+                        img_source = ""
+                        img_alt = ""
+                        img_run = ""
+                        img_arg = ""
+                    }
+                }
+                .Text { text: raw } | .Code { text: raw } => img_alt.push(std.text.from_utf8_lossy(raw))
+                .Break { .. } => img_alt.push(" ")
+                .Autolink { text: raw, .. } => img_alt.push(std.text.from_utf8_lossy(raw))
+                _ => {}
+            }
+            return
+        }
+        match e {
+            .Image { dest, title: _, safe } => {
+                img_depth = 1
+                img_source = if safe { std.text.from_utf8_lossy(dest) } else { "" }
+                img_alt = ""
+                img_run = now.run.clone()
+                img_arg = now.arg.clone()
+            }
+            other => take(other, mut now, mut spans)
+        }
+    }
+    if !spans.is_empty() { parts.push(.Text(move spans)) }
+    parts
+}
+
+/// Remove leading and trailing whitespace around paragraph splits caused by pictures.
+priv fn trim_spans(spans: Vec<page.Span>) -> Vec<page.Span> {
+    let from: u64 = 0
+    while from < spans.len() && spans[from].text.trim_start().is_empty() { from += 1 }
+    let to = spans.len()
+    while to > from && spans[to - 1].text.trim_end().is_empty() { to -= 1 }
+    if from >= to { return [] }
+    let out = spans[from..to].to_vec()
+    out[0].text = out[0].text.trim_start()
+    let last = out.len() - 1
+    out[last].text = out[last].text.trim_end()
+    out
+}
+
 priv fn read_line(text: [u8], mut lines: md.Inlines) -> Vec<page.Span> {
     let out: Vec<page.Span> = []
     let now = Style {}
@@ -172,15 +262,27 @@ priv fn take(e: md.Inline, mut now: Style, mut out: Vec<page.Span>) {
             now.run = ""
             now.arg = ""
         }
-        .Link { dest, title: _, safe } => if safe { link(mut now, std.text.from_utf8_lossy(dest)) }
+        .Link { dest, title: _, safe } => if safe {
+            now.img_link = false
+            link(mut now, std.text.from_utf8_lossy(dest))
+        }
         .Image { dest, title: _, safe } => {
-            // The IDE can't show pictures yet, so its description links to the file.
-            if safe && now.run.is_empty() { link(mut now, std.text.from_utf8_lossy(dest)) }
+            // Headings and table cells stay inline spans, so keep a link fallback there.
+            if safe && now.run.is_empty() {
+                now.img_link = true
+                link(mut now, std.text.from_utf8_lossy(dest))
+            }
             add(mut out, now, "Image: ", false)
         }
-        .EndLink | .EndImage => {
+        .EndLink => {
             now.run = ""
             now.arg = ""
+            now.img_link = false
+        }
+        .EndImage => if now.img_link {
+            now.run = ""
+            now.arg = ""
+            now.img_link = false
         }
     }
 }

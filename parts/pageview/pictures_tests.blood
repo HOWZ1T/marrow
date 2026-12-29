@@ -1,0 +1,93 @@
+namespace pageview
+
+test "picture_size scales wide and tall pictures to fit while preserving aspect ratio and never upscaling" {
+    // Small picture keeps its natural size.
+    let (w1, h1) = picture_size(200, 100, 760.0)
+    assert w1 == 200.0 && h1 == 100.0
+    // Wide picture fits column width preserving 16:9 ratio.
+    let (w2, h2) = picture_size(1920, 1080, 760.0)
+    assert w2 == 760.0 && h2 == 428.0
+    // Tall picture fits MAX_PICTURE_H preserving aspect ratio.
+    let (w3, h3) = picture_size(800, 2000, 760.0)
+    assert h3 == MAX_PICTURE_H && w3 == 224.0
+    // Narrow panel shrinks even small pictures.
+    let (w4, h4) = picture_size(200, 100, 120.0)
+    assert w4 == 120.0 && h4 == 60.0
+    // Zero dimensions produce (0, 0).
+    let (w0, h0) = picture_size(0, 100, 500.0)
+    assert w0 == 0.0 && h0 == 0.0
+}
+
+test "Pictures.state classifies empty, unknown web, ready, loading, and broken sources" {
+    let pics = Pictures {}
+    let _ = pics.items.insert("/p/ok.png", .Ready { id: ui.ImageId { raw: 3u32 }, w: 64, h: 32 })
+    let _ = pics.items.insert("https://a.test/load.png", .Loading)
+    let _ = pics.items.insert("/p/bad.png", .Broken("File not found"))
+
+    assert pics.state("") is .Broken(_)
+    assert pics.state("https://example.com/pic.png") is .Web
+    assert pics.state("HTTP://example.com/pic.jpg") is .Web
+    assert is_web_source("https://example.com/a.png") && !is_web_source("/p/a.png")
+    assert web_host("https://cdn.example.com/img/a.png?x=1") == "cdn.example.com"
+    assert pics.state("/p/ok.png") is .Ready { w: 64, h: 32, .. }
+    assert pics.state("https://a.test/load.png") is .Loading
+    assert pics.state("/p/bad.png") is .Broken("File not found")
+    assert pics.state("/p/unknown.png") is .Broken(_)
+}
+
+test "a web picture block offers a Load picture button hit without loading automatically" {
+    let blocks: Vec<page.Block> = [
+        page.Block { kind: "picture", source: "https://example.com/hero.png", text: "Hero banner" }
+    ]
+    let scene = ui.Scene.open<u64>(128, 800.0, 600.0)
+    let shell = ui.FakeShell {}
+    let hits_box = Mutex.new(Vec.new<Hit>())
+    let pal = look.Palette.dark()
+    let _ = scene.step_with(0u64, mut shell, ui.OutlineText {}, { _, mut v =>
+        let l = lay_page("t", blocks, Pictures {}, 0.0, "", pal, 800.0, 600.0, mut v)
+        paint_page(blocks, Pictures {}, l, pal, mut v)
+        hits_box.with { mut g => g = l.hits.clone() }
+    })
+    let hits = Mutex.into_inner(move hits_box)
+    assert hits.any { h => h.run == LOAD_PICTURE && h.arg == "https://example.com/hero.png" }
+}
+
+test "a broken picture block lays out with room for its description and reason" {
+    let blocks: Vec<page.Block> = [
+        page.Block { kind: "picture", source: "/p/missing.png", text: "Architecture overview" }
+    ]
+    let pics = Pictures {}
+    let _ = pics.items.insert("/p/missing.png", .Broken("File not found"))
+    let scene = ui.Scene.open<u64>(128, 800.0, 600.0)
+    let shell = ui.FakeShell {}
+    let tall_box = Mutex.new(0.0f32)
+    let pal = look.Palette.dark()
+    let _ = scene.step_with(0u64, mut shell, ui.OutlineText {}, { _, mut v =>
+        let l = lay_page("t", blocks, pics, 0.0, "", pal, 800.0, 600.0, mut v)
+        paint_page(blocks, pics, l, pal, mut v)
+        tall_box.with { mut g => g = l.talls[0] }
+    })
+    assert Mutex.into_inner(move tall_box) > 50.0
+}
+
+test "a ready picture block registers its link hit when wrapped in a link" {
+    let blocks: Vec<page.Block> = [
+        page.Block { kind: "picture", source: "/p/logo.png", text: "Logo", run: "app.browse", arg: "https://example.com" }
+    ]
+    let pics = Pictures {}
+    let _ = pics.items.insert("/p/logo.png", .Ready { id: ui.ImageId { raw: 5u32 }, w: 300, h: 150 })
+    let scene = ui.Scene.open<u64>(128, 800.0, 600.0)
+    let shell = ui.FakeShell {}
+    let hits_box = Mutex.new(Vec.new<Hit>())
+    let tall_box = Mutex.new(0.0f32)
+    let pal = look.Palette.dark()
+    let _ = scene.step_with(0u64, mut shell, ui.OutlineText {}, { _, mut v =>
+        let l = lay_page("t", blocks, pics, 0.0, "", pal, 800.0, 600.0, mut v)
+        paint_page(blocks, pics, l, pal, mut v)
+        hits_box.with { mut g => g = l.hits.clone() }
+        tall_box.with { mut g => g = l.talls[0] }
+    })
+    let hits = Mutex.into_inner(move hits_box)
+    assert Mutex.into_inner(move tall_box) == 152.0
+    assert hits.any { h => h.run == "app.browse" && h.arg == "https://example.com" }
+}

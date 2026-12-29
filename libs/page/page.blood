@@ -103,6 +103,7 @@ pub struct Column {
 /// | `note` | a remark beside the code, and what was said back | `spans`, `tone` for the line down its side, `buttons`, `id` |
 /// | `step` | one thing that was done, in a line | `spans`, `mark` for a symbol, `tone` for its color, `run` and `arg` for a press on it, `open` for an arrow |
 /// | `columns` | side-by-side columns of cards | `columns` |
+/// | `picture` | a picture | `source` (file path or web address), `text` for its description, `indent`, and optional `run` and `arg` when pressed |
 ///
 /// A page with a `diff`, `columns`, or buttons beside a heading, is as wide as its window. Any other keeps to a width
 /// that reads well.
@@ -135,6 +136,8 @@ pub struct Block {
     pub share: f32 = 0.0
     /// Side-by-side columns of cards, for a `columns` block.
     @std.Json(omit_empty: true) pub columns: Vec<Column> = []
+    /// File path or web address of a `picture` block.
+    @std.Json(omit_empty: true) pub source: str = ""
 }
 
 /// A page's words without their styles.
@@ -148,6 +151,11 @@ pub fn plain(spans: Vec<Span>) -> str {
 /// ones. An empty `run` makes it plain text.
 pub fn relink(mut blocks: Vec<Block>, f: |str, str| -> (str, str)) {
     for i in 0..blocks.len() {
+        if !blocks[i].run.is_empty() {
+            let (run, arg) = f(blocks[i].run, blocks[i].arg)
+            blocks[i].arg = if run.is_empty() { "" } else { move arg }
+            blocks[i].run = move run
+        }
         relink_spans(mut blocks[i].spans, f)
         relink_spans(mut blocks[i].buttons, f)
         for r in 0..blocks[i].rows.len() {

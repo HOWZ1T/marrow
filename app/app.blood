@@ -98,6 +98,8 @@ pub struct App {
     /// The window is the one in front.
     focused: bool = true
     scroller: look.Scroller = look.Scroller {}
+    /// Decoded and uploaded pictures for pages, shared across desks with the window.
+    pictures: PictureStore = PictureStore {}
 }
 
 pub fn App.open(root: str, name: str) -> App needs { std.sys.Fs } { App.with(root, name, "") }
@@ -146,6 +148,8 @@ pub enum Ask {
     ReadClip
     /// Open a web page in the browser.
     Url(str)
+    /// Download a web picture that the user explicitly asked to load.
+    FetchPicture(str)
     /// Show a file in the system's own file manager.
     Reveal(str)
     /// Move a file or a folder to the system's bin.

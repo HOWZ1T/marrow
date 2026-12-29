@@ -1,0 +1,1123 @@
+/// Pure-Blood PNG and JPEG decoding into straight-alpha sRGB RGBA8 pixels for `ui.Window.upload_image`.
+namespace hemogen
+
+/// Largest picture dimension allowed on either side, in pixels.
+pub const MAX_IMAGE_DIM: u64 = 16_384
+
+/// Largest decoded pixel count allowed per picture (64 MiB RGBA).
+pub const MAX_IMAGE_PIXELS: u64 = 16_777_216
+
+/// Straight-alpha sRGB RGBA8 pixels decoded from a PNG or JPEG file.
+pub struct DecodedImage {
+    pub w: u64
+    pub h: u64
+    pub rgba: Vec<u8>
+}
+
+/// Why a PNG or JPEG couldn't be decoded.
+@derive(Eq, Show)
+pub struct DecodeError {
+    pub message: str
+}
+
+/// Decode a PNG or JPEG image from raw file bytes into RGBA8 pixels.
+/// Inspects the file signature rather than the filename extension.
+pub fn decode_image(data: [u8]) -> DecodedImage fails { DecodeError } {
+    if is_png_magic(data) { return decode_png(data)? }
+    if is_jpeg_magic(data) { return decode_jpeg(data)? }
+    fail DecodeError { message: "Only PNG and JPEG pictures are supported" }
+}
+
+priv fn is_png_magic(d: [u8]) -> bool {
+    d.len() >= 8 && d[0] == 137 && d[1] == 80 && d[2] == 78 && d[3] == 71 && d[4] == 13 && d[5] == 10 && d[6] == 26 && d[7] == 10
+}
+
+priv fn is_jpeg_magic(d: [u8]) -> bool { d.len() >= 3 && d[0] == 0xff && d[1] == 0xd8 && d[2] == 0xff }
+
+priv fn check_dims(w: u64, h: u64) fails { DecodeError } {
+    if w == 0 || h == 0 { fail DecodeError { message: "Picture has empty dimensions" } }
+    if w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM || w > MAX_IMAGE_PIXELS / h {
+        fail DecodeError { message: "Picture dimensions are too large" }
+    }
+}
+
+priv fn u16_be(d: [u8], at: u64) -> u64 { (d[at].to_u64() << 8) | d[at + 1].to_u64() }
+
+priv fn u32_be(d: [u8], at: u64) -> u64 {
+    (d[at].to_u64() << 24) | (d[at + 1].to_u64() << 16) | (d[at + 2].to_u64() << 8) | d[at + 3].to_u64()
+}
+
+priv fn clamp_u8(v: i64) -> u8 {
+    if v <= 0 { 0 } else if v >= 255 { 255 } else { v.to_u8() }
+}
+
+// ---- PNG ----
+
+priv const ADAM7_X0: [u64; 7] = [0, 4, 0, 2, 0, 1, 0]
+priv const ADAM7_Y0: [u64; 7] = [0, 0, 4, 0, 2, 0, 1]
+priv const ADAM7_DX: [u64; 7] = [8, 8, 4, 4, 2, 2, 1]
+priv const ADAM7_DY: [u64; 7] = [8, 8, 8, 4, 4, 2, 2]
+
+priv fn png_channels(color_type: u8) -> u64 fails { DecodeError } {
+    match color_type {
+        0 => 1
+        2 => 3
+        3 => 1
+        4 => 2
+        6 => 4
+        _ => fail DecodeError { message: "Unsupported PNG color type" }
+    }
+}
+
+priv fn png_valid_depth(color_type: u8, depth: u8) -> bool {
+    match color_type {
+        0 => depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16
+        2 | 4 | 6 => depth == 8 || depth == 16
+        3 => depth == 1 || depth == 2 || depth == 4 || depth == 8
+        _ => false
+    }
+}
+
+priv fn png_row_bytes(w: u64, ch: u64, depth: u64) -> u64 { (w * ch * depth + 7) / 8 }
+
+priv fn png_pass_dim(full: u64, start: u64, step: u64) -> u64 {
+    if full <= start { 0 } else { (full - start + step - 1) / step }
+}
+
+/// Decode a PNG image (grayscale, RGB, indexed, gray+alpha, RGBA; 1/2/4/8/16-bit; non-interlaced or Adam7)
+/// into straight-alpha RGBA8 pixels.
+pub fn decode_png(data: [u8]) -> DecodedImage fails { DecodeError } {
+    if !is_png_magic(data) { fail DecodeError { message: "Not a valid PNG picture" } }
+    let pos: u64 = 8
+    let got_ihdr = false
+    let w: u64 = 0
+    let h: u64 = 0
+    let depth: u8 = 0
+    let color_type: u8 = 0
+    let interlace: u8 = 0
+    let palette: Vec<u8> = []
+    let trns: Vec<u8> = []
+    let idat = std.bytes.Bytes.new()
+    let got_iend = false
+
+    while pos < data.len() {
+        if pos + 12 > data.len() { fail DecodeError { message: "PNG file is truncated" } }
+        let chunk_len = u32_be(data, pos)
+        if chunk_len > data.len() - pos - 12 { fail DecodeError { message: "PNG chunk is truncated" } }
+        let t0 = data[pos + 4]
+        let t1 = data[pos + 5]
+        let t2 = data[pos + 6]
+        let t3 = data[pos + 7]
+        let body = pos + 8
+        pos = body + chunk_len + 4
+
+        if t0 == 'I' && t1 == 'H' && t2 == 'D' && t3 == 'R' {
+            if got_ihdr || chunk_len != 13 { fail DecodeError { message: "PNG header is invalid" } }
+            w = u32_be(data, body)
+            h = u32_be(data, body + 4)
+            check_dims(w, h)?
+            depth = data[body + 8]
+            color_type = data[body + 9]
+            let comp = data[body + 10]
+            let filt = data[body + 11]
+            interlace = data[body + 12]
+            if !png_valid_depth(color_type, depth) || comp != 0 || filt != 0 || interlace > 1 {
+                fail DecodeError { message: "Unsupported PNG format" }
+            }
+            got_ihdr = true
+        } else if !got_ihdr {
+            fail DecodeError { message: "PNG header is missing" }
+        } else if t0 == 'P' && t1 == 'L' && t2 == 'T' && t3 == 'E' {
+            if chunk_len == 0 || chunk_len % 3 != 0 || chunk_len > 768 {
+                fail DecodeError { message: "PNG palette is invalid" }
+            }
+            palette = data[body..(body + chunk_len)].to_vec()
+        } else if t0 == 't' && t1 == 'R' && t2 == 'N' && t3 == 'S' {
+            trns = data[body..(body + chunk_len)].to_vec()
+        } else if t0 == 'I' && t1 == 'D' && t2 == 'A' && t3 == 'T' {
+            if idat.len() + chunk_len > MAX_IMAGE_PIXELS * 4 {
+                fail DecodeError { message: "PNG image data is too large" }
+            }
+            idat.push_bytes(data[body..(body + chunk_len)])
+        } else if t0 == 'I' && t1 == 'E' && t2 == 'N' && t3 == 'D' {
+            got_iend = true
+            break
+        }
+    }
+
+    if !got_ihdr || !got_iend || idat.is_empty() {
+        fail DecodeError { message: "PNG file is incomplete" }
+    }
+    if color_type == 3 && palette.is_empty() {
+        fail DecodeError { message: "Indexed PNG is missing a palette" }
+    }
+
+    let ch = png_channels(color_type)?
+    let d64 = depth.to_u64()
+    let bpp = std.num.max(1u64, (ch * d64 + 7) / 8)
+    let need: u64 = 0
+    if interlace == 0 {
+        need = h * (1 + png_row_bytes(w, ch, d64))
+    } else {
+        for p in 0..7u64 {
+            let pw = png_pass_dim(w, ADAM7_X0[p], ADAM7_DX[p])
+            let ph = png_pass_dim(h, ADAM7_Y0[p], ADAM7_DY[p])
+            if pw > 0 && ph > 0 { need += ph * (1 + png_row_bytes(pw, ch, d64)) }
+        }
+    }
+
+    let raw = try {
+        std.compress.deflate.inflate_zlib(idat.view_of(), std.compress.deflate.Options { max_out: need, size_hint: need })?
+    } catch {
+        _ => fail DecodeError { message: "PNG image data is corrupt" }
+    }
+    if raw.len() < need { fail DecodeError { message: "PNG image data is truncated" } }
+
+    let rgba = Vec.filled<u8>(w * h * 4, 0u8)
+    let off: u64 = 0
+    if interlace == 0 {
+        png_decode_pass(raw, mut off, w, h, 0, 0, 1, 1, ch, d64, bpp, color_type, palette, trns, w, mut rgba)?
+    } else {
+        for p in 0..7u64 {
+            let pw = png_pass_dim(w, ADAM7_X0[p], ADAM7_DX[p])
+            let ph = png_pass_dim(h, ADAM7_Y0[p], ADAM7_DY[p])
+            if pw > 0 && ph > 0 {
+                png_decode_pass(raw, mut off, pw, ph, ADAM7_X0[p], ADAM7_Y0[p], ADAM7_DX[p], ADAM7_DY[p], ch, d64, bpp, color_type, palette, trns, w, mut rgba)?
+            }
+        }
+    }
+    DecodedImage { w, h, rgba: move rgba }
+}
+
+priv fn paeth(a: u64, b: u64, c: u64) -> u64 {
+    let ai = a.to_i64()
+    let bi = b.to_i64()
+    let ci = c.to_i64()
+    let p = ai + bi - ci
+    let pa = if p >= ai { p - ai } else { ai - p }
+    let pb = if p >= bi { p - bi } else { bi - p }
+    let pc = if p >= ci { p - ci } else { ci - p }
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+priv fn png_decode_pass(
+    raw: [u8], mut off: u64, pw: u64, ph: u64, x0: u64, y0: u64, dx: u64, dy: u64,
+    ch: u64, depth: u64, bpp: u64, color_type: u8, palette: [u8], trns: [u8],
+    full_w: u64, mut rgba: Vec<u8>,
+) fails { DecodeError } {
+    let rb = png_row_bytes(pw, ch, depth)
+    let prev = Vec.filled<u8>(rb, 0u8)
+    let cur = Vec.filled<u8>(rb, 0u8)
+    for py in 0..ph {
+        if off + 1 + rb > raw.len() { fail DecodeError { message: "PNG scanline is truncated" } }
+        let filt = raw[off]
+        off += 1
+        match filt {
+            0 => for i in 0..rb { cur[i] = raw[off + i] }
+            1 => for i in 0..rb {
+                let left = if i >= bpp { cur[i - bpp].to_u64() } else { 0 }
+                cur[i] = ((raw[off + i].to_u64() + left) & 0xff).to_u8()
+            }
+            2 => for i in 0..rb {
+                cur[i] = ((raw[off + i].to_u64() + prev[i].to_u64()) & 0xff).to_u8()
+            }
+            3 => for i in 0..rb {
+                let left = if i >= bpp { cur[i - bpp].to_u64() } else { 0 }
+                let up = prev[i].to_u64()
+                cur[i] = ((raw[off + i].to_u64() + ((left + up) >> 1)) & 0xff).to_u8()
+            }
+            4 => for i in 0..rb {
+                let left = if i >= bpp { cur[i - bpp].to_u64() } else { 0 }
+                let up = prev[i].to_u64()
+                let ul = if i >= bpp { prev[i - bpp].to_u64() } else { 0 }
+                cur[i] = ((raw[off + i].to_u64() + paeth(left, up, ul)) & 0xff).to_u8()
+            }
+            _ => fail DecodeError { message: "PNG uses an unknown scanline filter" }
+        }
+        off += rb
+        let dst_y = y0 + py * dy
+        png_expand_row(cur, pw, dst_y, x0, dx, depth, color_type, palette, trns, full_w, mut rgba)?
+        for i in 0..rb { prev[i] = cur[i] }
+    }
+}
+
+priv fn scale_gray(v: u64, depth: u64) -> u8 {
+    match depth {
+        1 => if v == 0 { 0 } else { 255 }
+        2 => (v * 85).to_u8()
+        4 => (v * 17).to_u8()
+        8 => v.to_u8()
+        _ => (v >> 8).to_u8()
+    }
+}
+
+priv fn png_expand_row(
+    row: [u8], pw: u64, dst_y: u64, x0: u64, dx: u64, depth: u64, color_type: u8,
+    palette: [u8], trns: [u8], full_w: u64, mut rgba: Vec<u8>,
+) fails { DecodeError } {
+    let has_gray_key = color_type == 0 && trns.len() >= 2
+    let gray_key = if has_gray_key { u16_be(trns, 0) } else { 0 }
+    let has_rgb_key = color_type == 2 && trns.len() >= 6
+    let rk = if has_rgb_key { u16_be(trns, 0) } else { 0 }
+    let gk = if has_rgb_key { u16_be(trns, 2) } else { 0 }
+    let bk = if has_rgb_key { u16_be(trns, 4) } else { 0 }
+    let pal_n = palette.len() / 3
+
+    for px in 0..pw {
+        let dst = (dst_y * full_w + x0 + px * dx) * 4
+        match color_type {
+            0 => {
+                let sample: u64 = if depth < 8 {
+                    let bit = px * depth
+                    let b = row[bit / 8].to_u64()
+                    let shift = 8 - depth - (bit % 8)
+                    let mask = (1u64 << depth) - 1
+                    (b >> shift) & mask
+                } else if depth == 8 {
+                    row[px].to_u64()
+                } else {
+                    u16_be(row, px * 2)
+                }
+                let g = scale_gray(sample, depth)
+                rgba[dst] = g
+                rgba[dst + 1] = g
+                rgba[dst + 2] = g
+                rgba[dst + 3] = if has_gray_key && sample == gray_key { 0 } else { 255 }
+            }
+            2 => {
+                let (r, g, b, r16, g16, b16): (u8, u8, u8, u64, u64, u64) = if depth == 8 {
+                    let at = px * 3
+                    (row[at], row[at + 1], row[at + 2], row[at].to_u64(), row[at + 1].to_u64(), row[at + 2].to_u64())
+                } else {
+                    let at = px * 6
+                    (row[at], row[at + 2], row[at + 4], u16_be(row, at), u16_be(row, at + 2), u16_be(row, at + 4))
+                }
+                rgba[dst] = r
+                rgba[dst + 1] = g
+                rgba[dst + 2] = b
+                rgba[dst + 3] = if has_rgb_key && r16 == rk && g16 == gk && b16 == bk { 0 } else { 255 }
+            }
+            3 => {
+                let idx: u64 = if depth < 8 {
+                    let bit = px * depth
+                    let b = row[bit / 8].to_u64()
+                    let shift = 8 - depth - (bit % 8)
+                    let mask = (1u64 << depth) - 1
+                    (b >> shift) & mask
+                } else {
+                    row[px].to_u64()
+                }
+                if idx >= pal_n { fail DecodeError { message: "PNG palette index is out of range" } }
+                rgba[dst] = palette[idx * 3]
+                rgba[dst + 1] = palette[idx * 3 + 1]
+                rgba[dst + 2] = palette[idx * 3 + 2]
+                rgba[dst + 3] = if idx < trns.len() { trns[idx] } else { 255 }
+            }
+            4 => {
+                let (g, a): (u8, u8) = if depth == 8 {
+                    (row[px * 2], row[px * 2 + 1])
+                } else {
+                    (row[px * 4], row[px * 4 + 2])
+                }
+                rgba[dst] = g
+                rgba[dst + 1] = g
+                rgba[dst + 2] = g
+                rgba[dst + 3] = a
+            }
+            6 => {
+                if depth == 8 {
+                    let at = px * 4
+                    rgba[dst] = row[at]
+                    rgba[dst + 1] = row[at + 1]
+                    rgba[dst + 2] = row[at + 2]
+                    rgba[dst + 3] = row[at + 3]
+                } else {
+                    let at = px * 8
+                    rgba[dst] = row[at]
+                    rgba[dst + 1] = row[at + 2]
+                    rgba[dst + 2] = row[at + 4]
+                    rgba[dst + 3] = row[at + 6]
+                }
+            }
+            _ => fail DecodeError { message: "Unsupported PNG color type" }
+        }
+    }
+}
+
+// ---- JPEG ----
+
+/// Natural 8x8 index for each zigzag position `0..64`.
+priv const ZIGZAG: [u64; 64] = [
+     0,  1,  8, 16,  9,  2,  3, 10,
+    17, 24, 32, 25, 18, 11,  4,  5,
+    12, 19, 26, 33, 40, 48, 41, 34,
+    27, 20, 13,  6,  7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36,
+    29, 22, 15, 23, 30, 37, 44, 51,
+    58, 59, 52, 45, 38, 31, 39, 46,
+    53, 60, 61, 54, 47, 55, 62, 63,
+]
+
+priv struct HuffTable {
+    valid: bool = false
+    /// For each bit length `1..=16` (stored at index `len`): first code, one-past-last code, and index into `vals`.
+    maxcode: Vec<i64> = []
+    delta: Vec<i64> = []
+    vals: Vec<u8> = []
+}
+
+priv fn build_huff(counts: [u8], vals: [u8]) -> HuffTable fails { DecodeError } {
+    let maxcode = Vec.filled<i64>(17, -1i64)
+    let delta = Vec.filled<i64>(17, 0i64)
+    let code: i64 = 0
+    let idx: i64 = 0
+    for bits in 1..17u64 {
+        let n = counts[bits - 1].to_i64()
+        if n > 0 {
+            delta[bits] = idx - code
+            code += n
+            idx += n
+            if code > (1i64 << bits.to_i64()) { fail DecodeError { message: "JPEG Huffman table is malformed" } }
+            maxcode[bits] = code - 1
+        }
+        code = code << 1
+    }
+    HuffTable { valid: true, maxcode: move maxcode, delta: move delta, vals: vals.to_vec() }
+}
+
+priv struct JpegComp {
+    id: u8 = 0
+    h: u64 = 1
+    v: u64 = 1
+    qt: u64 = 0
+    blocks_w: u64 = 0
+    blocks_h: u64 = 0
+    dc_pred: i64 = 0
+    /// Plane of decoded 8-bit samples (`blocks_w * 8` by `blocks_h * 8`).
+    plane: Vec<u8> = []
+    /// Coefficient buffer for progressive scans (`blocks_w * blocks_h * 64`, stored in zigzag order).
+    coeffs: Vec<i64> = []
+}
+
+@derive(Copy)
+priv struct BitStream {
+    pos: u64 = 0
+    buf: u64 = 0
+    bits: u64 = 0
+    marker: u8 = 0
+}
+
+priv fn BitStream.fill(mut bs: BitStream, data: [u8], need: u64) {
+    while bs.bits < need {
+        if bs.marker != 0 || bs.pos >= data.len() {
+            bs.buf = bs.buf << 8
+            bs.bits += 8
+            continue
+        }
+        let b = data[bs.pos]
+        bs.pos += 1
+        if b == 0xff {
+            while bs.pos < data.len() && data[bs.pos] == 0xff { bs.pos += 1 }
+            if bs.pos >= data.len() {
+                bs.marker = 0xd9
+                bs.buf = bs.buf << 8
+                bs.bits += 8
+                continue
+            }
+            let next = data[bs.pos]
+            if next == 0x00 {
+                bs.pos += 1
+                bs.buf = (bs.buf << 8) | 0xff
+                bs.bits += 8
+            } else {
+                // Leave marker to be inspected by restart/outer loop.
+                bs.marker = next
+                bs.pos += 1
+                bs.buf = bs.buf << 8
+                bs.bits += 8
+            }
+        } else {
+            bs.buf = (bs.buf << 8) | b.to_u64()
+            bs.bits += 8
+        }
+    }
+}
+
+priv fn BitStream.read_bits(mut bs: BitStream, data: [u8], n: u64) -> u64 {
+    if n == 0 { return 0 }
+    bs.fill(data, n)
+    bs.bits -= n
+    (bs.buf >> bs.bits) & ((1u64 << n) - 1)
+}
+
+priv fn BitStream.read_bit(mut bs: BitStream, data: [u8]) -> u64 { bs.read_bits(data, 1) }
+
+priv fn BitStream.decode_huff(mut bs: BitStream, data: [u8], t: HuffTable) -> u8 fails { DecodeError } {
+    if !t.valid { fail DecodeError { message: "JPEG references a missing Huffman table" } }
+    let code: i64 = 0
+    for bits in 1..17u64 {
+        code = (code << 1) | bs.read_bit(data).to_i64()
+        if code <= t.maxcode[bits] {
+            let at = (code + t.delta[bits]).to_u64()
+            if at >= t.vals.len() { fail DecodeError { message: "JPEG Huffman symbol is out of range" } }
+            return t.vals[at]
+        }
+    }
+    fail DecodeError { message: "JPEG has an invalid Huffman code" }
+}
+
+priv fn BitStream.consume_restart(mut bs: BitStream, data: [u8]) fails { DecodeError } {
+    bs.buf = 0
+    bs.bits = 0
+    if bs.marker != 0 {
+        let m = bs.marker
+        bs.marker = 0
+        if m >= 0xd0 && m <= 0xd7 { return }
+        fail DecodeError { message: "JPEG restart marker is missing" }
+    }
+    while bs.pos < data.len() && data[bs.pos] != 0xff { bs.pos += 1 }
+    while bs.pos < data.len() && data[bs.pos] == 0xff { bs.pos += 1 }
+    if bs.pos >= data.len() { fail DecodeError { message: "JPEG restart marker is truncated" } }
+    let m = data[bs.pos]
+    bs.pos += 1
+    if m < 0xd0 || m > 0xd7 { fail DecodeError { message: "JPEG restart marker is invalid" } }
+}
+
+priv fn jpeg_extend(v: u64, bits: u64) -> i64 {
+    if bits == 0 { return 0 }
+    let half = 1u64 << (bits - 1)
+    if v < half { v.to_i64() - ((1u64 << bits) - 1).to_i64() } else { v.to_i64() }
+}
+
+/// 1D 8-point inverse DCT (fixed-point LLM / Chen-Wang, scaled by 12-bit constants) and 2D wrapper.
+/// `block` holds 64 dequantized coefficients in natural row-major order.
+priv fn idct_8x8(block: [i64], mut plane: Vec<u8>, stride: u64, bx: u64, by: u64) {
+    let tmp = Vec.filled<i64>(64, 0i64)
+    // Columns pass.
+    for col in 0..8u64 {
+        let s0 = block[col]
+        let s1 = block[8 + col]
+        let s2 = block[16 + col]
+        let s3 = block[24 + col]
+        let s4 = block[32 + col]
+        let s5 = block[40 + col]
+        let s6 = block[48 + col]
+        let s7 = block[56 + col]
+        if s1 == 0 && s2 == 0 && s3 == 0 && s4 == 0 && s5 == 0 && s6 == 0 && s7 == 0 {
+            let dc = s0 << 2
+            for r in 0..8u64 { tmp[r * 8 + col] = dc }
+            continue
+        }
+        let p2 = s2
+        let p3 = s6
+        let p1 = (p2 + p3) * 2217
+        let t2 = p1 + p3 * -7567
+        let t3 = p1 + p2 * 3135
+        let t0 = (s0 + s4) << 12
+        let t1 = (s0 - s4) << 12
+        let x0 = t0 + t3 + 512
+        let x3 = t0 - t3 + 512
+        let x1 = t1 + t2 + 512
+        let x2 = t1 - t2 + 512
+
+        let o0 = s7
+        let o1 = s5
+        let o2 = s3
+        let o3 = s1
+        let q1 = o0 + o3
+        let q2 = o1 + o2
+        let q3 = o0 + o2
+        let q4 = o1 + o3
+        let q5 = (q3 + q4) * 4816
+        let u0 = o0 * 1223
+        let u1 = o1 * 8410
+        let u2 = o2 * 12586
+        let u3 = o3 * 6149
+        let r1 = q1 * -3685
+        let r2 = q2 * -10497
+        let r3 = q3 * -8034 + q5
+        let r4 = q4 * -1597 + q5
+        let v0 = u0 + r1 + r3
+        let v1 = u1 + r2 + r4
+        let v2 = u2 + r2 + r3
+        let v3 = u3 + r1 + r4
+
+        tmp[col] = (x0 + v3) >> 10
+        tmp[56 + col] = (x0 - v3) >> 10
+        tmp[8 + col] = (x1 + v2) >> 10
+        tmp[48 + col] = (x1 - v2) >> 10
+        tmp[16 + col] = (x2 + v1) >> 10
+        tmp[40 + col] = (x2 - v1) >> 10
+        tmp[24 + col] = (x3 + v0) >> 10
+        tmp[32 + col] = (x3 - v0) >> 10
+    }
+    // Rows pass.
+    for row in 0..8u64 {
+        let base = row * 8
+        let s0 = tmp[base]
+        let s1 = tmp[base + 1]
+        let s2 = tmp[base + 2]
+        let s3 = tmp[base + 3]
+        let s4 = tmp[base + 4]
+        let s5 = tmp[base + 5]
+        let s6 = tmp[base + 6]
+        let s7 = tmp[base + 7]
+        let dst = (by * 8 + row) * stride + bx * 8
+        if s1 == 0 && s2 == 0 && s3 == 0 && s4 == 0 && s5 == 0 && s6 == 0 && s7 == 0 {
+            let v = clamp_u8(((s0 + 16) >> 5) + 128)
+            for c in 0..8u64 { plane[dst + c] = v }
+            continue
+        }
+        let p2 = s2
+        let p3 = s6
+        let p1 = (p2 + p3) * 2217
+        let t2 = p1 + p3 * -7567
+        let t3 = p1 + p2 * 3135
+        let t0 = (s0 + s4) << 12
+        let t1 = (s0 - s4) << 12
+        let x0 = t0 + t3 + 65536
+        let x3 = t0 - t3 + 65536
+        let x1 = t1 + t2 + 65536
+        let x2 = t1 - t2 + 65536
+
+        let o0 = s7
+        let o1 = s5
+        let o2 = s3
+        let o3 = s1
+        let q1 = o0 + o3
+        let q2 = o1 + o2
+        let q3 = o0 + o2
+        let q4 = o1 + o3
+        let q5 = (q3 + q4) * 4816
+        let u0 = o0 * 1223
+        let u1 = o1 * 8410
+        let u2 = o2 * 12586
+        let u3 = o3 * 6149
+        let r1 = q1 * -3685
+        let r2 = q2 * -10497
+        let r3 = q3 * -8034 + q5
+        let r4 = q4 * -1597 + q5
+        let v0 = u0 + r1 + r3
+        let v1 = u1 + r2 + r4
+        let v2 = u2 + r2 + r3
+        let v3 = u3 + r1 + r4
+
+        plane[dst] = clamp_u8(((x0 + v3) >> 17) + 128)
+        plane[dst + 7] = clamp_u8(((x0 - v3) >> 17) + 128)
+        plane[dst + 1] = clamp_u8(((x1 + v2) >> 17) + 128)
+        plane[dst + 6] = clamp_u8(((x1 - v2) >> 17) + 128)
+        plane[dst + 2] = clamp_u8(((x2 + v1) >> 17) + 128)
+        plane[dst + 5] = clamp_u8(((x2 - v1) >> 17) + 128)
+        plane[dst + 3] = clamp_u8(((x3 + v0) >> 17) + 128)
+        plane[dst + 4] = clamp_u8(((x3 - v0) >> 17) + 128)
+    }
+}
+
+priv fn decode_baseline_block(
+    mut bs: BitStream, data: [u8], dc_t: HuffTable, ac_t: HuffTable, qt: [i64],
+    mut dc_pred: i64, mut block: Vec<i64>,
+) fails { DecodeError } {
+    for k in 0..64u64 { block[k] = 0 }
+    let s = bs.decode_huff(data, dc_t)?.to_u64()
+    if s > 15 { fail DecodeError { message: "JPEG DC symbol is invalid" } }
+    let diff = if s > 0 { jpeg_extend(bs.read_bits(data, s), s) } else { 0 }
+    dc_pred += diff
+    block[0] = dc_pred * qt[0]
+    let k: u64 = 1
+    while k < 64 {
+        let sym = bs.decode_huff(data, ac_t)?.to_u64()
+        let r = sym >> 4
+        let sz = sym & 0x0f
+        if sz == 0 {
+            if r == 15 { k += 16 } else { break }
+        } else {
+            k += r
+            if k >= 64 { fail DecodeError { message: "JPEG AC coefficient exceeds block" } }
+            let val = jpeg_extend(bs.read_bits(data, sz), sz)
+            block[ZIGZAG[k]] = val * qt[k]
+            k += 1
+        }
+    }
+}
+
+priv fn refine_ac_coeff(mut bs: BitStream, data: [u8], mut val: i64, bit_val: i64) {
+    if bs.read_bit(data) != 0 {
+        if val > 0 { val += bit_val } else { val -= bit_val }
+    }
+}
+
+/// Decode a baseline, extended sequential, or progressive JPEG image (grayscale or YCbCr)
+/// into straight-alpha RGBA8 pixels.
+pub fn decode_jpeg(data: [u8]) -> DecodedImage fails { DecodeError } {
+    if !is_jpeg_magic(data) { fail DecodeError { message: "Not a valid JPEG picture" } }
+    let pos: u64 = 2
+    let qts: Vec<Vec<i64>> = [Vec.filled<i64>(64, 0), Vec.filled<i64>(64, 0), Vec.filled<i64>(64, 0), Vec.filled<i64>(64, 0)]
+    let qt_valid: Vec<bool> = [false, false, false, false]
+    let dc_tables: Vec<HuffTable> = [HuffTable {}, HuffTable {}, HuffTable {}, HuffTable {}]
+    let ac_tables: Vec<HuffTable> = [HuffTable {}, HuffTable {}, HuffTable {}, HuffTable {}]
+
+    let w: u64 = 0
+    let h: u64 = 0
+    let got_sof = false
+    let progressive = false
+    let max_h: u64 = 1
+    let max_v: u64 = 1
+    let mcu_w: u64 = 0
+    let mcu_h: u64 = 0
+    let ri: u64 = 0
+    let adobe_transform: Option<u8> = .None
+    let comps: Vec<JpegComp> = []
+    let got_scan = false
+
+    while pos < data.len() {
+        while pos < data.len() && data[pos] != 0xff { pos += 1 }
+        while pos < data.len() && data[pos] == 0xff { pos += 1 }
+        if pos >= data.len() { break }
+        let marker = data[pos]
+        pos += 1
+        if marker == 0xd9 { break }
+        if marker == 0x00 || marker == 0x01 || (marker >= 0xd0 && marker <= 0xd7) || marker == 0xd8 { continue }
+        if pos + 2 > data.len() { fail DecodeError { message: "JPEG marker is truncated" } }
+        let seg_len = u16_be(data, pos)
+        if seg_len < 2 || pos + seg_len > data.len() { fail DecodeError { message: "JPEG segment is truncated" } }
+        let body = pos + 2
+        let end = pos + seg_len
+        pos = end
+
+        match marker {
+            0xdb => {
+                // DQT
+                let at = body
+                while at < end {
+                    let info = data[at]
+                    at += 1
+                    let pq = (info >> 4).to_u64()
+                    let tq = (info & 0x0f).to_u64()
+                    if pq > 1 || tq > 3 { fail DecodeError { message: "JPEG quantization table is invalid" } }
+                    let need = if pq == 0 { 64u64 } else { 128u64 }
+                    if at + need > end { fail DecodeError { message: "JPEG quantization table is truncated" } }
+                    for k in 0..64u64 {
+                        qts[tq][k] = if pq == 0 { data[at + k].to_i64() } else { u16_be(data, at + k * 2).to_i64() }
+                    }
+                    qt_valid[tq] = true
+                    at += need
+                }
+            }
+            0xc4 => {
+                // DHT
+                let at = body
+                while at < end {
+                    if at + 17 > end { fail DecodeError { message: "JPEG Huffman table is truncated" } }
+                    let info = data[at]
+                    at += 1
+                    let tc = (info >> 4).to_u64()
+                    let th = (info & 0x0f).to_u64()
+                    if tc > 1 || th > 3 { fail DecodeError { message: "JPEG Huffman table index is invalid" } }
+                    let counts = data[at..(at + 16)]
+                    at += 16
+                    let total: u64 = 0
+                    for i in 0..16u64 { total += counts[i].to_u64() }
+                    if total > 256 || at + total > end { fail DecodeError { message: "JPEG Huffman table values are truncated" } }
+                    let tbl = build_huff(counts, data[at..(at + total)])?
+                    at += total
+                    if tc == 0 { dc_tables[th] = move tbl } else { ac_tables[th] = move tbl }
+                }
+            }
+            0xdd => {
+                if seg_len != 4 { fail DecodeError { message: "JPEG restart interval is invalid" } }
+                ri = u16_be(data, body)
+            }
+            0xee => {
+                // Adobe APP14
+                if end - body >= 12 && data[body] == 'A' && data[body + 1] == 'd' && data[body + 2] == 'o' && data[body + 3] == 'b' && data[body + 4] == 'e' {
+                    adobe_transform = .Some(data[body + 11])
+                }
+            }
+            0xc0 | 0xc1 | 0xc2 => {
+                if got_sof { fail DecodeError { message: "JPEG has multiple frame headers" } }
+                if end - body < 6 { fail DecodeError { message: "JPEG frame header is truncated" } }
+                let prec = data[body]
+                if prec != 8 { fail DecodeError { message: "Only 8-bit JPEG pictures are supported" } }
+                h = u16_be(data, body + 1)
+                w = u16_be(data, body + 3)
+                check_dims(w, h)?
+                let nf = data[body + 5].to_u64()
+                if !(nf == 1 || nf == 3 || nf == 4) { fail DecodeError { message: "Unsupported JPEG color channels" } }
+                if end - body < 6 + nf * 3 { fail DecodeError { message: "JPEG frame components are truncated" } }
+                progressive = marker == 0xc2
+                max_h = 1
+                max_v = 1
+                for i in 0..nf {
+                    let at = body + 6 + i * 3
+                    let cid = data[at]
+                    let hv = data[at + 1]
+                    let ch = (hv >> 4).to_u64()
+                    let cv = (hv & 0x0f).to_u64()
+                    let qt = data[at + 2].to_u64()
+                    if ch < 1 || ch > 4 || cv < 1 || cv > 4 || qt > 3 {
+                        fail DecodeError { message: "JPEG component sampling is invalid" }
+                    }
+                    if ch > max_h { max_h = ch }
+                    if cv > max_v { max_v = cv }
+                    comps.push(JpegComp { id: cid, h: ch, v: cv, qt })
+                }
+                mcu_w = (w + max_h * 8 - 1) / (max_h * 8)
+                mcu_h = (h + max_v * 8 - 1) / (max_v * 8)
+                for i in 0..comps.len() {
+                    let bw = mcu_w * comps[i].h
+                    let bh = mcu_h * comps[i].v
+                    comps[i].blocks_w = bw
+                    comps[i].blocks_h = bh
+                    comps[i].plane = Vec.filled<u8>(bw * 8 * bh * 8, 128u8)
+                    if progressive { comps[i].coeffs = Vec.filled<i64>(bw * bh * 64, 0i64) }
+                }
+                got_sof = true
+            }
+            0xc3 | 0xc5 | 0xc6 | 0xc7 | 0xc9 | 0xca | 0xcb | 0xcd | 0xce | 0xcf => {
+                fail DecodeError { message: "Unsupported JPEG compression mode" }
+            }
+            0xda => {
+                // SOS
+                if !got_sof { fail DecodeError { message: "JPEG scan appears before frame header" } }
+                if end - body < 1 { fail DecodeError { message: "JPEG scan header is truncated" } }
+                let ns = data[body].to_u64()
+                if ns == 0 || ns > comps.len() || end - body != 1 + ns * 2 + 3 {
+                    fail DecodeError { message: "JPEG scan header is invalid" }
+                }
+                let scan_idx: Vec<u64> = []
+                let scan_dc: Vec<u64> = []
+                let scan_ac: Vec<u64> = []
+                for i in 0..ns {
+                    let cid = data[body + 1 + i * 2]
+                    let tdta = data[body + 2 + i * 2]
+                    let td = (tdta >> 4).to_u64()
+                    let ta = (tdta & 0x0f).to_u64()
+                    if td > 3 || ta > 3 { fail DecodeError { message: "JPEG scan Huffman index is invalid" } }
+                    let found: Option<u64> = .None
+                    for c in 0..comps.len() { if comps[c].id == cid { found = .Some(c) } }
+                    let ci = found ?? fail DecodeError { message: "JPEG scan references an unknown component" }
+                    scan_idx.push(ci)
+                    scan_dc.push(td)
+                    scan_ac.push(ta)
+                }
+                let ss = data[body + 1 + ns * 2].to_u64()
+                let se = data[body + 2 + ns * 2].to_u64()
+                let ahl = data[body + 3 + ns * 2]
+                let ah = (ahl >> 4).to_u64()
+                let al = (ahl & 0x0f).to_u64()
+                if ss > se || se >= 64 { fail DecodeError { message: "JPEG spectral range is invalid" } }
+
+                let bs = BitStream { pos }
+                for c in 0..comps.len() { comps[c].dc_pred = 0 }
+
+                if !progressive {
+                    let block = Vec.filled<i64>(64, 0i64)
+                    if ns == 1 {
+                        let ci = scan_idx[0]
+                        if !qt_valid[comps[ci].qt] { fail DecodeError { message: "JPEG is missing a quantization table" } }
+                        let bw = (w * comps[ci].h + max_h - 1) / max_h
+                        let bh = (h * comps[ci].v + max_v - 1) / max_v
+                        let bx_n = (bw + 7) / 8
+                        let by_n = (bh + 7) / 8
+                        let stride = comps[ci].blocks_w * 8
+                        let count: u64 = 0
+                        for by in 0..by_n {
+                            for bx in 0..bx_n {
+                                if ri > 0 && count > 0 && count % ri == 0 {
+                                    bs.consume_restart(data)?
+                                    comps[ci].dc_pred = 0
+                                }
+                                decode_baseline_block(mut bs, data, dc_tables[scan_dc[0]], ac_tables[scan_ac[0]], qts[comps[ci].qt], mut comps[ci].dc_pred, mut block)?
+                                idct_8x8(block, mut comps[ci].plane, stride, bx, by)
+                                count += 1
+                            }
+                        }
+                    } else {
+                        for si in 0..ns {
+                            if !qt_valid[comps[scan_idx[si]].qt] { fail DecodeError { message: "JPEG is missing a quantization table" } }
+                        }
+                        let count: u64 = 0
+                        for my in 0..mcu_h {
+                            for mx in 0..mcu_w {
+                                if ri > 0 && count > 0 && count % ri == 0 {
+                                    bs.consume_restart(data)?
+                                    for c in 0..comps.len() { comps[c].dc_pred = 0 }
+                                }
+                                for si in 0..ns {
+                                    let ci = scan_idx[si]
+                                    let stride = comps[ci].blocks_w * 8
+                                    let ch = comps[ci].h
+                                    let cv = comps[ci].v
+                                    for dy in 0..cv {
+                                        for dx in 0..ch {
+                                            decode_baseline_block(mut bs, data, dc_tables[scan_dc[si]], ac_tables[scan_ac[si]], qts[comps[ci].qt], mut comps[ci].dc_pred, mut block)?
+                                            idct_8x8(block, mut comps[ci].plane, stride, mx * ch + dx, my * cv + dy)
+                                        }
+                                    }
+                                }
+                                count += 1
+                            }
+                        }
+                    }
+                } else {
+                    decode_progressive_scan(mut bs, data, mut comps, scan_idx, scan_dc, scan_ac, dc_tables, ac_tables, ss, se, ah, al, ri, w, h, max_h, max_v, mcu_w, mcu_h)?
+                }
+                got_scan = true
+                // Rewind if BitStream already consumed the next marker (0xff + marker).
+                pos = if bs.marker != 0 && bs.pos >= 2 { bs.pos - 2 } else { bs.pos }
+            }
+            _ => {}
+        }
+    }
+
+    if !got_sof || !got_scan { fail DecodeError { message: "JPEG image is incomplete" } }
+
+    if progressive {
+        let block = Vec.filled<i64>(64, 0i64)
+        for ci in 0..comps.len() {
+            let qt_id = comps[ci].qt
+            if !qt_valid[qt_id] { fail DecodeError { message: "JPEG is missing a quantization table" } }
+            let bw = comps[ci].blocks_w
+            let bh = comps[ci].blocks_h
+            let stride = bw * 8
+            for by in 0..bh {
+                for bx in 0..bw {
+                    let base = (by * bw + bx) * 64
+                    for k in 0..64u64 { block[ZIGZAG[k]] = comps[ci].coeffs[base + k] * qts[qt_id][k] }
+                    idct_8x8(block, mut comps[ci].plane, stride, bx, by)
+                }
+            }
+        }
+    }
+
+    let rgba = Vec.filled<u8>(w * h * 4, 255u8)
+    let is_rgb = comps.len() == 3 && (adobe_transform == .Some(0) || (comps[0].id == 'R' && comps[1].id == 'G' && comps[2].id == 'B'))
+    let is_ycck = comps.len() == 4 && adobe_transform == .Some(2)
+
+    for y in 0..h {
+        let dst_row = y * w * 4
+        if comps.len() == 1 {
+            let c0_row = (y * comps[0].v / max_v) * (comps[0].blocks_w * 8)
+            for x in 0..w {
+                let g = comps[0].plane[c0_row + (x * comps[0].h / max_h)]
+                let d = dst_row + x * 4
+                rgba[d] = g
+                rgba[d + 1] = g
+                rgba[d + 2] = g
+                rgba[d + 3] = 255
+            }
+        } else if comps.len() == 3 {
+            let r0 = (y * comps[0].v / max_v) * (comps[0].blocks_w * 8)
+            let r1 = (y * comps[1].v / max_v) * (comps[1].blocks_w * 8)
+            let r2 = (y * comps[2].v / max_v) * (comps[2].blocks_w * 8)
+            for x in 0..w {
+                let s0 = comps[0].plane[r0 + (x * comps[0].h / max_h)].to_i64()
+                let s1 = comps[1].plane[r1 + (x * comps[1].h / max_h)].to_i64()
+                let s2 = comps[2].plane[r2 + (x * comps[2].h / max_h)].to_i64()
+                let d = dst_row + x * 4
+                if is_rgb {
+                    rgba[d] = s0.to_u8()
+                    rgba[d + 1] = s1.to_u8()
+                    rgba[d + 2] = s2.to_u8()
+                } else {
+                    let cb = s1 - 128
+                    let cr = s2 - 128
+                    rgba[d] = clamp_u8(((s0 << 16) + 91881 * cr + 32768) >> 16)
+                    rgba[d + 1] = clamp_u8(((s0 << 16) - 22554 * cb - 46802 * cr + 32768) >> 16)
+                    rgba[d + 2] = clamp_u8(((s0 << 16) + 116130 * cb + 32768) >> 16)
+                }
+                rgba[d + 3] = 255
+            }
+        } else {
+            let r0 = (y * comps[0].v / max_v) * (comps[0].blocks_w * 8)
+            let r1 = (y * comps[1].v / max_v) * (comps[1].blocks_w * 8)
+            let r2 = (y * comps[2].v / max_v) * (comps[2].blocks_w * 8)
+            let r3 = (y * comps[3].v / max_v) * (comps[3].blocks_w * 8)
+            for x in 0..w {
+                let s0 = comps[0].plane[r0 + (x * comps[0].h / max_h)].to_i64()
+                let s1 = comps[1].plane[r1 + (x * comps[1].h / max_h)].to_i64()
+                let s2 = comps[2].plane[r2 + (x * comps[2].h / max_h)].to_i64()
+                let k = comps[3].plane[r3 + (x * comps[3].h / max_h)].to_i64()
+                let (c_val, m_val, y_val): (i64, i64, i64) = if is_ycck {
+                    let cb = s1 - 128
+                    let cr = s2 - 128
+                    let rr = clamp_u8(((s0 << 16) + 91881 * cr + 32768) >> 16).to_i64()
+                    let gg = clamp_u8(((s0 << 16) - 22554 * cb - 46802 * cr + 32768) >> 16).to_i64()
+                    let bb = clamp_u8(((s0 << 16) + 116130 * cb + 32768) >> 16).to_i64()
+                    (255 - rr, 255 - gg, 255 - bb)
+                } else { (s0, s1, s2) }
+                let d = dst_row + x * 4
+                rgba[d] = clamp_u8((c_val * k) / 255)
+                rgba[d + 1] = clamp_u8((m_val * k) / 255)
+                rgba[d + 2] = clamp_u8((y_val * k) / 255)
+                rgba[d + 3] = 255
+            }
+        }
+    }
+
+    DecodedImage { w, h, rgba: move rgba }
+}
+
+priv fn decode_progressive_scan(
+    mut bs: BitStream, data: [u8], mut comps: Vec<JpegComp>, scan_idx: [u64], scan_dc: [u64], scan_ac: [u64],
+    dc_tables: Vec<HuffTable>, ac_tables: Vec<HuffTable>, ss: u64, se: u64, ah: u64, al: u64, ri: u64,
+    w: u64, h: u64, max_h: u64, max_v: u64, mcu_w: u64, mcu_h: u64,
+) fails { DecodeError } {
+    let ns = scan_idx.len()
+    let bit_val = 1i64 << al.to_i64()
+    if ss == 0 {
+        if se != 0 { fail DecodeError { message: "Progressive JPEG DC scan has invalid range" } }
+        if ns == 1 {
+            let ci = scan_idx[0]
+            let bx_n = ((w * comps[ci].h + max_h - 1) / max_h + 7) / 8
+            let by_n = ((h * comps[ci].v + max_v - 1) / max_v + 7) / 8
+            let bw = comps[ci].blocks_w
+            let count: u64 = 0
+            for by in 0..by_n {
+                for bx in 0..bx_n {
+                    if ri > 0 && count > 0 && count % ri == 0 {
+                        bs.consume_restart(data)?
+                        comps[ci].dc_pred = 0
+                    }
+                    let base = (by * bw + bx) * 64
+                    if ah == 0 {
+                        let s = bs.decode_huff(data, dc_tables[scan_dc[0]])?.to_u64()
+                        if s > 15 { fail DecodeError { message: "JPEG DC symbol is invalid" } }
+                        let diff = if s > 0 { jpeg_extend(bs.read_bits(data, s), s) } else { 0 }
+                        comps[ci].dc_pred += diff
+                        comps[ci].coeffs[base] = comps[ci].dc_pred << al.to_i64()
+                    } else if bs.read_bit(data) != 0 {
+                        comps[ci].coeffs[base] = comps[ci].coeffs[base] | bit_val
+                    }
+                    count += 1
+                }
+            }
+        } else {
+            let count: u64 = 0
+            for my in 0..mcu_h {
+                for mx in 0..mcu_w {
+                    if ri > 0 && count > 0 && count % ri == 0 {
+                        bs.consume_restart(data)?
+                        for c in 0..comps.len() { comps[c].dc_pred = 0 }
+                    }
+                    for si in 0..ns {
+                        let ci = scan_idx[si]
+                        let bw = comps[ci].blocks_w
+                        let ch = comps[ci].h
+                        let cv = comps[ci].v
+                        for dy in 0..cv {
+                            for dx in 0..ch {
+                                let base = ((my * cv + dy) * bw + (mx * ch + dx)) * 64
+                                if ah == 0 {
+                                    let s = bs.decode_huff(data, dc_tables[scan_dc[si]])?.to_u64()
+                                    if s > 15 { fail DecodeError { message: "JPEG DC symbol is invalid" } }
+                                    let diff = if s > 0 { jpeg_extend(bs.read_bits(data, s), s) } else { 0 }
+                                    comps[ci].dc_pred += diff
+                                    comps[ci].coeffs[base] = comps[ci].dc_pred << al.to_i64()
+                                } else if bs.read_bit(data) != 0 {
+                                    comps[ci].coeffs[base] = comps[ci].coeffs[base] | bit_val
+                                }
+                            }
+                        }
+                    }
+                    count += 1
+                }
+            }
+        }
+        return
+    }
+
+    // AC progressive scan (always single component).
+    if ns != 1 { fail DecodeError { message: "Progressive JPEG AC scan must use one component" } }
+    let ci = scan_idx[0]
+    let ac_t: view HuffTable = ac_tables[scan_ac[0]]
+    let bx_n = ((w * comps[ci].h + max_h - 1) / max_h + 7) / 8
+    let by_n = ((h * comps[ci].v + max_v - 1) / max_v + 7) / 8
+    let bw = comps[ci].blocks_w
+    let eobrun: u64 = 0
+    let count: u64 = 0
+    for by in 0..by_n {
+        for bx in 0..bx_n {
+            if ri > 0 && count > 0 && count % ri == 0 {
+                bs.consume_restart(data)?
+                eobrun = 0
+            }
+            let base = (by * bw + bx) * 64
+            if ah == 0 {
+                if eobrun > 0 {
+                    eobrun -= 1
+                } else {
+                    let k = ss
+                    while k <= se {
+                        let sym = bs.decode_huff(data, ac_t)?.to_u64()
+                        let r = sym >> 4
+                        let sz = sym & 0x0f
+                        if sz == 0 {
+                            if r == 15 {
+                                k += 16
+                            } else {
+                                eobrun = (1u64 << r) + bs.read_bits(data, r) - 1
+                                break
+                            }
+                        } else {
+                            k += r
+                            if k > se { fail DecodeError { message: "Progressive JPEG AC coefficient exceeds range" } }
+                            let val = jpeg_extend(bs.read_bits(data, sz), sz)
+                            comps[ci].coeffs[base + k] = val << al.to_i64()
+                            k += 1
+                        }
+                    }
+                }
+            } else {
+                // AC successive approximation refinement scan.
+                let k = ss
+                if eobrun == 0 {
+                    while k <= se {
+                        let sym = bs.decode_huff(data, ac_t)?.to_u64()
+                        let r = sym >> 4
+                        let sz = sym & 0x0f
+                        let new_val: i64 = 0
+                        if sz == 0 {
+                            if r != 15 {
+                                eobrun = (1u64 << r) + bs.read_bits(data, r)
+                                break
+                            }
+                        } else if sz == 1 {
+                            new_val = if bs.read_bit(data) != 0 { bit_val } else { -bit_val }
+                        } else {
+                            fail DecodeError { message: "Progressive JPEG AC refinement symbol is invalid" }
+                        }
+                        let skip = r
+                        while k <= se {
+                            if comps[ci].coeffs[base + k] != 0 {
+                                refine_ac_coeff(mut bs, data, mut comps[ci].coeffs[base + k], bit_val)
+                            } else if skip == 0 {
+                                break
+                            } else {
+                                skip -= 1
+                            }
+                            k += 1
+                        }
+                        if sz == 1 {
+                            if k > se { fail DecodeError { message: "Progressive JPEG AC refinement exceeds range" } }
+                            comps[ci].coeffs[base + k] = new_val
+                            k += 1
+                        } else {
+                            k += 1
+                        }
+                    }
+                }
+                if eobrun > 0 {
+                    while k <= se {
+                        if comps[ci].coeffs[base + k] != 0 {
+                            refine_ac_coeff(mut bs, data, mut comps[ci].coeffs[base + k], bit_val)
+                        }
+                        k += 1
+                    }
+                    eobrun -= 1
+                }
+            }
+            count += 1
+        }
+    }
+}

@@ -1,0 +1,394 @@
+namespace hemogen
+
+/// Build a PNG chunk with type `tag` and `payload` (CRC is zeroed, as decoder ignores CRC).
+priv fn push_png_chunk(mut out: std.bytes.Bytes, tag: str, payload: [u8]) {
+    out.push_u32_be(payload.len().to_u32())
+    out.push_str(tag)
+    out.push_bytes(payload)
+    out.push_u32_be(0u32)
+}
+
+/// Build a minimal valid PNG with given header fields, optional PLTE/tRNS, and unfiltered/pre-filtered raw scanlines.
+priv fn make_png(w: u64, h: u64, depth: u8, color_type: u8, interlace: u8, plte: [u8], trns: [u8], raw_scanlines: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([137u8, 80, 78, 71, 13, 10, 26, 10])
+    let ihdr = std.bytes.Bytes.new()
+    ihdr.push_u32_be(w.to_u32())
+    ihdr.push_u32_be(h.to_u32())
+    ihdr.push_byte(depth)
+    ihdr.push_byte(color_type)
+    ihdr.push_byte(0)
+    ihdr.push_byte(0)
+    ihdr.push_byte(interlace)
+    push_png_chunk(mut out, "IHDR", ihdr.view_of())
+    if !plte.is_empty() { push_png_chunk(mut out, "PLTE", plte) }
+    if !trns.is_empty() { push_png_chunk(mut out, "tRNS", trns) }
+    let z = std.compress.deflate.deflate_zlib(raw_scanlines)
+    push_png_chunk(mut out, "IDAT", z)
+    push_png_chunk(mut out, "IEND", [])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Minimal JPEG builder for DC-only solid/block images (baseline, subsampling, restart markers, and progressive).
+/// Uses a trivial 1-bit Huffman code for symbol 0 (DC=0 / EOB) and 2-bit codes for DC sizes 1..=8.
+priv fn push_jpeg_marker(mut out: std.bytes.Bytes, m: u8, payload: [u8]) {
+    out.push_byte(0xff)
+    out.push_byte(m)
+    out.push_u16_be((payload.len() + 2).to_u16())
+    out.push_bytes(payload)
+}
+
+/// Build a canonical JPEG DHT segment for a DC table (`id`) supporting categories 0..=11
+/// (0="0", 1..=11="10000".."11010") and an AC table (`id`) with EOB (0x00="0") and (0,1)="10".
+priv fn push_test_dhts(mut out: std.bytes.Bytes) {
+    // DC table 0: 1 code of len 1 (val 0 -> "0"), 11 codes of len 5 (vals 1..=11 -> "10000".."11010")
+    let dc = std.bytes.Bytes.new()
+    dc.push_byte(0x00)
+    dc.push_bytes([1u8, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    dc.push_bytes([0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+    push_jpeg_marker(mut out, 0xc4, dc.view_of())
+    // AC table 0: len 1 => 0x00 (EOB), len 2 => 0x01
+    let ac = std.bytes.Bytes.new()
+    ac.push_byte(0x10)
+    dc.clear()
+    ac.push_bytes([1u8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    ac.push_bytes([0x00u8, 0x01u8])
+    push_jpeg_marker(mut out, 0xc4, ac.view_of())
+}
+
+priv struct TestBitWriter {
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    cur: u64 = 0
+    bits: u64 = 0
+}
+
+priv fn TestBitWriter.put(mut w: TestBitWriter, val: u64, n: u64) {
+    for i in 0..n {
+        let b = (val >> (n - 1 - i)) & 1
+        w.cur = (w.cur << 1) | b
+        w.bits += 1
+        if w.bits == 8 {
+            let byte = w.cur.to_u8()
+            w.out.push_byte(byte)
+            if byte == 0xff { w.out.push_byte(0x00) }
+            w.cur = 0
+            w.bits = 0
+        }
+    }
+}
+
+priv fn TestBitWriter.flush(mut w: TestBitWriter) {
+    if w.bits > 0 {
+        w.put((1u64 << (8 - w.bits)) - 1, 8 - w.bits)
+    }
+}
+
+priv fn write_dc(mut bw: TestBitWriter, diff: i64) {
+    if diff == 0 {
+        bw.put(0, 1)
+        return
+    }
+    let mag = if diff < 0 { (-diff).to_u64() } else { diff.to_u64() }
+    let s: u64 = 0
+    let m = mag
+    while m > 0 {
+        s += 1
+        m = m >> 1
+    }
+    // Category s in 1..=11 maps to 5-bit code 16 + (s - 1).
+    bw.put(16 + (s - 1), 5)
+    let bits = if diff > 0 { mag } else { ((1u64 << s) - 1) - mag }
+    bw.put(bits, s)
+}
+
+/// Build a baseline JPEG of size `w x h` with 1 or 3 components, given sampling `(h0,v0)` for Y and DC value per component.
+/// Quantization table is all 1s, so `dc = (level - 128) * 8` produces uniform sample `level`.
+priv fn make_baseline_jpeg(w: u64, h: u64, comps_hv: [(u64, u64, i64)], ri: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([0xffu8, 0xd8])
+    let dqt = std.bytes.Bytes.new()
+    dqt.push_byte(0)
+    for _ in 0..64u64 { dqt.push_byte(1) }
+    push_jpeg_marker(mut out, 0xdb, dqt.view_of())
+    push_test_dhts(mut out)
+    if ri > 0 {
+        let dri = std.bytes.Bytes.new()
+        dri.push_u16_be(ri.to_u16())
+        push_jpeg_marker(mut out, 0xdd, dri.view_of())
+    }
+    let sof = std.bytes.Bytes.new()
+    sof.push_byte(8)
+    sof.push_u16_be(h.to_u16())
+    sof.push_u16_be(w.to_u16())
+    sof.push_byte(comps_hv.len().to_u8())
+    let max_h: u64 = 1
+    let max_v: u64 = 1
+    for i in 0..comps_hv.len() {
+        if comps_hv[i].0 > max_h { max_h = comps_hv[i].0 }
+        if comps_hv[i].1 > max_v { max_v = comps_hv[i].1 }
+        sof.push_byte((i + 1).to_u8())
+        sof.push_byte(((comps_hv[i].0 << 4) | comps_hv[i].1).to_u8())
+        sof.push_byte(0)
+    }
+    push_jpeg_marker(mut out, 0xc0, sof.view_of())
+
+    let sos = std.bytes.Bytes.new()
+    sos.push_byte(comps_hv.len().to_u8())
+    for i in 0..comps_hv.len() {
+        sos.push_byte((i + 1).to_u8())
+        sos.push_byte(0x00)
+    }
+    sos.push_bytes([0u8, 63, 0])
+    push_jpeg_marker(mut out, 0xda, sos.view_of())
+
+    let mcu_w = (w + max_h * 8 - 1) / (max_h * 8)
+    let mcu_h = (h + max_v * 8 - 1) / (max_v * 8)
+    let pred = Vec.filled<i64>(comps_hv.len(), 0i64)
+    let bw = TestBitWriter {}
+    let count: u64 = 0
+    let rst: u64 = 0
+    for _ in 0..mcu_h {
+        for _ in 0..mcu_w {
+            if ri > 0 && count > 0 && count % ri == 0 {
+                bw.flush()
+                bw.out.push_byte(0xff)
+                bw.out.push_byte((0xd0 + (rst % 8)).to_u8())
+                rst += 1
+                for c in 0..pred.len() { pred[c] = 0 }
+            }
+            for c in 0..comps_hv.len() {
+                let target = (comps_hv[c].2 - 128) * 8
+                for _ in 0..(comps_hv[c].0 * comps_hv[c].1) {
+                    write_dc(mut bw, target - pred[c])
+                    pred[c] = target
+                    bw.put(0, 1) // AC EOB
+                }
+            }
+            count += 1
+        }
+    }
+    bw.flush()
+    out.push_bytes(bw.out.view_of())
+    out.push_bytes([0xffu8, 0xd9])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Build a 2-scan progressive grayscale JPEG (DC first with Al=1, DC refine Al=0, AC empty) with restart markers.
+priv fn make_progressive_gray_jpeg(w: u64, h: u64, level: i64, ri: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([0xffu8, 0xd8])
+    let dqt = std.bytes.Bytes.new()
+    dqt.push_byte(0)
+    for _ in 0..64u64 { dqt.push_byte(1) }
+    push_jpeg_marker(mut out, 0xdb, dqt.view_of())
+    push_test_dhts(mut out)
+    if ri > 0 {
+        let dri = std.bytes.Bytes.new()
+        dri.push_u16_be(ri.to_u16())
+        push_jpeg_marker(mut out, 0xdd, dri.view_of())
+    }
+    let sof = std.bytes.Bytes.new()
+    sof.push_byte(8)
+    sof.push_u16_be(h.to_u16())
+    sof.push_u16_be(w.to_u16())
+    sof.push_byte(1)
+    sof.push_bytes([1u8, 0x11, 0])
+    push_jpeg_marker(mut out, 0xc2, sof.view_of())
+
+    let bx_n = (w + 7) / 8
+    let by_n = (h + 7) / 8
+    let target = (level - 128) * 8
+
+    // Scan 1: DC first, Ah=0, Al=1 (sends target >> 1)
+    let sos1 = std.bytes.Bytes.new()
+    sos1.push_bytes([1u8, 1, 0x00, 0, 0, 0x01])
+    push_jpeg_marker(mut out, 0xda, sos1.view_of())
+    let bw1 = TestBitWriter {}
+    let pred: i64 = 0
+    let count: u64 = 0
+    let rst: u64 = 0
+    for _ in 0..(bx_n * by_n) {
+        if ri > 0 && count > 0 && count % ri == 0 {
+            bw1.flush()
+            bw1.out.push_byte(0xff)
+            bw1.out.push_byte((0xd0 + (rst % 8)).to_u8())
+            rst += 1
+            pred = 0
+        }
+        let shifted = target >> 1
+        write_dc(mut bw1, shifted - pred)
+        pred = shifted
+        count += 1
+    }
+    bw1.flush()
+    out.push_bytes(bw1.out.view_of())
+
+    // Scan 2: DC refine, Ah=1, Al=0 (sends bit 0 of target)
+    let sos2 = std.bytes.Bytes.new()
+    sos2.push_bytes([1u8, 1, 0x00, 0, 0, 0x10])
+    push_jpeg_marker(mut out, 0xda, sos2.view_of())
+    let bw2 = TestBitWriter {}
+    let lsb = (target & 1).to_u64()
+    count = 0
+    rst = 0
+    for _ in 0..(bx_n * by_n) {
+        if ri > 0 && count > 0 && count % ri == 0 {
+            bw2.flush()
+            bw2.out.push_byte(0xff)
+            bw2.out.push_byte((0xd0 + (rst % 8)).to_u8())
+            rst += 1
+        }
+        bw2.put(lsb, 1)
+        count += 1
+    }
+    bw2.flush()
+    out.push_bytes(bw2.out.view_of())
+
+    // Scan 3: AC first, Ss=1, Se=63, Ah=0, Al=0 (all EOB)
+    let sos3 = std.bytes.Bytes.new()
+    sos3.push_bytes([1u8, 1, 0x00, 1, 63, 0x00])
+    push_jpeg_marker(mut out, 0xda, sos3.view_of())
+    let bw3 = TestBitWriter {}
+    count = 0
+    rst = 0
+    for _ in 0..(bx_n * by_n) {
+        if ri > 0 && count > 0 && count % ri == 0 {
+            bw3.flush()
+            bw3.out.push_byte(0xff)
+            bw3.out.push_byte((0xd0 + (rst % 8)).to_u8())
+            rst += 1
+        }
+        bw3.put(0, 1)
+        count += 1
+    }
+    bw3.flush()
+    out.push_bytes(bw3.out.view_of())
+    out.push_bytes([0xffu8, 0xd9])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "decode_png decodes RGB, RGBA, grayscale, indexed with tRNS, 16-bit, and Adam7 PNGs" {
+    // 2x1 RGB
+    let rgb = decode_png(make_png(2, 1, 8, 2, 0, [], [], [0u8, 10, 20, 30, 40, 50, 60]))?
+    assert rgb.w == 2 && rgb.h == 1 && rgb.rgba == [10u8, 20, 30, 255, 40, 50, 60, 255]
+
+    // 1x1 RGBA
+    let rgba = decode_png(make_png(1, 1, 8, 6, 0, [], [], [0u8, 200, 100, 50, 128]))?
+    assert rgba.rgba == [200u8, 100, 50, 128]
+
+    // 2x1 4-bit grayscale with tRNS key 0
+    let gray = decode_png(make_png(2, 1, 4, 0, 0, [], [0u8, 0], [0u8, 0x0f]))?
+    assert gray.rgba == [0u8, 0, 0, 0, 255, 255, 255, 255]
+
+    // 2x1 indexed with PLTE + tRNS
+    let idx = decode_png(make_png(2, 1, 8, 3, 0, [255u8, 0, 0, 0, 255, 0], [64u8], [0u8, 0, 1]))?
+    assert idx.rgba == [255u8, 0, 0, 64, 0, 255, 0, 255]
+
+    // 1x1 16-bit RGB
+    let rgb16 = decode_png(make_png(1, 1, 16, 2, 0, [], [], [0u8, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc]))?
+    assert rgb16.rgba == [0x12u8, 0x56, 0x9a, 255]
+
+    // 2x2 Adam7 interlaced 8-bit grayscale:
+    // Pass 1 (x0=0,y0=0,dx=8,dy=8): 1x1 -> (0,0)=10
+    // Pass 2..5 empty for 2x2
+    // Pass 6 (x0=1,y0=0,dx=2,dy=2): 1x1 -> (1,0)=20
+    // Pass 7 (x0=0,y0=1,dx=1,dy=2): 2x1 -> (0,1)=30, (1,1)=40
+    let adam7 = decode_png(make_png(2, 2, 8, 0, 1, [], [], [0u8, 10, 0, 20, 0, 30, 40]))?
+    assert adam7.w == 2 && adam7.h == 2
+    assert adam7.rgba[0] == 10 && adam7.rgba[4] == 20 && adam7.rgba[8] == 30 && adam7.rgba[12] == 40
+}
+
+test "decode_png applies all five PNG scanline filters accurately" {
+    // 2x5 grayscale image, target rows:
+    // row 0 (None):    [10, 30]
+    // row 1 (Sub):     [20, 50]  -> encoded [20, 30]
+    // row 2 (Up):      [25, 60]  -> encoded [5, 10]
+    // row 3 (Average): [30, 70]  -> col0: (0+25)/2=12 => 18; col1: (30+60)/2=45 => 25
+    // row 4 (Paeth):   [40, 80]  -> col0: paeth(0,30,0)=30 => 10; col1: paeth(40,70,30)=70 => 10
+    let raw: [u8; 15] = [
+        0, 10, 30,
+        1, 20, 30,
+        2, 5, 10,
+        3, 18, 25,
+        4, 10, 10,
+    ]
+    let got = decode_png(make_png(2, 5, 8, 0, 0, [], [], raw))?
+    assert got.w == 2 && got.h == 5
+    let expected: [u8; 10] = [10, 30, 20, 50, 25, 60, 30, 70, 40, 80]
+    for i in 0..10u64 { assert got.rgba[i * 4] == expected[i] && got.rgba[i * 4 + 3] == 255 }
+}
+
+test "decode_png rejects bad signature, truncated chunks, bad dimensions, and corrupt zlib data" {
+    assert (try decode_png([1u8, 2, 3, 4])).is_err()
+    assert (try decode_png([137u8, 80, 78, 71, 13, 10, 26, 10, 0, 0])).is_err()
+    assert (try decode_png(make_png(0, 1, 8, 2, 0, [], [], []))).is_err()
+    assert (try decode_png(make_png(20_000, 1, 8, 2, 0, [], [], []))).is_err()
+    // Corrupt zlib payload in IDAT.
+    let bad = std.bytes.Bytes.new()
+    bad.push_bytes([137u8, 80, 78, 71, 13, 10, 26, 10])
+    let ihdr = std.bytes.Bytes.new()
+    ihdr.push_u32_be(1)
+    ihdr.push_u32_be(1)
+    ihdr.push_bytes([8u8, 2, 0, 0, 0])
+    push_png_chunk(mut bad, "IHDR", ihdr.view_of())
+    push_png_chunk(mut bad, "IDAT", [0x78u8, 0x9c, 0xff, 0xff, 0xff])
+    push_png_chunk(mut bad, "IEND", [])
+    assert (try decode_png(bad.view_of())).is_err()
+}
+
+test "decode_jpeg decodes baseline grayscale, 4:4:4, 4:2:2, and 4:2:0 JPEGs" {
+    let gray = decode_jpeg(make_baseline_jpeg(5, 3, [(1, 1, 160)], 0))?
+    assert gray.w == 5 && gray.h == 3
+    assert gray.rgba[0] >= 158 && gray.rgba[0] <= 162 && gray.rgba[0] == gray.rgba[1] && gray.rgba[3] == 255
+
+    // 4:4:4 YCbCr neutral gray (Y=180, Cb=128, Cr=128 -> R=G=B≈180)
+    let j444 = decode_jpeg(make_baseline_jpeg(8, 8, [(1, 1, 180), (1, 1, 128), (1, 1, 128)], 0))?
+    assert j444.w == 8 && j444.h == 8 && j444.rgba[0] >= 178 && j444.rgba[0] <= 182 && j444.rgba[1] >= 178 && j444.rgba[2] >= 178
+
+    // 4:2:2 red-ish (Y=128, Cb=80, Cr=200 -> R > G and R > B)
+    let j422 = decode_jpeg(make_baseline_jpeg(16, 8, [(2, 1, 128), (1, 1, 80), (1, 1, 200)], 0))?
+    assert j422.w == 16 && j422.h == 8 && j422.rgba[0] > 200 && j422.rgba[1] < 120 && j422.rgba[2] < 80
+
+    // 4:2:0 blue-ish (Y=128, Cb=200, Cr=90 -> B > R and B > G)
+    let j420 = decode_jpeg(make_baseline_jpeg(12, 10, [(2, 2, 128), (1, 1, 200), (1, 1, 90)], 0))?
+    assert j420.w == 12 && j420.h == 10 && j420.rgba[2] > 220 && j420.rgba[0] < 100
+}
+
+test "decode_jpeg decodes progressive JPEGs and restart markers" {
+    // Baseline with restart interval every 1 MCU across 2x2 MCUs (16x16).
+    let rst = decode_jpeg(make_baseline_jpeg(16, 16, [(1, 1, 145)], 1))?
+    assert rst.w == 16 && rst.h == 16 && rst.rgba[0] >= 143 && rst.rgba[0] <= 147
+    let last = (15 * 16 + 15) * 4
+    assert rst.rgba[last] >= 143 && rst.rgba[last] <= 147
+
+    // Progressive grayscale with restart interval = 1 across 16x8 (2 blocks).
+    let prog = decode_jpeg(make_progressive_gray_jpeg(16, 8, 173, 1))?
+    assert prog.w == 16 && prog.h == 8
+    assert prog.rgba[0] >= 171 && prog.rgba[0] <= 175
+    assert prog.rgba[15 * 4] >= 171 && prog.rgba[15 * 4] <= 175
+}
+
+test "decode_jpeg rejects truncated streams, bad markers, and malformed Huffman tables" {
+    assert (try decode_jpeg([0xffu8, 0xd8])).is_err()
+    assert (try decode_jpeg([0xffu8, 0xd8, 0xff, 0xc0, 0x00, 0x10])).is_err()
+    // Malformed DHT with >256 symbols (17 codes of length 1).
+    let bad_dht = std.bytes.Bytes.new()
+    bad_dht.push_bytes([0xffu8, 0xd8])
+    let payload = std.bytes.Bytes.new()
+    payload.push_byte(0x00)
+    payload.push_bytes([3u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    payload.push_bytes([0u8, 1, 2])
+    push_jpeg_marker(mut bad_dht, 0xc4, payload.view_of())
+    bad_dht.push_bytes([0xffu8, 0xd9])
+    assert (try decode_jpeg(bad_dht.view_of())).is_err()
+}
+
+test "decode_image dispatches by magic bytes and rejects unsupported formats" {
+    let p = decode_image(make_png(1, 1, 8, 2, 0, [], [], [0u8, 1, 2, 3]))?
+    assert p.w == 1 && p.h == 1 && p.rgba == [1u8, 2, 3, 255]
+    let j = decode_image(make_baseline_jpeg(4, 4, [(1, 1, 200)], 0))?
+    assert j.w == 4 && j.h == 4 && j.rgba[0] >= 198 && j.rgba[0] <= 202
+    assert (try decode_image(std.bytes.of_str("GIF89a"))).is_err()
+    assert (try decode_image(std.bytes.of_str("<svg></svg>"))).is_err()
+    assert (try decode_image([])).is_err()
+}

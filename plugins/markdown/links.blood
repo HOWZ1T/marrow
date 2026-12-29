@@ -5,6 +5,9 @@ namespace hemogen.markdown
 pub fn render(text: str, folder: str, root: str) -> Vec<page.Block> {
     let out = page.md.render(text)
     page.relink(mut out, { _run, dest => lead(dest, folder, root) })
+    for i in 0..out.len() {
+        if out[i].kind == "picture" { out[i].source = picture_source(out[i].source, folder, root) }
+    }
     out
 }
 
@@ -45,4 +48,21 @@ priv fn hex(c: u8) -> Option<u8> {
 pub fn is_markdown(path: str) -> bool {
     let low = std.text.lower(path)
     low.ends_with(".md") || low.ends_with(".markdown") || low.ends_with(".mdx")
+}
+
+/// Resolve a picture's address from a Markdown file in `folder` under project `root`.
+/// Keeps `http://` and `https://` addresses as-is, resolves local paths, and drops other schemes.
+pub fn picture_source(dest: str, folder: str, root: str) -> str {
+    let s = dest.trim()
+    if s.is_empty() { return "" }
+    let low = std.text.lower(s)
+    if low.starts_with("http://") || low.starts_with("https://") { return s }
+    if low.contains(":") { return "" }
+    let end = s.find("#") ?? s.len()
+    let cut = s[0..end].find("?") ?? end
+    let path = unescape(s[0..cut]).replace("\\", "/")
+    if path.is_empty() { return "" }
+    let f = folder.replace("\\", "/")
+    let r = root.replace("\\", "/")
+    std.path.normalize(if path.starts_with("/") { "$r$path" } else { std.path.join(f, path) })
 }

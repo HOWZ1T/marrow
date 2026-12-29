@@ -158,6 +158,11 @@ fn App.offer_link(a: App, run: str, arg: str, mut o: Offers) {
             o.add(a, run, arg, "Open in the browser")
             o.add(a, "clip.copy", arg, "Copy address")
         }
+        "picture.load" => {
+            o.add(a, run, arg, "Load picture")
+            o.add(a, "app.browse", arg, "Open in the browser")
+            o.add(a, "clip.copy", arg, "Copy address")
+        }
         _ => {}
     }
 }

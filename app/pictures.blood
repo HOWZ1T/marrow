@@ -1,0 +1,223 @@
+/// Loading, caching, and uploading pictures for pages. Local files stay inside the open project;
+/// web pictures stay unloaded until the user asks for them.
+namespace hemogen
+
+/// Largest image file read from disk or downloaded from the web (16 MiB).
+pub const MAX_PICTURE_BYTES: u64 = 16_777_216
+
+/// Maximum number of cached picture entries before unused ones are evicted.
+priv const MAX_CACHED_PICTURES: u64 = 64
+
+/// Why a picture couldn't be read, fetched, or decoded.
+@derive(Eq, Show)
+pub struct PictureError {
+    pub message: str
+}
+
+/// One cached picture owned by the window.
+pub struct CachedPicture {
+    /// Current state shown by `pageview`.
+    pub state: pageview.PictureState
+    /// True when a local file should be re-read on the next sync (e.g. after focus or reload).
+    pub stale: bool = false
+    /// True when this entry came from a web address rather than the project.
+    pub web: bool = false
+}
+
+/// Raw result of a background web picture download, waiting to be decoded and uploaded on the UI thread.
+pub struct FetchedPicture {
+    pub url: str
+    pub bytes: Vec<u8> = []
+    pub error: str = ""
+}
+
+/// Every picture loaded or requested across the window.
+pub struct PictureStore {
+    pub entries: Map<str, CachedPicture> = Map.new()
+    /// Completed web downloads waiting for `sync_pictures` to decode and upload them.
+    pub pending: Vec<FetchedPicture> = []
+}
+
+/// Whether `path` lies inside project `root` (after normalizing slashes). Prevents reading files outside the project.
+pub fn within_project(path: str, root: str) -> bool {
+    if path.is_empty() || root.is_empty() { return false }
+    let r = std.path.normalize(words.slashes(root))
+    while r.len() > 1 && r.ends_with("/") { r = r[0..(r.len() - 1)].clone() }
+    let p = std.path.normalize(words.slashes(path))
+    if std.os.target() is .Windows {
+        let lr = std.text.lower(r)
+        let lp = std.text.lower(p)
+        return if lr == "/" { lp.starts_with("/") && lp.len() > 1 } else { lp.starts_with("$lr/") }
+    }
+    if r == "/" { p.starts_with("/") && p.len() > 1 } else { p.starts_with("$r/") }
+}
+
+/// Collect every distinct `source` of `"picture"` blocks visible in the active desk's open tabs and panels.
+pub fn collect_pictures(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in a.desk.editor.docs {
+        for b in d.page {
+            if b.kind == "picture" && !out.contains(b.source) { out.push(b.source.clone()) }
+        }
+    }
+    for p in a.desk.panels.list {
+        for b in p.page {
+            if b.kind == "picture" && !out.contains(b.source) { out.push(b.source.clone()) }
+        }
+    }
+    out
+}
+
+/// Build the `pageview.Pictures` lookup for drawing pages from `a.pictures`.
+pub fn App.pictures_view(a: App) -> pageview.Pictures {
+    let out = pageview.Pictures {}
+    for k in a.pictures.entries.keys_view() {
+        if a.pictures.entries.get_view(k) is .Some(entry) {
+            let _ = out.items.insert(k.clone(), entry.state.clone())
+        }
+    }
+    out
+}
+
+/// Mark all cached local project pictures as stale so edits on disk are picked up.
+pub fn PictureStore.invalidate_local(mut s: PictureStore) {
+    let keys: Vec<str> = []
+    for k in s.entries.keys_view() { keys.push(k.clone()) }
+    for k in keys {
+        if s.entries.get_view(k) is .Some(entry) && !entry.web {
+            let next = entry.to_owned()
+            next.stale = true
+            let _ = s.entries.insert(k.clone(), move next)
+        }
+    }
+}
+
+priv fn has_control_chars(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 32 || c == 127 { return true }
+    }
+    false
+}
+
+/// Ask to load a web picture on behalf of the user. Returns true if a download should start.
+pub fn PictureStore.request_web(mut s: PictureStore, url: str) -> bool {
+    if !pageview.is_web_source(url) || has_control_chars(url) { return false }
+    if s.entries.get_view(url) is .Some(entry) {
+        if entry.state is .Loading | .Ready { .. } { return false }
+    }
+    let _ = s.entries.insert(url.clone(), CachedPicture { state: .Loading, stale: false, web: true })
+    true
+}
+
+/// Read and decode a local picture inside `root`, returning its RGBA pixels or why it couldn't load.
+pub fn load_local_picture(path: str, root: str) -> DecodedImage needs { std.sys.Fs } fails { PictureError } {
+    if path.trim().is_empty() { fail PictureError { message: "Picture has no address" } }
+    if !within_project(path, root) { fail PictureError { message: "Picture is outside the project" } }
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind, .. } => {
+            let msg: str = match kind {
+                .NotFound => "File not found"
+                .Denied | .NotPermitted => "Permission denied"
+                .IsDir => "That's a folder, not a picture"
+                _ => "Can't read file"
+            }
+            fail PictureError { message: move msg }
+        }
+    }
+    if bytes.len() > MAX_PICTURE_BYTES { fail PictureError { message: "Picture file is too large" } }
+    try { decode_image(bytes)? } catch {
+        DecodeError { message } => fail PictureError { message }
+    }
+}
+
+/// Turn a completed web download into a decoded image or why it couldn't load.
+pub fn finish_web_picture(fetched: FetchedPicture) -> DecodedImage fails { PictureError } {
+    if !fetched.error.is_empty() { fail PictureError { message: fetched.error.clone() } }
+    if fetched.bytes.is_empty() { fail PictureError { message: "Server returned an empty picture" } }
+    if fetched.bytes.len() > MAX_PICTURE_BYTES { fail PictureError { message: "Picture is too large" } }
+    try { decode_image(fetched.bytes)? } catch {
+        DecodeError { message } => fail PictureError { message }
+    }
+}
+
+priv fn image_id_of(st: pageview.PictureState) -> ui.ImageId {
+    match st {
+        .Ready { id, .. } => id
+        _ => ui.ImageId.none()
+    }
+}
+
+priv fn upload_result(mut sh: ui.Window, old: ui.ImageId, move got: Result<DecodedImage, PictureError>) -> pageview.PictureState needs { ui.WindowHost } {
+    match move got {
+        .Ok(img) => {
+            let id = sh.replace_image(old, img.rgba, img.w, img.h)
+            if id.is_none() { .Broken("Couldn't upload picture") } else { .Ready { id, w: img.w, h: img.h } }
+        }
+        .Err(PictureError { message }) => {
+            if !old.is_none() { sh.release_image(old) }
+            .Broken(move message)
+        }
+    }
+}
+
+/// Sync `a.pictures` with the active desk's open pages and any completed web downloads:
+/// reads local project files, decodes PNG/JPEG, uploads to `sh`, and releases evicted GPU images.
+/// Returns true if any picture's state changed and the window should redraw.
+pub fn sync_pictures(mut a: App, mut sh: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    let changed = false
+    for fetched in move std.mem.take(mut a.pictures.pending) {
+        let url = fetched.url.clone()
+        let old = if a.pictures.entries.get_view(url) is .Some(e) { image_id_of(e.state) } else { ui.ImageId.none() }
+        let state = upload_result(mut sh, old, move (try finish_web_picture(fetched)))
+        let _ = a.pictures.entries.insert(move url, CachedPicture { state: move state, stale: false, web: true })
+        changed = true
+    }
+
+    let wanted = collect_pictures(a)
+    for src in wanted {
+        if src.trim().is_empty() { continue }
+        if pageview.is_web_source(src) {
+            if !a.pictures.entries.contains(src) {
+                let _ = a.pictures.entries.insert(src.clone(), CachedPicture { state: .Web, stale: false, web: true })
+            }
+            continue
+        }
+        let old = ui.ImageId.none()
+        if a.pictures.entries.get_view(src) is .Some(e) {
+            if !e.stale { continue }
+            old = image_id_of(e.state)
+        }
+        let state = upload_result(mut sh, old, move (try load_local_picture(src, a.desk.project.root)))
+        let _ = a.pictures.entries.insert(src.clone(), CachedPicture { state: move state, stale: false, web: false })
+        changed = true
+    }
+
+    if a.pictures.entries.len() > MAX_CACHED_PICTURES {
+        let drop_keys: Vec<str> = []
+        for k in a.pictures.entries.keys_view() {
+            if !wanted.contains(k) { drop_keys.push(k.clone()) }
+        }
+        for k in drop_keys {
+            if a.pictures.entries.len() <= MAX_CACHED_PICTURES { break }
+            if a.pictures.entries.remove(k) is .Some(e) {
+                let id = image_id_of(e.state)
+                if !id.is_none() { sh.release_image(id) }
+            }
+        }
+    }
+    changed
+}
+
+/// Release every uploaded picture texture held in `s` before closing the window.
+pub fn PictureStore.release_all(mut s: PictureStore, mut sh: ui.Window) needs { ui.WindowHost } {
+    let keys: Vec<str> = []
+    for k in s.entries.keys_view() { keys.push(k.clone()) }
+    for k in keys {
+        if s.entries.remove(k) is .Some(e) {
+            let id = image_id_of(e.state)
+            if !id.is_none() { sh.release_image(id) }
+        }
+    }
+    s.pending.clear()
+}

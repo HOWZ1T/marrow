@@ -1,0 +1,87 @@
+namespace hemogen
+
+test "within_project accepts files inside the project and rejects parent traversal and sibling prefixes" {
+    assert within_project("/p/a.png", "/p")
+    assert within_project("/p/docs/../img/a.png", "/p")
+    assert within_project("/p/sub/pic.jpg", "/p/")
+    assert !within_project("/p/../secret.png", "/p")
+    assert !within_project("/p2/a.png", "/p")
+    assert !within_project("/p", "/p")
+    assert !within_project("", "/p")
+    assert !within_project("/p/a.png", "")
+    assert within_project("C:/proj/docs/a.png", "C:/proj")
+    assert !within_project("C:/proj/../other/a.png", "C:/proj")
+    assert !within_project("C:/proj2/a.png", "C:/proj")
+}
+
+test "web pictures stay unloaded until the user runs picture.load" {
+    provide { std.sys.MemFs } {
+        let a = App.open("/p", "p")
+        let url = "https://example.com/banner.png"
+        // Before asking, picture is not in entries and pageview sees it as Web (unloaded).
+        assert a.pictures_view().state(url) is .Web
+        // Running picture.load marks it Loading and emits Ask.FetchPicture.
+        let asks: Vec<Ask> = []
+        a.act("picture.load", url, .None, mut asks, Extent {})
+        assert asks.len() == 1
+        assert asks[0] is .FetchPicture(_)
+        assert a.pictures_view().state(url) is .Loading
+        // Asking again while Loading does not duplicate the fetch.
+        let more: Vec<Ask> = []
+        a.act("picture.load", url, .None, mut more, Extent {})
+        assert more.is_empty()
+        // Non-web addresses are ignored.
+        a.act("picture.load", "/p/local.png", .None, mut more, Extent {})
+        assert more.is_empty()
+        // Completing a web download with valid PNG bytes decodes cleanly; errors surface cleanly.
+        let png = make_png(2, 2, 8, 2, 0, [], [], [0u8, 1, 2, 3, 4, 5, 6, 0, 7, 8, 9, 10, 11, 12])
+        let img = finish_web_picture(FetchedPicture { url: url.clone(), bytes: move png })?
+        assert img.w == 2 && img.h == 2
+        let bad = try finish_web_picture(FetchedPicture { url: url.clone(), error: "Picture not found on server (404)" })
+        assert bad is .Err(PictureError { message }) && message.contains("404")
+    }
+}
+
+test "missing, outside-project, and corrupt local pictures report clear broken reasons" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/img")?
+        std.sys.Fs.write("/p/img/bad.png", std.bytes.of_str("not an image"))?
+        std.sys.Fs.write("/other.png", make_png(1, 1, 8, 2, 0, [], [], [0u8, 9, 8, 7]))?
+
+        let missing = try load_local_picture("/p/img/none.png", "/p")
+        assert missing is .Err(PictureError { message }) && message == "File not found"
+
+        let outside = try load_local_picture("/other.png", "/p")
+        assert outside is .Err(PictureError { message }) && message.contains("outside")
+
+        let corrupt = try load_local_picture("/p/img/bad.png", "/p")
+        assert corrupt is .Err(PictureError { message }) && message.contains("PNG and JPEG")
+
+        let empty = try load_local_picture("", "/p")
+        assert empty is .Err(PictureError { message }) && !message.is_empty()
+    }
+}
+
+test "valid local PNG and JPEG pictures load with their original dimensions" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/assets")?
+        std.sys.Fs.write("/p/assets/logo.png", make_png(3, 2, 8, 6, 0, [], [], [0u8, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255]))?
+        std.sys.Fs.write("/p/assets/photo.jpg", make_baseline_jpeg(10, 6, [(1, 1, 150)], 0))?
+
+        let png = load_local_picture("/p/assets/logo.png", "/p")?
+        assert png.w == 3 && png.h == 2 && png.rgba.len() == 24
+        assert png.rgba[0] == 255 && png.rgba[3] == 255
+
+        let jpg = load_local_picture("/p/assets/photo.jpg", "/p")?
+        assert jpg.w == 10 && jpg.h == 6 && jpg.rgba.len() == 240
+    }
+}
+
+test "invalidate_local marks local pictures stale while keeping loaded web pictures" {
+    let s = PictureStore {}
+    let _ = s.entries.insert("/p/a.png", CachedPicture { state: .Ready { id: ui.ImageId { raw: 1u32 }, w: 10, h: 10 }, stale: false, web: false })
+    let _ = s.entries.insert("https://example.com/b.png", CachedPicture { state: .Ready { id: ui.ImageId { raw: 2u32 }, w: 20, h: 20 }, stale: false, web: true })
+    s.invalidate_local()
+    assert s.entries.get_view("/p/a.png") is .Some(local) && local.stale
+    assert s.entries.get_view("https://example.com/b.png") is .Some(web) && !web.stale
+}

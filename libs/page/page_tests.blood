@@ -67,3 +67,17 @@ test "columns and cards survive JSON and relink updates their links" {
     assert p[0].columns[0].cards[0].buttons[0].run == "x.move"
     assert p[0].columns[0].cards[0].buttons[1].run == "" && p[0].columns[0].cards[0].buttons[1].arg == ""
 }
+
+test "a picture block survives JSON and relink updates its link" {
+    let p: Vec<Block> = [
+        Block { kind: "picture", source: "docs/shot.png", text: "A shot", indent: 1, quote: 1, run: "link", arg: "https://example.com" }
+        Block { kind: "picture", source: "docs/other.jpg", text: "Other", run: "link", arg: "bad" }
+    ]
+    let json = std.json.encode(p[0])
+    assert json.contains("\"source\"") && !json.contains("\"rows\"")
+    let back = std.json.decode<Block>(json)?
+    assert back.kind == "picture" && back.source == "docs/shot.png" && back.text == "A shot" && back.indent == 1 && back.quote == 1
+    relink(mut p, { _run, arg => if arg == "bad" { ("", "") } else { ("open", arg.clone()) } })
+    assert p[0].run == "open" && p[0].arg == "https://example.com"
+    assert p[1].run == "" && p[1].arg == ""
+}

@@ -52,7 +52,8 @@ pub fn Card.lay<M>(c: Card, near: ui.Rect, above: bool, width: f32, height: f32,
             continue
         }
         let left = card_inset(b)
-        let got = flow(b.spans, CARD_TEXT, b.kind == "heading", text_w - left - more, w)
+        let spans: Vec<page.Span> = if b.kind == "picture" { [page.Span { text: if b.text.is_empty() { "[Picture]" } else { b.text.clone() }, italic: true }] } else { b.spans.clone() }
+        let got = flow(spans, CARD_TEXT, b.kind == "heading", text_w - left - more, w)
         for q in got.pieces { wide = std.num.max(wide, left + q.x + q.w + more) }
         let lines = got.lines
         parts.push(CardPart { block: i, y, code: false, flow: move got })
@@ -116,7 +117,8 @@ pub fn draw_card<M>(c: Card, l: CardLaid, solid: look.Palette, mut v: ui.View<M>
                 }
                 let x = CARD_PAD + card_inset(b)
                 if b.kind == "item" { look.put(mut v, if b.mark == "-" { "•" } else { b.mark }, x - 14.0, y, 14.0, CARD_LINE, p.muted, ui.Font { line_height: CARD_LINE, trim_line_height: false, ..look.face(CARD_TEXT) }) }
-                paint_flow(q.flow, b.spans, CARD_TEXT, b.kind == "heading", false, CARD_LINE, if b.tone.is_empty() { p.text } else { p.named(b.tone) }, x, y, mut pen, mut v)
+                let spans: Vec<page.Span> = if b.kind == "picture" { [page.Span { text: if b.text.is_empty() { "[Picture]" } else { b.text.clone() }, italic: true }] } else { b.spans.clone() }
+                paint_flow(q.flow, spans, CARD_TEXT, b.kind == "heading", false, CARD_LINE, if b.tone.is_empty() { p.text } else { p.named(b.tone) }, x, y, mut pen, mut v)
             }
             if !c.keys.is_empty() { look.put(mut v, c.keys, l.keys_x, 7.0, 300.0, CARD_LINE, p.muted, ui.Font { line_height: CARD_LINE, trim_line_height: false, ..look.mono(11.5) }) }
         }

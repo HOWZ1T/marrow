@@ -14,6 +14,8 @@ pub struct Near {
     pub hints: Vec<(str, str)> = []
     /// Typing goes to the front tab, and not to a terminal or a panel.
     pub keys: bool = true
+    /// Pictures ready, loading, blocked or broken for pages shown in tabs.
+    pub pictures: pageview.Pictures = pageview.Pictures {}
 }
 
 /// Something the gutter offers to run on a line.
@@ -471,7 +473,7 @@ fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width
     let d: view Doc = e.docs[e.active]
     let foot: Option<pageview.Box> = if d.field is .Some(f) { .Some(pageview.lay_box(d.buf, pageview.Stance { tall: e.box_tall, top: d.box_top, free: d.box_free }, box_buttons(f), f.tools.map { t => tool_of(t) }, f.meters.map { m => pageview.Gauge { label: m.label.clone(), share: if m.share is .Some(n) { .Some(n.to_f32()) } else { .None }, tone: m.tone.clone(), tip: m.tip.clone() } }, width, height, mut v)) } else { .None }
     let room = if foot is .Some(b) { height - b.height } else { height }
-    let l = pageview.lay_page(d.path, d.page, d.top, d.goal, p, width, room, mut v)
+    let l = pageview.lay_page(d.path, d.page, near.pictures, d.top, d.goal, p, width, room, mut v)
     let bar = look.Bar.of(width, room, l.end)
     let clip = v.style(ui.Style { clip_children: true })
     v.col("code", ui.Box { style: base, ..ui.Box.fixed(width, height) }) { mut v =>
@@ -479,7 +481,7 @@ fn draw_page_tab(e: Editor, near: Near, s: look.Scroller, p: look.Palette, width
             // The page ends with symbols that are nodes of their own, so what's painted beside it goes first.
             bar.paint(l.top, s.holds(""), p, mut v)
             s.paint("", p, mut v)
-            if e.pick is .Some(k) { pageview.paint_page(k.show(d.page, l.hits, l.top), l, p, mut v) } else { pageview.paint_page(d.page, l, p, mut v) }
+            if e.pick is .Some(k) { pageview.paint_page(k.show(d.page, l.hits, l.top), near.pictures, l, p, mut v) } else { pageview.paint_page(d.page, near.pictures, l, p, mut v) }
         }
         if foot is .Some(b) { v.stack("box", ui.Box { style: clip, ..ui.Box.fixed(width, b.height) }) { mut v => pageview.paint_box(b, d.buf, if d.field is .Some(f) { f.hint } else { "" }, d.field is .Some(g) && g.busy, near.keys, s.holds(pageview.BOX_NAME), p, mut v) } }
     }

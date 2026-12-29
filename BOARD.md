@@ -37,10 +37,13 @@ small example has to show that markers in a copy of the code, as for coverage, c
 ### Also planned
 
 - [ ] **Vim mode.**
-- [ ] **Pictures in the Markdown preview.**
 - [ ] **Git branches and staging part of a file.**
 
 ## Done
+
+- [x] **Pictures in the Markdown preview.** PNG and JPEG files from the project render directly in the preview, fitted to the page.
+  A missing or broken picture shows its description and why it's missing, and pictures from the web aren't loaded until you press
+  **Load picture**. `done/markdown-pictures`
 
 - [x] **Rename fields and variants.** `F2` renames a struct field or an enum variant everywhere it's used — patterns, struct literals,
   shorthands and match arms included — leaving same-named fields or variants on other types alone, checks the project right after, and

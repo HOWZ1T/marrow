@@ -51,6 +51,7 @@ pub fn App.save(mut a: App) -> bool needs { std.sys.Fs } {
 /// Take in changes that something else made on disk. Files with unsaved work keep it.
 pub fn App.reload_files(mut a: App) needs { std.sys.Fs } {
     if a.desk.project.root.is_empty() { return }
+    a.pictures.invalidate_local()
     refresh_tree(mut a.desk.project.tree, a.desk.project.root)
     for i in 0..a.desk.editor.docs.len() {
         if a.desk.editor.docs[i].read_only || a.desk.editor.docs[i].buf.is_dirty() { continue }

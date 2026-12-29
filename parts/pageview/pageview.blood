@@ -216,6 +216,7 @@ fn margins(b: page.Block, first: bool, last_item: bool) -> (f32, f32) {
         "note" => (0.0, 14.0)
         "step" => (0.0, if last_item { 12.0 } else { 0.0 })
         "columns" => (4.0, 20.0)
+        "picture" => (4.0, 16.0)
         "rule" => (12.0, 24.0)
         _ => (0.0, 12.0)
     }
@@ -269,12 +270,13 @@ fn code_lines(text: str, width: f32, w: Widths) -> (Vec<str>, u64) {
 }
 
 /// How tall a block is without its margins.
-fn height_of(b: page.Block, width: f32, w: Widths) -> f32 {
+fn height_of(b: page.Block, pics: Pictures, width: f32, w: Widths) -> f32 {
     let room = width - inset(b)
     match b.kind {
         "rule" => 1.0
         "diff" => diff_height(b, room, w)
         "columns" => columns_height(b, room, w)
+        "picture" => picture_height(b, pics, room, w)
         "actions" => actions_height(b, room, w)
         "share" => 4.0
         "said" => lines_of(b.spans, BODY, false, room - SAID_PAD * 2.0, w).to_f32() * std.f32.round(BODY * LEAD) + SAID_PAD * 1.5
@@ -332,7 +334,7 @@ struct Hit { x: f32, y: f32, w: f32, h: f32, run: str, arg: str, to: Option<f32>
 struct Laid { w: Widths, tops: Vec<f32>, talls: Vec<f32>, width: f32, height: f32, top: f32, end: f32, hits: Vec<Hit> }
 
 /// Paints, or with `quiet` only notes what can be pressed.
-struct Pen { p: look.Palette, back: ui.Color, quiet: bool, height: f32, hits: Vec<Hit> = [], symbols: Vec<Symbol> = [] }
+struct Pen { p: look.Palette, back: ui.Color, quiet: bool, height: f32, hits: Vec<Hit> = [], symbols: Vec<Symbol> = [], pictures: Vec<PlacedPicture> = [] }
 
 fn Pen.fill<M>(k: Pen, mut v: ui.View<M>, x: f32, y: f32, w: f32, h: f32, c: ui.Color) { if !k.quiet { look.fill(mut v, x, y, w, h, c) } }
 
@@ -341,7 +343,7 @@ fn Pen.round<M>(k: Pen, mut v: ui.View<M>, x: f32, y: f32, w: f32, h: f32, c: ui
 fn Pen.put<M>(k: Pen, mut v: ui.View<M>, text: str, x: f32, y: f32, w: f32, h: f32, c: ui.Color, f: ui.Font) { if !k.quiet { look.put(mut v, text, x, y, w, h, c, f) } }
 
 /// Lay out a page that's scrolled to `at`, or to the block called `goal`. `who` tells it from other pages.
-fn lay_page<M>(who: str, page: Vec<page.Block>, at: f32, goal: str, p: look.Palette, width: f32, height: f32, mut v: ui.View<M>) -> Laid {
+fn lay_page<M>(who: str, page: Vec<page.Block>, pics: Pictures, at: f32, goal: str, p: look.Palette, width: f32, height: f32, mut v: ui.View<M>) -> Laid {
     let w = Widths.read(mut v)
     let room = width - page_left(page, width) * 2.0
     let tops: Vec<f32> = []
@@ -351,7 +353,7 @@ fn lay_page<M>(who: str, page: Vec<page.Block>, at: f32, goal: str, p: look.Pale
         let (over, under) = margins(page[i], i == 0, i + 1 == page.len() || page[i + 1].kind != page[i].kind)
         // Notes stay close to the code they're about.
         if i + 1 < page.len() && ((page[i].kind == "diff" && page[i + 1].kind == "note") || (page[i].kind == "note" && page[i + 1].kind == "diff")) { under = 7.0 }
-        let tall = height_of(page[i], room, w)
+        let tall = height_of(page[i], pics, room, w)
         tops.push(y + over)
         talls.push(tall)
         y += over + tall + under
@@ -363,7 +365,7 @@ fn lay_page<M>(who: str, page: Vec<page.Block>, at: f32, goal: str, p: look.Pale
     if !goal.is_empty() { for i in 0..page.len() { if page[i].id == goal { from = if i == 0 { 0.0 } else { tops[i] - 14.0 } } } }
     let out = Laid { w: move w, tops: move tops, talls: move talls, width, height, top: look.clamp_f(from, 0.0, end), end, hits: [] }
     let pen = Pen { p: p.clone(), back: p.code_bg, quiet: true, height }
-    walk_page(page, out, mut pen, mut v)
+    walk_page(page, pics, out, mut pen, mut v)
     for h in 0..pen.hits.len() {
         if pen.hits[h].run != "page.go" { continue }
         for i in 0..page.len() { if !page[i].id.is_empty() && page[i].id == pen.hits[h].arg { pen.hits[h].to = .Some(look.clamp_f(out.tops[i] - 14.0, 0.0, end)) } }
@@ -372,15 +374,16 @@ fn lay_page<M>(who: str, page: Vec<page.Block>, at: f32, goal: str, p: look.Pale
     out
 }
 
-fn paint_page<M>(page: Vec<page.Block>, l: Laid, p: look.Palette, mut v: ui.View<M>) {
+fn paint_page<M>(page: Vec<page.Block>, pics: Pictures, l: Laid, p: look.Palette, mut v: ui.View<M>) {
     let pen = Pen { p: p.clone(), back: p.code_bg, quiet: false, height: l.height }
-    walk_page(page, l, mut pen, mut v)
-    // A symbol is a node of its own. `ui` drops what's painted after one, and can't put one above the page.
+    walk_page(page, pics, l, mut pen, mut v)
+    // Symbols and pictures are nodes of their own. `ui` drops what's painted after one, so emit them last.
     for i in 0..pen.symbols.len() { if pen.symbols[i].y >= 0.0 { paint_symbol(pen.symbols[i], i, p, mut v) } }
+    for i in 0..pen.pictures.len() { paint_placed_picture(pen.pictures[i], i, l.height, mut v) }
 }
 
 /// Go over the blocks in sight.
-fn walk_page<M>(page: Vec<page.Block>, l: Laid, mut pen: Pen, mut v: ui.View<M>) {
+fn walk_page<M>(page: Vec<page.Block>, pics: Pictures, l: Laid, mut pen: Pen, mut v: ui.View<M>) {
     let x0 = page_left(page, l.width)
     let room = l.width - x0 * 2.0
     for i in 0..page.len() {
@@ -393,11 +396,11 @@ fn walk_page<M>(page: Vec<page.Block>, l: Laid, mut pen: Pen, mut v: ui.View<M>)
             pen.round(mut v, x0 + q.to_f32() * 18.0, y - 3.0, 3.0, far + 3.0, pen.p.line, 1.5)
         }
         let x = x0 + inset(b)
-        paint_block(b, x, y, room - inset(b), l.talls[i], l.w, mut pen, mut v)
+        paint_block(b, pics, x, y, room - inset(b), l.talls[i], l.w, mut pen, mut v)
     }
 }
 
-fn paint_block<M>(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths, mut pen: Pen, mut v: ui.View<M>) {
+fn paint_block<M>(b: page.Block, pics: Pictures, x: f32, y: f32, room: f32, tall: f32, w: Widths, mut pen: Pen, mut v: ui.View<M>) {
     let p = pen.p.clone()
     match b.kind {
         "rule" => pen.fill(mut v, x, y, room, 1.0, p.line)
@@ -412,6 +415,7 @@ fn paint_block<M>(b: page.Block, x: f32, y: f32, room: f32, tall: f32, w: Widths
         }
         "diff" => paint_diff(b, x, y, room, w, mut pen, mut v)
         "columns" => paint_columns(b, x, y, room, w, mut pen, mut v)
+        "picture" => paint_picture(b, pics, x, y, room, tall, w, mut pen, mut v)
         "actions" => paint_buttons(b, x, y, room, w, mut pen, mut v)
         "share" => {
             let wide = if room > 260.0 { 260.0 } else { room }

@@ -69,3 +69,15 @@ test "with no Markdown file it says so" {
         assert said(s.hear(press("markdown.split", "/p/a.blood"))) == "note "
     }
 }
+
+test "preview includes picture blocks with resolved project paths" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        let _ = s.hear(on("start", "", ""))
+        let _ = s.hear(on("changed", "/p/docs/guide.md", "# Guide\n\n![Shot](../img/shot.png)\n"))
+        let acts = s.hear(press("markdown.preview", "/p/docs/guide.md"))
+        let view = acts[1]
+        assert view.verb == "view" && view.blocks.len() == 2
+        assert view.blocks[1].kind == "picture" && view.blocks[1].source == "/p/img/shot.png" && view.blocks[1].text == "Shot"
+    }
+}

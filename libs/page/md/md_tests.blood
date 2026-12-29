@@ -95,3 +95,35 @@ test "the README's example works" {
     assert p[0].id == "hi"
     assert p[1].spans[1].run == "open"
 }
+
+test "pictures become picture blocks with their description and address" {
+    let got = made("![A *nice* `logo`](docs/logo.png)\n\n![](empty.jpg)\n")
+    assert got.len() == 2
+    assert got[0].kind == "picture" && got[0].source == "docs/logo.png" && got[0].text == "A nice logo" && got[0].run.is_empty()
+    assert got[1].kind == "picture" && got[1].source == "empty.jpg" && got[1].text.is_empty()
+}
+
+test "a linked picture keeps both its source and its link" {
+    let got = made("[![Build badge](badge.png)](https://example.com/ci)")
+    assert got.len() == 1
+    assert got[0].kind == "picture" && got[0].source == "badge.png" && got[0].text == "Build badge"
+    assert got[0].run == LINK && got[0].arg == "https://example.com/ci"
+}
+
+test "pictures beside text or each other split into blocks and keep quote and indent" {
+    let got = made("Before ![One](a.png)\n![Two](b.png) after\n\n> - ![Quoted](c.png)\n")
+    assert got.len() == 6
+    assert got[0].kind == "text" && page.plain(got[0].spans) == "Before"
+    assert got[1].kind == "picture" && got[1].source == "a.png" && got[1].text == "One"
+    assert got[2].kind == "picture" && got[2].source == "b.png" && got[2].text == "Two"
+    assert got[3].kind == "text" && page.plain(got[3].spans) == "after"
+    assert got[4].kind == "item" && got[4].mark == "-" && got[4].quote == 1
+    assert got[5].kind == "picture" && got[5].source == "c.png" && got[5].quote == 1 && got[5].indent == 1
+}
+
+test "pictures with unsafe addresses drop their source" {
+    let got = made("![bad](javascript:alert)\n\n![secret](file:///etc/passwd)\n")
+    assert got.len() == 2
+    assert got[0].kind == "picture" && got[0].source.is_empty() && got[0].text == "bad"
+    assert got[1].kind == "picture" && got[1].source.is_empty() && got[1].text == "secret"
+}
