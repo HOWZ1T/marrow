@@ -19,6 +19,14 @@ pub enum ChannelMode {
     Rename(str)
 }
 
+/// Which action the bottom box of the Export / Import JSON tab performs.
+@derive(Copy, Eq, Show)
+pub enum IoMode {
+    ExportPath
+    ImportPath
+    ImportPaste
+}
+
 priv fn say(text: str) -> page.Span { page.Span { text: text.clone() } }
 
 priv fn btn(text: str, run: str, arg: str, main: bool) -> page.Span {
@@ -168,6 +176,7 @@ pub fn board_page(b: Board, filter_priority: str, filter_tag: str, notice: str) 
             buttons: [
                 btn("Toggle panel", "kanban.toggle", "", false)
                 btn("Customize channels", "kanban.channels", "", false)
+                btn("Export / Import", "kanban.io", "", false)
             ]
         }
     ]
@@ -450,6 +459,64 @@ pub fn channels_field(b: Board, mode: ChannelMode, rev: u64) -> hemogen_plugin.F
             label: "Save name"
             text: channel_title(b, id)
             cancel: "kanban.channel-cancel"
+        }
+    }
+}
+
+/// Build the Export / Import JSON page with file export/import actions, paste import, and a live JSON preview.
+pub fn io_page(b: Board, root: str, mode: IoMode, notice: str) -> Vec<page.Block> {
+    let out: Vec<page.Block> = [
+        page.Block {
+            kind: "heading"
+            level: 2
+            spans: [say("Export / Import JSON")]
+            buttons: [
+                btn("Back to board", "kanban.open", "", false)
+                btn("Export kanban-board.json", "kanban.export-now", "", true)
+            ]
+        }
+    ]
+    if !notice.is_empty() {
+        out.push(page.Block { kind: "note", tone: "warn", spans: [say(notice)] })
+    }
+    out.push(page.Block {
+        kind: "actions"
+        buttons: [
+            btn("Export to file", "kanban.io-mode", "export", mode == .ExportPath)
+            btn("Import from file", "kanban.io-mode", "import", mode == .ImportPath)
+            btn("Paste JSON to import", "kanban.io-mode", "paste", mode == .ImportPaste)
+        ]
+    })
+    let explain = match mode {
+        .ExportPath => "Enter a file path below (relative to ${if root.is_empty() { "the project" } else { root.clone() }} or absolute) and press Export to write the board as JSON."
+        .ImportPath => "Enter a JSON file path below to replace this project's board. Channels, priorities, and done-channel exit criteria are validated before applying."
+        .ImportPaste => "Paste exported Kanban board JSON in the box below and press Import JSON to replace this project's board."
+    }
+    out.push(page.Block { kind: "text", spans: [say(explain)] })
+    out.push(page.Block { kind: "heading", level: 3, spans: [say("Current board JSON")] })
+    out.push(page.Block { kind: "code", lang: "json", text: export_json(b) })
+    out
+}
+
+/// Build the bottom input box for the Export / Import JSON tab.
+pub fn io_field(mode: IoMode, rev: u64) -> hemogen_plugin.Field {
+    match mode {
+        .ExportPath => hemogen_plugin.Field {
+            hint: "File path to export JSON (e.g. kanban-board.json)"
+            run: "kanban.io-submit/export/$rev"
+            label: "Export"
+            text: "kanban-board.json"
+        }
+        .ImportPath => hemogen_plugin.Field {
+            hint: "File path to import JSON from (e.g. kanban-board.json)"
+            run: "kanban.io-submit/import/$rev"
+            label: "Import file"
+            text: "kanban-board.json"
+        }
+        .ImportPaste => hemogen_plugin.Field {
+            hint: "Paste Kanban board JSON here"
+            run: "kanban.io-submit/paste/$rev"
+            label: "Import JSON"
         }
     }
 }

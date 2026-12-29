@@ -105,6 +105,8 @@ pub enum Reject {
     EmptyText
     /// Moving to a `done` channel while these exit criteria are still unchecked.
     UnmetCriteria(Vec<str>)
+    /// Importing malformed or inconsistent board JSON.
+    BadJson(str)
 }
 
 /// Default channels for a new board: `idea`, `todo`, `in-progress`, and `done` (with `done: true`).
@@ -162,6 +164,7 @@ pub fn Reject.say(r: Reject) -> str {
             for c in list { out.push("\n- [ ] $c") }
             out
         }
+        .BadJson(msg) => "Invalid board JSON: $msg"
     }
 }
 

@@ -224,5 +224,42 @@ test "plugin serve loop handles create, move with done-gate rejection, toggle cr
         // Customize channels: add a new channel.
         let _ = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.channel-submit/add/0", arg: "Blocked" })
         assert s.board.find_channel("blocked") is .Some(_)
+
+        // Export to file and re-import via JSON commands.
+        let exp = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.export-now" })
+        assert (exp.any { a => a.verb == "note" && a.text.contains("/work/app/kanban-board.json") })
+        let _ = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.delete", arg: "1" })
+        assert s.board.items.is_empty()
+        let imp = s.hear(hemogen_plugin.Event { on: "run", run: "kanban.io-submit/import/0", arg: "kanban-board.json" })
+        assert s.board.items.len() == 1 && s.board.items[0].title == "Ship v1"
+        assert (imp.any { a => a.verb == "note" && a.text.contains("Imported") })
+    }
+}
+
+test "export_json and import_json round-trip a board and validate invariants" {
+    let b = Board.fresh()
+    let _ = b.add_channel("QA", "warn", false)?
+    let id = b.add_item(Draft { title: "Release", channel: "qa", description: "Verify release", priority: "high", tags: ["rel"], assignee: "alice", exit_criteria: ["Smoke test"] }, 100)?
+    let _ = b.add_comment(id, "user", "Looks good", 110)?
+    let json = export_json(b)
+    assert json.contains("\n") && json.contains("\"Release\"") && json.contains("\"Smoke test\"")
+    let back = import_json(json)?
+    assert back.channels.len() == 5 && back.items.len() == 1 && back.items[0].title == "Release"
+    assert back.items[0].exit_criteria.len() == 1 && back.items[0].comments.len() == 1
+    assert back.next_item == 2 && back.next_criterion == 2 && back.next_comment == 2
+
+    // Invalid JSON, bad channels, bad priority, and unchecked criteria in Done are rejected.
+    assert (try import_json("not json")) is .Err(.BadJson(_))
+    assert (try import_json("{\"channels\":[{\"id\":\"todo\",\"title\":\"Todo\"}],\"items\":[{\"id\":1,\"channel\":\"missing\",\"title\":\"X\"}]}")) is .Err(.NoChannel("missing"))
+    assert (try import_json("{\"channels\":[{\"id\":\"done\",\"title\":\"Done\",\"done\":true}],\"items\":[{\"id\":1,\"channel\":\"done\",\"title\":\"X\",\"exit_criteria\":[{\"id\":1,\"text\":\"Check\",\"done\":false}]}]}")) is .Err(.UnmetCriteria(_))
+}
+
+test "export_file and import_file round-trip on disk" {
+    provide { std.sys.MemFs } {
+        let b = Board.fresh()
+        let _ = b.add_item(Draft { title: "Portable task", tags: ["json"] }, 50)?
+        export_file("/work/export/board.json", b)?
+        let loaded = import_file("/work/export/board.json")?
+        assert loaded.items.len() == 1 && loaded.items[0].title == "Portable task" && loaded.items[0].tags == ["json"]
     }
 }

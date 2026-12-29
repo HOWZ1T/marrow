@@ -15,6 +15,7 @@ pub struct State {
     pub panel_open: bool = false
     pub board_open: bool = false
     pub channels_open: bool = false
+    pub io_open: bool = false
     /// Channel id targeted by the board tab's quick-add input box.
     pub add_channel: str = ""
     pub filter_priority: str = ""
@@ -29,6 +30,8 @@ pub struct State {
     pub item_revs: Map<u64, u64> = Map.new()
     pub channel_mode: ChannelMode = .Add
     pub channel_rev: u64 = 0
+    pub io_mode: IoMode = .ExportPath
+    pub io_rev: u64 = 0
 }
 
 /// Run the Kanban plugin loop over stdio until the IDE closes it.
@@ -46,6 +49,7 @@ priv fn commands() -> Vec<hemogen_plugin.Act> {
         hemogen_plugin.Act { verb: "command", id: "kanban.open", title: "Kanban: Open board", menu: "Kanban" }
         hemogen_plugin.Act { verb: "command", id: "kanban.toggle", title: "Kanban: Show or hide panel", menu: "Kanban" }
         hemogen_plugin.Act { verb: "command", id: "kanban.channels", title: "Kanban: Customize channels", menu: "Kanban" }
+        hemogen_plugin.Act { verb: "command", id: "kanban.io", title: "Kanban: Export or import JSON", menu: "Kanban" }
     ]
 }
 
@@ -87,6 +91,16 @@ priv fn State.channels_tab(s: State, verb: str) -> hemogen_plugin.Act {
     }
 }
 
+priv fn State.io_tab(s: State, verb: str) -> hemogen_plugin.Act {
+    hemogen_plugin.Act {
+        verb: verb.clone()
+        id: "kanban-io"
+        title: "Kanban JSON"
+        blocks: io_page(s.board, s.root, s.io_mode, s.notice)
+        field: .Some(io_field(s.io_mode, s.io_rev))
+    }
+}
+
 priv fn State.item_tab(s: State, id: u64, verb: str) -> Option<hemogen_plugin.Act> {
     let ii = s.board.find_item(id) ?? return .None
     let item: view Item = s.board.items[ii]
@@ -106,9 +120,38 @@ priv fn State.redraw_all(s: State, mut out: Vec<hemogen_plugin.Act>) {
     if s.panel_open { out.push(panel_of(s.board)) }
     if s.board_open { out.push(s.board_tab("refresh")) }
     if s.channels_open { out.push(s.channels_tab("refresh")) }
+    if s.io_open { out.push(s.io_tab("refresh")) }
     for id in s.open_items {
         if s.item_tab(id, "refresh") is .Some(a) { out.push(a) }
     }
+}
+
+priv fn resolve_io_path(root: str, raw: str) -> str {
+    let p = raw.trim().replace("\\", "/")
+    if p.is_empty() { return if root.is_empty() { "kanban-board.json" } else { "$root/kanban-board.json" } }
+    if p.starts_with("/") || (p.len() >= 2 && p.byte(1) == ':') { return p }
+    if root.is_empty() { p } else { "$root/$p" }
+}
+
+priv fn State.apply_import(mut s: State, move next: Board, mut out: Vec<hemogen_plugin.Act>) needs { std.sys.Fs } {
+    for id in s.open_items.clone() {
+        if next.find_item(id) is .None {
+            out.push(hemogen_plugin.Act { verb: "close", id: "kanban-item-$id" })
+            let _ = s.modes.remove(id)
+            let _ = s.item_revs.remove(id)
+        }
+    }
+    s.open_items.retain { id => next.find_item(id) is .Some(_) }
+    let ch_n = next.channels.len()
+    let item_n = next.items.len()
+    s.board = move next
+    s.filter_priority = ""
+    s.filter_tag = ""
+    s.add_channel = ""
+    s.channel_mode = .Add
+    s.channel_rev += 1
+    out.push(note("Imported $ch_n ${if ch_n == 1 { "channel" } else { "channels" }} and $item_n ${if item_n == 1 { "item" } else { "items" }}."))
+    s.persist(mut out)
 }
 
 priv fn State.sync_ops(mut s: State) -> bool needs { std.sys.Fs } {
@@ -247,6 +290,56 @@ priv fn State.obey(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.
         return out
     }
 
+    if e.run.starts_with("kanban.io-submit/") {
+        let segs = e.run.split("/")
+        if segs.len() < 2 { return out }
+        match segs[1] {
+            "export" => {
+                let path = resolve_io_path(s.root, e.arg)
+                match (try export_file(path, s.board)) {
+                    .Ok(_) => out.push(note("Exported board to $path"))
+                    .Err(_) => {
+                        s.notice = "Could not write JSON to $path."
+                        out.push(note(s.notice))
+                        s.redraw_all(mut out)
+                    }
+                }
+            }
+            "import" => {
+                let path = resolve_io_path(s.root, e.arg)
+                let text = std.sys.Fs.read_text(path) ?? {
+                    s.notice = "Could not read JSON from $path."
+                    out.push(note(s.notice))
+                    s.redraw_all(mut out)
+                    return out
+                }
+                match (try import_json(text)) {
+                    .Ok(next) => s.apply_import(move next, mut out)
+                    .Err(r) => {
+                        s.notice = r.say()
+                        out.push(note(s.notice))
+                        s.redraw_all(mut out)
+                    }
+                }
+            }
+            "paste" => {
+                match (try import_json(e.arg)) {
+                    .Ok(next) => {
+                        out.push(hemogen_plugin.Act { verb: "clear", id: "kanban-io" })
+                        s.apply_import(move next, mut out)
+                    }
+                    .Err(r) => {
+                        s.notice = r.say()
+                        out.push(note(s.notice))
+                        s.redraw_all(mut out)
+                    }
+                }
+            }
+            _ => {}
+        }
+        return out
+    }
+
     let parts = e.arg.split("\n")
     let first = if parts.is_empty() { "" } else { parts[0].clone() }
     let second = if parts.len() > 1 { parts[1].clone() } else { "" }
@@ -269,6 +362,31 @@ priv fn State.obey(mut s: State, e: hemogen_plugin.Event) -> Vec<hemogen_plugin.
         "kanban.channels" => {
             s.channels_open = true
             out.push(s.channels_tab("show"))
+        }
+        "kanban.io" => {
+            s.io_open = true
+            out.push(s.io_tab("show"))
+        }
+        "kanban.io-mode" => {
+            s.io_mode = match first {
+                "import" => .ImportPath
+                "paste" => .ImportPaste
+                _ => .ExportPath
+            }
+            s.io_rev += 1
+            s.io_open = true
+            out.push(s.io_tab("show"))
+        }
+        "kanban.export-now" => {
+            let path = resolve_io_path(s.root, "kanban-board.json")
+            match (try export_file(path, s.board)) {
+                .Ok(_) => out.push(note("Exported board to $path"))
+                .Err(_) => {
+                    s.notice = "Could not write JSON to $path."
+                    out.push(note(s.notice))
+                    s.redraw_all(mut out)
+                }
+            }
         }
         "kanban.item" => {
             let id = (try std.num.parse_u64(first)).ok() ?? return out

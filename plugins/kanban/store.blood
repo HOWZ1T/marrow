@@ -106,6 +106,120 @@ pub fn save(folder: str, b: Board) -> bool needs { std.sys.Fs } {
     }).is_ok()
 }
 
+/// Serialize `b` to pretty-printed JSON suitable for exporting, sharing, or re-importing.
+pub fn export_json(b: Board) -> str {
+    let raw = std.json.encode(b)
+    (try std.json.format_pretty(raw)).ok() ?? raw
+}
+
+/// Parse and validate a Kanban board from JSON text, ensuring channels, items, priorities, ids, and done-channel gates hold.
+pub fn import_json(text: str) -> Board fails { Reject } {
+    let raw = text.trim()
+    if raw.is_empty() { fail Reject.BadJson("empty input") }
+    let b = match (try std.json.decode<Board>(raw)) {
+        .Ok(parsed) => parsed
+        .Err(_) => fail Reject.BadJson("could not parse board object")
+    }
+    if b.channels.is_empty() { b.channels = default_channels() }
+    let seen_ch: Set<str> = Set.new()
+    for i in 0..b.channels.len() {
+        let title = b.channels[i].title.trim()
+        if title.is_empty() { fail Reject.EmptyTitle }
+        let id = b.channels[i].id.trim()
+        if id.is_empty() { id = slug(title) }
+        if !seen_ch.insert(id.clone()) { fail Reject.ChannelExists(id) }
+        let tone = b.channels[i].tone.trim()
+        if !is_tone(tone) { fail Reject.BadTone(tone) }
+        b.channels[i].id = move id
+        b.channels[i].title = move title
+        b.channels[i].tone = move tone
+    }
+    let max_item: u64 = 0
+    let max_crit: u64 = 0
+    let max_cmt: u64 = 0
+    let seen_items: Set<u64> = Set.new()
+    for i in 0..b.items.len() {
+        let title = b.items[i].title.trim()
+        if title.is_empty() { fail Reject.EmptyTitle }
+        b.items[i].title = move title
+        let ch = b.items[i].channel.trim()
+        let ci = b.find_channel(ch) ?? fail Reject.NoChannel(ch)
+        b.items[i].channel = b.channels[ci].id.clone()
+        let pri = if b.items[i].priority.trim().is_empty() { "medium" } else { std.text.lower(b.items[i].priority.trim()) }
+        if !is_priority(pri) { fail Reject.BadPriority(pri) }
+        b.items[i].priority = move pri
+        let tags: Vec<str> = []
+        for raw_tag in b.items[i].tags {
+            let t = raw_tag.trim()
+            if !t.is_empty() && !tags.contains(t) { tags.push(move t) }
+        }
+        b.items[i].tags = move tags
+        b.items[i].assignee = b.items[i].assignee.trim()
+        if b.channels[ci].done {
+            let unmet = b.items[i].unchecked_criteria()
+            if !unmet.is_empty() { fail Reject.UnmetCriteria(move unmet) }
+        }
+        if b.items[i].id > 0 {
+            if !seen_items.insert(b.items[i].id) { fail Reject.BadJson("duplicate item id #${b.items[i].id}") }
+            if b.items[i].id > max_item { max_item = b.items[i].id }
+        }
+        for k in 0..b.items[i].exit_criteria.len() {
+            let ct = b.items[i].exit_criteria[k].text.trim()
+            if ct.is_empty() { fail Reject.EmptyText }
+            b.items[i].exit_criteria[k].text = move ct
+            if b.items[i].exit_criteria[k].id > max_crit { max_crit = b.items[i].exit_criteria[k].id }
+        }
+        for k in 0..b.items[i].comments.len() {
+            let ct = b.items[i].comments[k].text.trim()
+            if ct.is_empty() { fail Reject.EmptyText }
+            b.items[i].comments[k].text = move ct
+            if b.items[i].comments[k].author.trim().is_empty() { b.items[i].comments[k].author = "user" }
+            if b.items[i].comments[k].id > max_cmt { max_cmt = b.items[i].comments[k].id }
+        }
+    }
+    // Assign any missing (0) ids cleanly after existing ids.
+    for i in 0..b.items.len() {
+        if b.items[i].id == 0 {
+            max_item += 1
+            b.items[i].id = max_item
+        }
+        for k in 0..b.items[i].exit_criteria.len() {
+            if b.items[i].exit_criteria[k].id == 0 {
+                max_crit += 1
+                b.items[i].exit_criteria[k].id = max_crit
+            }
+        }
+        for k in 0..b.items[i].comments.len() {
+            if b.items[i].comments[k].id == 0 {
+                max_cmt += 1
+                b.items[i].comments[k].id = max_cmt
+            }
+        }
+    }
+    if b.next_item <= max_item { b.next_item = max_item + 1 }
+    if b.next_criterion <= max_crit { b.next_criterion = max_crit + 1 }
+    if b.next_comment <= max_cmt { b.next_comment = max_cmt + 1 }
+    b
+}
+
+/// Atomically export `b` as pretty-printed JSON to `path`.
+pub fn export_file(path: str, b: Board) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let p = path.replace("\\", "/")
+    if (try p.rfind("/")).ok() is .Some(cut) && cut > 0 { std.sys.Fs.make_dir_all(p[0..cut].clone())? }
+    std.sys.write_text("$p.new", export_json(b))?
+    std.sys.Fs.rename("$p.new", p)?
+}
+
+/// Read and validate a Kanban board JSON file at `path`.
+pub fn import_file(path: str) -> Board needs { std.sys.Fs } fails { std.sys.IoError, Reject } {
+    let p = path.replace("\\", "/")
+    let bytes = std.sys.Fs.read(p)?
+    let text = try { std.text.from_utf8(bytes)? } catch {
+        std.Malformed { .. } => fail Reject.BadJson("file is not valid UTF-8")
+    }
+    import_json(text)?
+}
+
 /// Apply a single agent `Op` to `b`, enforcing all board invariants (including done-channel exit criteria).
 pub fn Board.apply_op(mut b: Board, op: Op) -> Receipt fails { Reject } {
     match op.kind {
